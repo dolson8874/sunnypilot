@@ -4,18 +4,42 @@
  Any damage or consequences are at the user’s responsibility.
 
 <br><br>
-# 🚘 This repository adds LAND ROVER vehicles to Sunnypilot.
- lrmaster-SP is for C3X branch.
- lrmaster-SP-tici is for C3 branch.
+# 🚘 This repository adds LAND ROVER vehicles to sunnypilot.
 
+This README describes **`lrmaster-SP-flexraylog`**, the preserved legacy FlexRay branch.
+It uses the older pandad-integrated FTDI adapter and capture daemon.
+
+| Branch | Purpose |
+| --- | --- |
+| `lrmaster-SP` | Land Rover base branch for C3X |
+| `lrmaster-SP-tici` | Land Rover branch for C3 |
+| `lrmaster-SP-flexraylog` | Legacy FlexRay implementation; clone command below |
+| `lrmaster-SP-flexraylog-v2` | Standalone FlexRay capture with the current Panda architecture |
+
+### Clone this branch
+
+Back up any existing `/data/openpilot` installation before cloning into that path.
+
+```bash
+cd /data
+git clone --recurse-submodules --branch lrmaster-SP-flexraylog https://github.com/dolson8874/sunnypilot.git openpilot
+cd /data/openpilot
+scons -j8
 ```
- cd /data
- mv openpilot openpilot.bak
- git clone -b lrmaster-SP-v2026.001.000 --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot
- cd /data/openpilot
- scons -j8
- sudo reboot
-```
+
+`--recurse-submodules` checks out the exact submodule commits recorded by this branch.
+Do not use `git submodule update --remote` to prepare a matching device checkout.
+
+### Legacy FlexRay behavior
+
+The manager registers the capture daemon at `selfdrive/pandad/flexray_logd` without the v2 environment-variable gate.
+The daemon supplies the older FTDI adapter through `/tmp/flexraylogd_unix_socket`.
+ID/counter classification is performed by the legacy collector.
+
+The v2 `FLEXRAY_LOGGING`, `FLEXRAY_LOG_DIR`, `-o`, `-m`, `-p`, and `-l` controls do not apply to this branch.
+For standalone collection, raw-ID capture, queue/error handling improvements, and Cabana cycle-multiplexing examples,
+select `lrmaster-SP-flexraylog-v2` and follow that branch's README.
+
 <br><br><br><br>
 
 
