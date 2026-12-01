@@ -1,7 +1,9 @@
 """Range Rover Vogue 2017 stock ACC display and MADS release input."""
 
+import time
+
 from opendbc.can.parser import CANParser
-from opendbc.car import Bus
+from opendbc.car import Bus, structs
 from opendbc.car.landrover.values import CAR, CanBus, DBC
 
 SET_SPEED_FRAME = 0x284
@@ -13,6 +15,24 @@ GAP_LEVELS = (3, 2, 4, 1)
 # Match the RR2017 Panda safety hook. ACC OFF must predate the CANCEL press.
 ACC_FRESH_NS = 100_000_000
 ACC_OFF_CONFIRM_NS = 100_000_000
+
+
+def rr2017_can_time_ns():
+  # pandad timestamps both CAN echoes and pandaStates using nanos_since_boot().
+  return time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
+def rr2017_steering_ready(cp, sm, now_ns):
+  if not sm.all_checks(['pandaStates']) or not 0 <= now_ns - sm.logMonoTime['pandaStates'] <= 250_000_000:
+    return False
+  states = sm['pandaStates']
+  if len(states) != 1 or len(cp.safetyConfigs) != 1:
+    return False
+  panda, config = states[0], cp.safetyConfigs[0]
+  return (panda.safetyModel == config.safetyModel == structs.CarParams.SafetyModel.landrover and
+          panda.safetyParam == config.safetyParam and
+          panda.alternativeExperience == cp.alternativeExperience and not panda.safetyRxChecksInvalid and
+          not panda.heartbeatLost and panda.controlsAllowedLateral)
 
 
 class RR2017StockCruise:

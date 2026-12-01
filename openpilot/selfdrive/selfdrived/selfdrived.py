@@ -557,17 +557,14 @@ class SelfdriveD:
           error=True,
         )
 
-    # When the panda and selfdrived do not agree on controls_allowed
-    # we want to disengage openpilot. However the status from the panda goes through
-    # another socket other than the CAN messages and one can arrive earlier than the other.
-    # Therefore we allow a mismatch for two samples, then we trigger the disengagement.
+    # Allow for the delay between CAN and Panda status arriving on different sockets.
     if not self.enabled:
       self.mismatch_counter = 0
-
-    # All pandas not in silent mode must have controlsAllowed when openpilot is enabled
-    if self.enabled and any(not ps.controlsAllowed for ps in self.sm['pandaStates']
-           if ps.safetyModel not in IGNORED_SAFETY_MODES):
+    elif any(not ps.controlsAllowed for ps in self.sm['pandaStates'] if ps.safetyModel not in IGNORED_SAFETY_MODES):
       self.mismatch_counter += 1
+    elif self.mads.rr2017 and self.sm.all_checks(['pandaStates']) and any(
+        ps.safetyModel == SafetyModel.landrover and ps.controlsAllowed for ps in self.sm['pandaStates']):
+      self.mismatch_counter = 0
 
     return CS
 

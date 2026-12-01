@@ -66,7 +66,11 @@ def make_mads(mocker, steering_mode, defender_lkas=False):
   sd.enabled_prev = False
   sd.initialized = True
   sd.CS_prev = make_car_state()
-  sd.sm = {'pandaStates': [make_panda_state(mocker)]}
+  sd.sm = mocker.MagicMock()
+  samples = {'pandaStates': [make_panda_state(mocker)]}
+  sd.sm.__getitem__.side_effect = samples.__getitem__
+  sd.sm.__setitem__.side_effect = samples.__setitem__
+  sd.sm.all_checks.return_value = True
   sd.state_machine = mocker.MagicMock()
 
   mads = ModularAssistiveDrivingSystem(sd)
@@ -119,6 +123,38 @@ class TestRR2017Mads(OpenpilotTestCase):
     assert sd.enabled == (not disengage_on_accelerator)
     assert mads.active
     assert not sd.events_sp.has(EventNameSP.manualSteeringRequired)
+
+  def test_cancel_while_paused_prevents_silent_resume(self, mocker):
+    mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
+    mads.rr2017 = mads.no_main_cruise = mads.rr_acc_off_seen = True
+    mads.state_machine.state = State.paused
+    mads.enabled = True
+    cs = make_car_state(standstill=True)
+    cs.canValid = True
+    cs.cruiseState.available = False
+    cs.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.lkas, pressed=True)]
+    sd.events.add(EventName.wrongGear)
+    run_frames(mads, sd, cs)
+    assert not mads.enabled
+    cs.buttonEvents = []
+    run_frames(mads, sd, cs)
+    assert not mads.active
+
+  def test_rr_lateral_mismatch_requires_consecutive_checks(self, mocker):
+    mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
+    mads.rr2017 = mads.enabled = mads.active = sd.enabled = True
+    panda = sd.sm['pandaStates'][0]
+    panda.safetyModel = SafetyModel.landrover
+    for _ in range(200):
+      panda.controlsAllowedLateral = False
+      mads.data_sample()
+      panda.controlsAllowedLateral = True
+      mads.data_sample()
+    assert mads.lateral_mismatch_counter == 0
+    panda.controlsAllowedLateral = False
+    for _ in range(200):
+      mads.data_sample()
+    assert mads.lateral_mismatch_counter == 200
 
   def test_brake_then_cancel_without_gap_status(self, mocker):
     mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)

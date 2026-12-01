@@ -77,3 +77,52 @@ def test_cancel_does_not_use_stale_input(reason):
   stamp = start + (9 if reason == "stale_button" else 4) * dt
   decoder.update([(stamp, [pressed])], stamp)
   assert not decoder.lkas_release_requested
+
+
+def test_rr2017_requires_current_matching_panda_permission():
+  from unittest.mock import MagicMock
+  from opendbc.car import structs
+  from openpilot.cereal import log
+  from openpilot.selfdrive.car.rr2017_cruise import rr2017_steering_ready
+
+  cp = structs.CarParams(alternativeExperience=1024, safetyConfigs=[{'safetyModel': 'landrover', 'safetyParam': 49152}])
+  ps = log.PandaState.new_message(safetyModel='landrover', safetyParam=49152, alternativeExperience=1024,
+                                  controlsAllowed=True, controlsAllowedLateral=True)
+  sm = MagicMock()
+  sm.all_checks.return_value = True
+  sm.logMonoTime = {'pandaStates': 1_000_000_000}
+  sm.__getitem__.return_value = [ps]
+  assert rr2017_steering_ready(cp, sm, 1_100_000_000)
+  assert not rr2017_steering_ready(cp, sm, 900_000_000)
+  assert not rr2017_steering_ready(cp, sm, 1_250_000_001)
+  for key, value in [('controlsAllowedLateral', False), ('safetyRxChecksInvalid', True), ('heartbeatLost', True),
+                     ('safetyModel', 'noOutput'), ('safetyParam', 32768), ('alternativeExperience', 0)]:
+    other = ps.as_reader().as_builder()
+    setattr(other, key, value)
+    sm.__getitem__.return_value = [other]
+    assert not rr2017_steering_ready(cp, sm, 1_100_000_000)
+  sm.__getitem__.return_value = []
+  assert not rr2017_steering_ready(cp, sm, 1_100_000_000)
+
+
+@pytest.mark.parametrize('mads,rr_mads,disengage,expected', [
+  (True, True, True, 0xC000), (True, True, False, 0xC000), (True, False, False, 0xA000),
+  (False, True, False, 0xA000), (False, False, True, 0x9000),
+])
+def test_rr2017_selects_matching_host_and_panda_gas_policy(mads, rr_mads, disengage, expected):
+  from unittest.mock import MagicMock
+  from opendbc.car import structs
+  from opendbc.car.landrover.values import CAR, rr2017_gas_disengages
+  from opendbc.safety import ALTERNATIVE_EXPERIENCE
+  from openpilot.sunnypilot.mads.helpers import set_alternative_experience
+
+  cp = structs.CarParams(carFingerprint=CAR.RANGEROVER_VOGUE_2017, safetyConfigs=[{'safetyModel': 'landrover', 'safetyParam': 0xC000}],
+                         alternativeExperience=ALTERNATIVE_EXPERIENCE.ENABLE_MADS)
+  params = MagicMock()
+  params.get_bool.side_effect = {'Mads': mads, 'DisengageOnAccelerator': disengage}.__getitem__
+  params.get.return_value = rr_mads
+  set_alternative_experience(cp, structs.CarParamsSP(), params)
+  assert cp.safetyConfigs[0].safetyParam == expected
+  assert bool(cp.alternativeExperience & ALTERNATIVE_EXPERIENCE.ENABLE_MADS) == (expected == 0xC000)
+  assert rr2017_gas_disengages(cp.safetyConfigs, True, False) == (expected == 0x9000)
+  assert not rr2017_gas_disengages(cp.safetyConfigs, True, True)

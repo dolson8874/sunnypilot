@@ -117,12 +117,15 @@ class ModularAssistiveDrivingSystem:
     # When the safety and selfdrived do not agree on controls_allowed_lateral
     # we want to disengage sunnypilot. However the status from the panda goes through
     # another socket other than the CAN messages and one can arrive earlier than the other.
-    # Therefore we allow a mismatch for two samples, then we trigger the disengagement.
-    if not self.active or self.selfdrive.enabled:
+    # The counter is measured in control cycles.
+    if not self.active or (self.selfdrive.enabled and not self.rr2017):
       self.lateral_mismatch_counter = 0
     elif any(not ps.controlsAllowedLateral for ps in self.selfdrive.sm['pandaStates']
              if ps.safetyModel not in IGNORED_SAFETY_MODES):
       self.lateral_mismatch_counter += 1
+    elif self.rr2017 and self.selfdrive.sm.all_checks(['pandaStates']) and any(
+        ps.safetyModel == SafetyModel.landrover and ps.controlsAllowedLateral for ps in self.selfdrive.sm['pandaStates']):
+      self.lateral_mismatch_counter = 0
 
   def update_events(self, CS: structs.CarState):
     if not self.selfdrive.enabled and self.enabled:
@@ -180,7 +183,7 @@ class ModularAssistiveDrivingSystem:
         if not self.selfdrive.enabled and self.selfdrive.enabled_prev:
           self.events_sp.add(EventNameSP.manualLongitudinalRequired)
       if self.rr2017 and be.type == ButtonType.lkas and be.pressed:
-        if self.active:
+        if self.enabled:
           self.events_sp.remove(EventNameSP.silentLkasDisable)
           self.events_sp.add(EventNameSP.manualSteeringRequired)
         continue
