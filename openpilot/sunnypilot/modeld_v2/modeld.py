@@ -376,6 +376,7 @@ def main(demo=False):
   blendful_enabled = params.get_bool("Blendful")
   preference = read_lane_preference(params, use_legacy_defender_preference=use_legacy_defender_preference)
   blendful = Blendful(guard_lane_center=True, preference=preference)
+  preference_read_at = time.monotonic()
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -420,6 +421,9 @@ def main(demo=False):
       model.PLANPLUS_CONTROL = params.get("PlanplusControl", return_default=True)
       camera_offset_helper.set_offset(params.get("CameraOffset", return_default=True))
       blendful_enabled = params.get_bool("Blendful")
+    now = time.monotonic()
+    if blendful_enabled and now - preference_read_at >= 0.25:
+      preference_read_at = now
       blendful.preference = read_lane_preference(params, use_legacy_defender_preference=use_legacy_defender_preference)
     lat_delay = model.lat_delay + model.LAT_SMOOTH_SECONDS
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:

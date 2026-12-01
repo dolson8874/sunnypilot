@@ -23,7 +23,9 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from enum import IntEnum
 
 if gui_app.sunnypilot_ui():
+  from openpilot.selfdrive.ui.sunnypilot.model_info import BELOW_STEER_SPEED_WARNING
   from openpilot.selfdrive.ui.sunnypilot.mici.onroad.hud_renderer import HudRendererSP as HudRenderer
+  from openpilot.selfdrive.ui.sunnypilot.onroad.lane_preference import OnroadLanePreference
   from openpilot.selfdrive.ui.sunnypilot.ui_state import OnroadTimerStatus
 
 OpState = log.SelfdriveState.OpenpilotState
@@ -181,6 +183,7 @@ class AugmentedRoadView(CameraView):
     self._cruise_analysis_renderer = CruiseAnalysisRenderer()
     self._long_indicator = LongIndicator()
     self._alert_renderer = AlertRenderer()
+    self._lane_preference = OnroadLanePreference(compact=True) if gui_app.sunnypilot_ui() else None
     self._driver_state_renderer = DriverStateRenderer()
     self._confidence_ball = ConfidenceBall()
     self._offroad_label = UnifiedLabel("start the car to\nuse sunnypilot", 54, FontWeight.DISPLAY,
@@ -209,6 +212,22 @@ class AugmentedRoadView(CameraView):
     # Don't trigger click callback if bookmark was triggered
     if not self._bookmark_icon.interacting():
       super()._handle_mouse_release(mouse_pos)
+
+  def update_lane_preference(self, driving_view_visible: bool) -> None:
+    if self._lane_preference is None:
+      return
+    alert, animating_out = self._alert_renderer.will_render()
+    low_speed = alert is not None and not animating_out and alert.alert_type == BELOW_STEER_SPEED_WARNING
+    navigation = ui_state.navigation_enabled and ui_state.nav_destination_set
+    position = None
+    if driving_view_visible and self.enabled and not navigation and not self.is_swiping_left():
+      if alert is None:
+        position = (self.rect.x + self.rect.width / 2, self.rect.y + self.rect.height / 2)
+      elif low_speed and not alert.text2:
+        height = self._alert_renderer.primary_text_height(alert, int(self.rect.width - SIDE_PANEL_WIDTH))
+        if height + 8 <= self.rect.height - 66:
+          position = (self.rect.x + self.rect.width / 2, self.rect.y + self.rect.height - 42)
+    self._lane_preference.update(gui_app.mouse_events, position, low_speed=low_speed)
 
   def _render(self, _):
     # Draw text if not onroad
@@ -267,6 +286,8 @@ class AugmentedRoadView(CameraView):
       self._cruise_analysis_renderer.render(self._content_rect)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
+    if self._lane_preference is not None:
+      self._lane_preference.render()
 
     # Draw fake rounded border
     rl.draw_rectangle_rounded_lines_ex(self._content_rect, 0.2 * 1.02, 10, 50, rl.BLACK)
@@ -399,6 +420,7 @@ class AugmentedRoadView(CameraView):
 
   def hide_event(self):
     if gui_app.sunnypilot_ui():
+      self._lane_preference.close()
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.PAUSE)
 
 

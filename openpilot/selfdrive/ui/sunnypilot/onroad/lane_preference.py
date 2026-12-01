@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import time
+
+import pyray as rl
+
+from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_label,
+                                                         lane_preference_status, onroad_lane_preference_edit_allowed,
+                                                         save_lane_preference)
+from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS
+from openpilot.system.ui.lib.application import MouseEvent, MousePos, TextAlignment
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.widgets.label import gui_label
+
+
+class OnroadLanePreference:
+  AUTO_CLOSE_SECONDS = 3.0
+
+  def __init__(self, *, compact: bool):
+    self.compact = compact
+    self._position: tuple[float, float] | None = None
+    self._deadline: float | None = None
+    self._read_at = 0.0
+    self._level = 0
+    self._low_speed = False
+    self._capturing = False
+    self._pressed: str | None = None
+
+  def _panel(self) -> rl.Rectangle | None:
+    if self._position is None:
+      return None
+    x, y = self._position
+    height = 48 if self.compact else 90
+    if self._deadline is None:
+      width = 112 if self.compact else 200
+    else:
+      width = 192 if self.compact else 350
+    return rl.Rectangle(x - width / 2, y - height / 2, width, height)
+
+  def _button_width(self) -> int:
+    return 48 if self.compact else 90
+
+  def _target(self, pos: MousePos) -> str | None:
+    panel = self._panel()
+    if panel is None or not rl.check_collision_point_rec(pos, panel):
+      return None
+    if self._deadline is None:
+      return "open"
+    if pos.x < panel.x + self._button_width():
+      return "left"
+    if pos.x >= panel.x + panel.width - self._button_width():
+      return "right"
+    return "label"
+
+  def close(self) -> None:
+    self._deadline = None
+    self._pressed = None
+
+  def update(self, events: list[MouseEvent], position: tuple[float, float] | None, *, low_speed: bool = False) -> None:
+    # Capture before the camera and its parent scroller process this frame's touches.
+    now = time.monotonic()
+    if position is not None and not onroad_lane_preference_edit_allowed():
+      position = None
+    if (position != self._position or low_speed != self._low_speed or
+        (self._deadline is not None and now >= self._deadline)):
+      self.close()
+    self._position, self._low_speed = position, low_speed
+    if position is not None and self._deadline is None and now >= self._read_at:
+      self._level = current_lane_preference()
+      self._read_at = now + 0.25
+
+    if not events:
+      return
+    remaining = []
+    for event in events:
+      if event.slot != 0:
+        remaining.append(event)
+        continue
+      hit = self._target(event.pos)
+      if event.left_pressed:
+        self._capturing = hit is not None
+        self._pressed = hit
+      if not self._capturing:
+        remaining.append(event)
+        continue
+      if hit != self._pressed:
+        self._pressed = None
+      if event.left_released:
+        if self._pressed == "open" and onroad_lane_preference_edit_allowed():
+          self._deadline = now + self.AUTO_CLOSE_SECONDS
+        elif self._pressed in ("left", "right"):
+          level = self._level + (-1 if self._pressed == "left" else 1)
+          if save_lane_preference(level, from_driving_view=True):
+            self._level = level
+            self._read_at = now + 0.25
+            self._deadline = now + self.AUTO_CLOSE_SECONDS
+        self._capturing = False
+        self._pressed = None
+    events[:] = remaining
+
+  def render(self) -> None:
+    panel = self._panel()
+    if panel is None:
+      return
+    rl.draw_rectangle_rounded(panel, 0.35, 8, rl.Color(8, 13, 19, 220))
+    font_size = 18 if self.compact else 36
+    label = panel
+    text = lane_preference_label(self._level, compact=True)
+    if self._deadline is not None:
+      w = self._button_width()
+      for glyph, x, step in (("-", panel.x, -1), ("+", panel.x + panel.width - w, 1)):
+        color = rl.WHITE if self._level + step in PREFERENCE_LEVELS else rl.GRAY
+        gui_label(rl.Rectangle(x, panel.y, w, panel.height), glyph, font_size * 2, color=color, alignment=TextAlignment.CENTER)
+      label = rl.Rectangle(panel.x + w, panel.y, panel.width - 2 * w, panel.height / 2)
+      status = tr("Pending") if self._low_speed else lane_preference_status(self._level)
+      status_rect = rl.Rectangle(label.x, label.y + label.height, label.width, label.height)
+      gui_label(status_rect, status, font_size - 3, color=rl.LIGHTGRAY, alignment=TextAlignment.CENTER)
+    gui_label(label, text, font_size, alignment=TextAlignment.CENTER)

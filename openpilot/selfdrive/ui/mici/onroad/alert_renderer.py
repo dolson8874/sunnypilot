@@ -305,21 +305,22 @@ class AlertRenderer(Widget, SpeedLimitAlertRenderer):
                                  int(bg_height - solid_height),
                                  color, translucent_color)
 
+  @staticmethod
+  def _primary_font_size(text: str, has_icon: bool) -> int:
+    # TODO: there should be a common way to determine font size based on text length to maximize rect
+    size = 82 if len(text) <= 12 else (70 if len(text) <= 16 else 54)
+    return size - 10 if has_icon else size
+
+  def primary_text_height(self, alert: Alert, width: int) -> float:
+    text = alert.text1.lower().replace('calibrating: ', 'calibrating:\n')
+    self._alert_text1_label.set_text(text)
+    self._alert_text1_label.set_font_size(self._primary_font_size(text, False))
+    return self._alert_text1_label.get_content_height(width - ALERT_MARGIN)
+
   def _draw_text(self, alert: Alert, alert_layout: AlertLayout) -> None:
     icon_side = alert_layout.icon.side if alert_layout.icon is not None else None
-
-    # TODO: hack
     alert_text1 = alert.text1.lower().replace('calibrating: ', 'calibrating:\n')
-    # TODO: there should be a common way to determine font size based on text length to maximize rect
-    if len(alert_text1) <= 12:
-      font_size = 92 - 10
-    elif len(alert_text1) <= 16:
-      font_size = 70
-    else:
-      font_size = 64 - 10
-
-    if icon_side is not None:
-      font_size -= 10
+    font_size = self._primary_font_size(alert_text1, icon_side is not None)
 
     color = rl.Color(255, 255, 255, int(255 * 0.9 * self._alpha_filter.x))
 
