@@ -6,14 +6,14 @@
 <br><br>
 # 🚘 This repository adds LAND ROVER vehicles to sunnypilot.
 
-This README describes **`archive/lrmaster-SP-flexraylog`**, the preserved legacy FlexRay branch.
+This README describes **`old/lrmaster-SP-flexraylog`**, the preserved legacy FlexRay branch.
 It uses the older pandad-integrated FTDI adapter and capture daemon. The launcher defaults to AGNOS 12.8 on C3 and AGNOS 16 on the standard launch path.
 
 | Branch | Purpose |
 | --- | --- |
 | `lrmaster-SP` | Land Rover base branch for C3X |
 | `lrmaster-SP-tici` | Land Rover branch for C3 |
-| `archive/lrmaster-SP-flexraylog` | Legacy FlexRay implementation; clone command below |
+| `old/lrmaster-SP-flexraylog` | Legacy FlexRay implementation; clone command below |
 | `lrmaster-SP-flexraylog-v2` | Standalone FlexRay capture with the current Panda architecture |
 
 ### Clone this branch
@@ -22,7 +22,7 @@ Back up any existing `/data/openpilot` installation before cloning into that pat
 
 ```bash
 cd /data
-git clone --recurse-submodules --branch archive/lrmaster-SP-flexraylog https://github.com/dolson8874/sunnypilot.git openpilot
+git clone --recurse-submodules --branch old/lrmaster-SP-flexraylog https://github.com/dolson8874/sunnypilot.git openpilot
 cd /data/openpilot
 scons -j8
 ```
