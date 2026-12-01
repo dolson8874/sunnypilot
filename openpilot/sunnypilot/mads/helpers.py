@@ -44,12 +44,18 @@ def read_steering_mode_param(CP: structs.CarParams, CP_SP: structs.CarParamsSP, 
 def set_alternative_experience(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params: Params):
   enabled = params.get_bool("Mads")
   if CP.carFingerprint == LANDROVER.RANGEROVER_VOGUE_2017:
+    CP.alternativeExperience &= ~ALTERNATIVE_EXPERIENCE.ENABLE_MADS
     for config in CP.safetyConfigs:
       if config.safetyModel == structs.CarParams.SafetyModel.landrover:
-        config.safetyParam &= ~LandroverFlags.RR2017_MADS.value
+        config.safetyParam &= ~(LandroverFlags.RR2017_MADS | LandroverFlags.RR2017_STOCK_GAS_OVERRIDE |
+                                LandroverFlags.RR2017_STOCK_DISENGAGE_ON_GAS).value
         if enabled and params.get("RR2017Mads", return_default=True):
           CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ENABLE_MADS
           config.safetyParam |= LandroverFlags.RR2017_MADS.value
+        elif params.get_bool("DisengageOnAccelerator"):
+          config.safetyParam |= LandroverFlags.RR2017_STOCK_DISENGAGE_ON_GAS.value
+        else:
+          config.safetyParam |= LandroverFlags.RR2017_STOCK_GAS_OVERRIDE.value
     return
 
   steering_mode = read_steering_mode_param(CP, CP_SP, params)

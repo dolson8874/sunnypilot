@@ -3,6 +3,7 @@ from opendbc.car.structs import car
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.interfaces import MAX_CTRL_SPEED
+from opendbc.car.landrover.values import rr2017_gas_disengages
 from opendbc.car.toyota.values import ToyotaFlags
 
 from openpilot.selfdrive.selfdrived.events import Events
@@ -95,6 +96,8 @@ class CarEvents:
       #   events.add(EventName.steerTimeLimit)
 
     elif self.CP.brand == 'landrover':
+      if rr2017_gas_disengages(self.CP.safetyConfigs, CS.gasPressed, CS_prev.gasPressed):
+        events.add(EventName.pedalPressed)
       if CS.vEgo < (self.CP.minSteerSpeed + 0.5) and self.CP.minSteerSpeed > 10.:        
         self.low_speed_alert = True
       if CS.vEgo > (self.CP.minSteerSpeed + 1.):
