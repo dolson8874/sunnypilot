@@ -17,7 +17,7 @@ The local C3 StarPilot TICI WIP has separate installation requirements.
 | `lrmaster-SP` | Land Rover upstream-master integration for C3X and C4 |
 | `test/lrmaster-SP-wip` | Defender WIP with CAN logging for C3X and C4 |
 | `lrmaster-SP-tici` | C3 base branch |
-| `archive/lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
+| `old/lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
 | `lrmaster-SP-flexraylog-v2` | Separate master-based FlexRay capture branch for C3X and C4 |
 | `test/lrmaster-SP-flexraylog-v2-wip` | This branch: FlexRay source 4/5/6 logging and read-only analysis observations for C3X and C4; clone command below |
 
