@@ -109,9 +109,6 @@ If automatic detection is unavailable, select **Land Rover Range Rover Vogue 201
 The Range Rover keeps stock ACC and shows its set speed and following distance. Enable MADS and Range Rover MADS to start steering with stock ACC. CANCEL turns off stock ACC while it is engaged. After ACC is off, a separate CANCEL press releases MADS steering, including when steering is paused. The following-distance setting only controls stock ACC spacing.
 Pandad rejects a legacy Land Rover configuration that would otherwise select BYD safety.
 
-The existing Land Rover disabled-angle and real-time safety test failures remain deferred.
-This integration preserves the current steering limits and adapts the upstream schema/model APIs;
-it does not apply the separately recorded functional improvements.
 The release integration branches are retained locally for comparison and rollback;
 they are not published clone targets on GitHub.
 
