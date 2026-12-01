@@ -6,9 +6,9 @@
 <br><br>
 # 🚘 This repository adds LAND ROVER vehicles to sunnypilot.
 
-This README describes **`test/lrmaster-SP-tici-wip`**, the C3 test branch based on `test/lrmaster-SP-wip`.
+This README describes **`lrmaster-SP-tici`**, the Land Rover branch for comma three (TICI).
 
-The C3 uses **StarPilot AGNOS 20.5.5** as its operating system. The application, UI, model manager, and vehicle integration come from **sunnypilot `test/lrmaster-SP-wip`**. This port also brings StarPilot’s AR0231 camera support into sunnypilot’s camera service.
+The C3 uses **StarPilot AGNOS 20.5.5** as its operating system. The application, UI, model manager, and vehicle integration come from sunnypilot. This port also brings StarPilot’s AR0231 camera support into sunnypilot’s camera service.
 
 ### First install on comma three
 
@@ -29,9 +29,9 @@ Continue when the output is `20.5.5`. This branch expects that exact C3 version.
 Clone to a separate directory and verify the checkout before moving the active app:
 
 ```sh
-git clone --recurse-submodules --branch test/lrmaster-SP-tici-wip \
-  https://github.com/dolson8874/sunnypilot.git /data/openpilot-tici-wip &&
-cd /data/openpilot-tici-wip &&
+git clone --recurse-submodules --branch lrmaster-SP-tici \
+  https://github.com/dolson8874/sunnypilot.git /data/openpilot-tici-staged &&
+cd /data/openpilot-tici-staged &&
 python3 openpilot/common/hardware/comma/starpilot_agnos.py &&
 git submodule status --recursive
 ```
@@ -42,7 +42,7 @@ The submodule status lines should begin with a space, indicating the recorded co
 (
   set -e
   cd /data
-  test -x openpilot-tici-wip/launch_openpilot.sh
+  test -x openpilot-tici-staged/launch_openpilot.sh
   backup=$(mktemp -d /data/sunnypilot-backup.XXXXXX)
   if [ -e continue.sh ] || [ -L continue.sh ]; then
     cp -a -- continue.sh "$backup/continue.sh"
@@ -50,7 +50,7 @@ The submodule status lines should begin with a space, indicating the recorded co
   if [ -e openpilot ] || [ -L openpilot ]; then
     mv -T -- openpilot "$backup/openpilot"
   fi
-  if ! mv -T -- openpilot-tici-wip openpilot; then
+  if ! mv -T -- openpilot-tici-staged openpilot; then
     if [ -e "$backup/openpilot" ] || [ -L "$backup/openpilot" ]; then
       mv -T -- "$backup/openpilot" openpilot
     fi
@@ -85,14 +85,14 @@ From the already active checkout:
 
 ```sh
 cd /data/openpilot &&
-test "$(git branch --show-current)" = "test/lrmaster-SP-tici-wip" &&
-git pull --ff-only &&
+test "$(git branch --show-current)" = "lrmaster-SP-tici" &&
+git pull --ff-only origin lrmaster-SP-tici &&
 git submodule sync --recursive &&
 git submodule update --init --recursive &&
 git submodule status --recursive
 ```
 
-If the branch check fails, use the first-install procedure to prepare a separate checkout. A source update on the same active path keeps the boot script in place. For a manual update that changes native code or message schemas, remove the `prebuilt` marker after the update succeeds and reboot while offroad to run the normal build. To build the Panda and pandad targets explicitly, run:
+For the first switch from `test/lrmaster-SP-tici-wip` or the older AGNOS 12.8 checkout, use the first-install procedure to verify AGNOS 20.5.5 and prepare a separate app checkout. Keep the previous app and its compatible OS available for recovery. The in-app updater does not perform this first switch. A source update on the same active path keeps the boot script in place. For a manual update that changes native code or message schemas, remove the `prebuilt` marker after the update succeeds and reboot while offroad to run the normal build. To build the Panda and pandad targets explicitly, run:
 
 ```sh
 scons -u -j2 openpilot/selfdrive/pandad/pandad \
@@ -103,7 +103,7 @@ The software updater stages this branch's app updates in `/data/safe_staging_sta
 
 ### CAN logging and branch integration
 
-This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration. Use `test/lrmaster-SP-flexraylog-v2-wip` for USB/SPI FlexRay capture and live FlexRay analysis in Cabana.
+This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration. Use `lrmaster-SP-flexraylog-v2` for USB/SPI FlexRay capture and live FlexRay analysis in Cabana.
 
 `git submodule update --init --recursive` checks out the exact submodule commits recorded by this branch.
 Do not use `git submodule update --remote` to prepare a matching device checkout.
@@ -111,14 +111,14 @@ When integrating an upstream release, merge and publish the forked `panda` and `
 commits first, then record their new pointers here. The commits must be reachable from the URLs in `.gitmodules`.
 This branch integrates upstream master directly; it does not merge the release stabilization history first.
 Source packages now live under `openpilot/`; use the repository root for SCons and dependency setup.
-The base WIP defaults to AGNOS 19.9. This test branch requires StarPilot C3 AGNOS 20.5.5 and awaits device and vehicle validation.
+This branch requires StarPilot C3 AGNOS 20.5.5.
 
 Land Rover uses safety model **39** because upstream uses **35 for BYD**, **36 for Volvo**,
 **37 for BMW**, and **38 for MG**. Upgrade the application and Panda firmware together.
 Regenerate CarParams using the normal startup/fingerprinting process; do not reuse legacy Land Rover safety ID 35.
 Pandad rejects a legacy Land Rover configuration that would otherwise select BYD safety.
 
-The pinned `opendbc_repo` retains the Defender WIP implementation and adds Range Rover Vogue 2017. Select **Land Rover Range Rover Vogue 2017** in Vehicle settings if automatic detection is unavailable. The Range Rover uses stock ACC and supports a vehicle-specific MADS toggle. Setting the following distance to 4 disengages steering. The Range Rover port is for offroad verification and has pending vehicle validation.
+The pinned `opendbc_repo` retains the Defender WIP implementation and adds Range Rover Vogue 2017. Select **Land Rover Range Rover Vogue 2017** in Vehicle settings if automatic detection is unavailable. The Range Rover keeps stock ACC and shows its set speed and following distance. Enable MADS and Range Rover MADS to start steering with stock ACC. CANCEL turns off stock ACC while it is engaged. After ACC is off, a separate CANCEL press releases MADS steering, including when steering is paused. The following-distance setting only controls stock ACC spacing.
 The release integration branches are retained locally for comparison and rollback;
 they are not published clone targets on GitHub.
 

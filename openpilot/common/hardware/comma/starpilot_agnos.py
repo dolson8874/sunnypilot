@@ -1,4 +1,4 @@
-"""Retain the externally installed StarPilot AGNOS on the C3 test branch."""
+"""Retain the externally installed StarPilot AGNOS on the C3 branch."""
 import argparse
 from pathlib import Path
 
@@ -6,7 +6,8 @@ DEVICE_MODEL = Path('/sys/firmware/devicetree/base/model')
 OS_VERSION = Path('/VERSION')
 REQUIRED_MODEL = 'comma tici'
 REQUIRED_VERSION = '20.5.5'
-UPDATE_BRANCH = 'test/lrmaster-SP-tici-wip'
+UPDATE_BRANCH = 'lrmaster-SP-tici'
+VALIDATION_BRANCH = 'test/release-lrmaster-SP-tici'
 POLICY_FILES = (
   'launch_openpilot.sh',
   'launch_env.sh',
@@ -28,7 +29,7 @@ def require_supported_device() -> None:
 
 
 def supports_tici_onroad(channel: str, channel_type: str) -> bool:
-  if channel != UPDATE_BRANCH:
+  if channel not in (UPDATE_BRANCH, VALIDATION_BRANCH):
     return channel_type == 'tici'
   try:
     require_supported_device()

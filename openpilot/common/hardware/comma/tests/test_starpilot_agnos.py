@@ -34,7 +34,7 @@ class TestStarPilotAgnos(unittest.TestCase):
                 starpilot_agnos.require_supported_device()
 
   def test_tici_wip_onroad_requires_verified_port(self):
-    channel = 'test/lrmaster-SP-tici-wip'
+    channel = 'lrmaster-SP-tici'
     self.assertEqual(starpilot_agnos.UPDATE_BRANCH, channel)
     for device, version, supported in (
       ('comma tici', '20.5.5', True),
@@ -51,6 +51,13 @@ class TestStarPilotAgnos(unittest.TestCase):
           self.assertEqual(starpilot_agnos.supports_tici_onroad(channel, 'feature'), supported)
           os_version.unlink()
           self.assertFalse(starpilot_agnos.supports_tici_onroad(channel, 'feature'))
+
+  def test_release_candidate_requires_starpilot_agnos(self):
+    channel = 'test/release-lrmaster-SP-tici'
+    with patch.object(starpilot_agnos, 'require_supported_device'):
+      self.assertTrue(starpilot_agnos.supports_tici_onroad(channel, 'tici'))
+    with patch.object(starpilot_agnos, 'require_supported_device', side_effect=RuntimeError('unsupported OS')):
+      self.assertFalse(starpilot_agnos.supports_tici_onroad(channel, 'tici'))
 
   def test_other_tici_channels_use_standard_classification(self):
     with patch.object(starpilot_agnos, 'require_supported_device', side_effect=AssertionError('unexpected OS check')):
