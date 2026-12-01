@@ -5,17 +5,50 @@
 
 <br><br>
 # 🚘 This branch adds LAND ROVER vehicles to Sunnypilot.
- lrmaster-SP-tici is for C3 branch.
- lrmaster-SP is for C3X branch.
+This branch is `lrmaster-SP-agnos12.8-tici` for comma three (TICI) running AGNOS **12.8**.
+For comma three with StarPilot AGNOS 20.5.5, use the separate `lrmaster-SP-tici` branch and its installation guide.
 
+### Install on C3 with AGNOS 12.8
+
+Work offroad and keep a backup of any existing app. The startup script uses `/data/openpilot`.
+
+```sh
+test "$(cat /VERSION)" = "12.8" &&
+cd /data &&
+test ! -e openpilot && test ! -L openpilot &&
+git clone --recurse-submodules --branch lrmaster-SP-agnos12.8-tici https://github.com/dolson8874/sunnypilot.git openpilot &&
+cd openpilot &&
+git submodule status --recursive &&
+scons -j8
 ```
- cd /data
- mv openpilot openpilot.bak
- git clone -b lrmaster-SP-tici --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot
- cd /data/openpilot
- scons -j8
- sudo reboot
+
+After a successful build, reboot offroad.
+
+### Switch an existing AGNOS 12.8 checkout
+
+From a clean checkout on the former `lrmaster-SP-tici` branch, switch before downloading an app update.
+
+```sh
+test "$(cat /VERSION)" = "12.8" &&
+cd /data/openpilot &&
+git fetch --no-recurse-submodules origin &&
+git switch lrmaster-SP-agnos12.8-tici
 ```
+
+In **Settings → Software**, set **Target Branch** to `lrmaster-SP-agnos12.8-tici` so the device updater follows the AGNOS 12.8 branch. Complete the shell update below to align the checkout and submodules.
+
+### Update the AGNOS 12.8 checkout
+
+```sh
+test "$(cat /VERSION)" = "12.8" &&
+cd /data/openpilot &&
+test "$(git branch --show-current)" = "lrmaster-SP-agnos12.8-tici" &&
+git pull --ff-only origin lrmaster-SP-agnos12.8-tici &&
+git submodule sync --recursive &&
+git submodule update --init --recursive &&
+git submodule status --recursive
+```
+
 <br><br><br><br>
 
 
