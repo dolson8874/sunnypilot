@@ -17,7 +17,7 @@ The local C3 StarPilot TICI WIP has separate installation requirements.
 | `test/lrmaster-SP-wip` | Defender WIP with CAN logging |
 | `test/lrmaster-SP-flexraylog-v2-wip` | Defender WIP with the standalone FlexRay capture path |
 | `lrmaster-SP-tici` | C3 base branch |
-| `archive/lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
+| `old/lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
 | `lrmaster-SP-flexraylog-v2` | Standalone FlexRay capture for C3X and C4 |
 
 ### First install on C3X or C4
