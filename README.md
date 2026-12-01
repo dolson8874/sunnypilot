@@ -5,13 +5,13 @@
 
 <br><br>
 # 🚘 This repository adds LAND ROVER vehicles to Sunnypilot.
- lrmaster-SP is for C3X branch.
- lrmaster-SP-tici is for C3 branch.
+This branch preserves the Land Rover integration as `archive/lrmaster-SP-v2026.001.001`.
+For current installations, use the README on `lrmaster-SP` or `lrmaster-SP-tici`.
 
 ```
  cd /data
  mv openpilot openpilot.bak
- git clone -b lrmaster-SP --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot
+ git clone -b archive/lrmaster-SP-v2026.001.001 --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot
  cd /data/openpilot
  scons -j8
  sudo reboot
