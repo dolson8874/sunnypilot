@@ -6,28 +6,28 @@
 <br><br>
 # 🚘 This repository adds LAND ROVER vehicles to sunnypilot.
 
-This README describes **`test/lrmaster-SP-wip`**, the Land Rover development branch for C3X and C4 with Defender CAN1 cruise and radar integration, Range Rover Vogue 2017 support, and Blendful lane position settings.
+This README describes **`lrmaster-SP`**, the Land Rover branch for C3X and C4 with Defender CAN1 cruise and radar integration, Range Rover Vogue 2017 support, and Blendful lane position settings.
 The pinned upstream master is **`3d8f211d4b2d7c4a981633783232c8ff8dbe402b`**
 (sunnypilot **2026.003.000**, openpilot **0.11.3**).
-The local C3 StarPilot TICI WIP has separate installation requirements.
+The comma three uses `lrmaster-SP-tici` with separate StarPilot AGNOS installation requirements.
 
 | Published branch | Purpose |
 | --- | --- |
 | `lrmaster-SP` | Land Rover upstream-master integration for C3X and C4 |
 | `test/lrmaster-SP-wip` | Defender WIP with CAN logging |
 | `test/lrmaster-SP-flexraylog-v2-wip` | Defender WIP with the standalone FlexRay capture path |
-| `lrmaster-SP-tici` | C3 base branch |
+| `lrmaster-SP-tici` | C3 with StarPilot AGNOS 20.5.5 |
 | `lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
 | `lrmaster-SP-flexraylog-v2` | Standalone FlexRay capture for C3X and C4 |
 
 ### First install on C3X or C4
 
-This branch targets **C3X or C4** with **AGNOS 19.9**. Run the commands in an offroad device shell with internet access. The device launcher uses `/data/openpilot`. Back up and move an existing installation out of that path before cloning. For an existing checkout of this WIP, use the update steps below.
+This branch targets **C3X or C4** with **AGNOS 19.9**. Run the commands in an offroad device shell with internet access. The device launcher uses `/data/openpilot`. Back up and move an existing installation out of that path before cloning. For an existing checkout of this branch, use the update steps below.
 
 ```bash
 cd /data &&
 test ! -e openpilot && test ! -L openpilot &&
-git clone --branch test/lrmaster-SP-wip --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot &&
+git clone --branch lrmaster-SP --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot &&
 cd /data/openpilot &&
 git log -1 --oneline --decorate &&
 git submodule status --recursive
@@ -37,16 +37,28 @@ After the clone succeeds, reboot while offroad and wait for the startup build. T
 
 ### Update from the device screen
 
-While offroad, open **Settings → Software** on an installation whose Git origin is `dolson8874/sunnypilot`. Select `test/lrmaster-SP-wip` under **Target Branch**, check for an update, download it, and install it. Check the branch and commit after the restart.
+While offroad, open **Settings → Software** on an installation whose Git origin is `dolson8874/sunnypilot`. Select `lrmaster-SP` under **Target Branch**, check for an update, download it, and install it. Check the branch and commit after the restart.
 
-### Update an existing WIP checkout from the shell
+### Switch from the WIP branch
+
+From a clean checkout of `test/lrmaster-SP-wip`, select `lrmaster-SP` in the software updater or switch using SSH. Preserve any local changes before switching.
+
+```sh
+cd /data/openpilot &&
+git fetch --no-recurse-submodules origin &&
+git switch lrmaster-SP
+```
+
+Then run the shell update below to align the submodules and check the version.
+
+### Update an existing checkout from the shell
 
 While offroad, check `git -C /data/openpilot status --short --branch` and `git -C /data/openpilot remote get-url origin`. Preserve local changes, including changes in submodules, before updating. Confirm the checkout is from `dolson8874/sunnypilot`.
 
 ```bash
 cd /data/openpilot &&
-test "$(git branch --show-current)" = "test/lrmaster-SP-wip" &&
-git pull --ff-only origin test/lrmaster-SP-wip &&
+test "$(git branch --show-current)" = "lrmaster-SP" &&
+git pull --ff-only origin lrmaster-SP &&
 git submodule sync --recursive &&
 git submodule update --init --recursive &&
 git log -1 --oneline --decorate &&
@@ -57,7 +69,7 @@ After a successful shell update, remove `/data/openpilot/prebuilt` before reboot
 
 ### CAN logging and branch integration
 
-This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender CAN1 cruise and radar inputs still require the compatible FPGA setup. Use `test/lrmaster-SP-flexraylog-v2-wip` for USB/SPI FlexRay capture and live FlexRay analysis in Cabana.
+This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender CAN1 cruise and radar inputs still require the compatible FPGA setup. Use `lrmaster-SP-flexraylog-v2` for USB/SPI FlexRay capture and live FlexRay analysis in Cabana.
 
 `git submodule update --init --recursive` checks out the exact submodule commits recorded by this branch.
 Do not use `git submodule update --remote` to prepare a matching device checkout.
@@ -71,7 +83,7 @@ Land Rover uses safety model **39** because upstream uses **35 for BYD**, **36 f
 **37 for BMW**, and **38 for MG**. Upgrade the application and Panda firmware together.
 Regenerate CarParams using the normal startup/fingerprinting process; do not reuse legacy Land Rover safety ID 35.
 If automatic detection is unavailable, select **Land Rover Range Rover Vogue 2017** in Vehicle settings on C3X or use the **Range Rover 2017** settings page on C4.
-The Range Rover keeps stock ACC and shows its set speed and following distance. Enable MADS and Range Rover MADS to start steering with stock ACC. Selecting following distance 4 releases MADS steering.
+The Range Rover keeps stock ACC and shows its set speed and following distance. Enable MADS and Range Rover MADS to start steering with stock ACC. CANCEL turns off stock ACC while it is engaged. After ACC is off, a separate CANCEL press releases MADS steering, including when steering is paused. The following-distance setting only controls stock ACC spacing.
 Pandad rejects a legacy Land Rover configuration that would otherwise select BYD safety.
 
 This branch carries the matched Defender WIP host and safety implementation in its pinned `opendbc_repo` commit.
@@ -97,7 +109,7 @@ https://docs.sunnypilot.ai/ is your one stop shop for everything from features t
 First, check out this list of items you'll need to [get started](https://community.sunnypilot.ai/t/getting-started-using-sunnypilot-in-your-supported-car/251).
 
 ## Installation
-Use [First install on C3X or C4](#first-install-on-c3x-or-c4) for this WIP or [the update instructions](#update-from-the-device-screen) for an existing installation. For general sunnypilot setup, see [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
+Use [First install on C3X or C4](#first-install-on-c3x-or-c4) for this branch or [the update instructions](#update-from-the-device-screen) for an existing installation. For general sunnypilot setup, see [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
 
 ## 🎆 Pull Requests
 We welcome both pull requests and issues on GitHub. Bug fixes are encouraged.
