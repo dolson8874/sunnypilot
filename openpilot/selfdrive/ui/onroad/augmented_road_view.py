@@ -4,7 +4,7 @@ from openpilot.cereal import log
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
-from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.selfdrive.ui.ui_state import device, ui_state, UIStatus
 from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
@@ -19,6 +19,8 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.onroad.augmented_road_view import BORDER_COLORS_SP, AugmentedRoadViewSP
   from openpilot.selfdrive.ui.sunnypilot.onroad.driver_state import DriverStateRendererSP as DriverStateRenderer
   from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP as HudRenderer
+  from openpilot.selfdrive.ui.sunnypilot.model_info import BELOW_STEER_SPEED_WARNING
+  from openpilot.selfdrive.ui.sunnypilot.onroad.lane_preference import OnroadLanePreference
   from openpilot.selfdrive.ui.sunnypilot.ui_state import OnroadTimerStatus
 
 OpState = log.SelfdriveState.OpenpilotState
@@ -58,6 +60,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self._lane_preference = OnroadLanePreference(compact=False) if gui_app.sunnypilot_ui() else None
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -76,6 +79,14 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       rect.width - 2 * UI_BORDER_SIZE,
       rect.height - 2 * UI_BORDER_SIZE,
     )
+    if self._lane_preference is not None:
+      alert = self.alert_renderer.get_alert(ui_state.sm)
+      low_speed = (alert is not None and alert.size == log.SelfdriveState.AlertSize.small and
+                   ui_state.sm["selfdriveState"].alertType == BELOW_STEER_SPEED_WARNING)
+      show_control = self.enabled and device.awake and (alert is None or low_speed)
+      rect = self._content_rect
+      position = (rect.x + rect.width / 2, rect.y + rect.height / 2) if show_control else None
+      self._lane_preference.update(gui_app.mouse_events, position, low_speed=low_speed)
 
     # Enable scissor mode to clip all rendering within content rectangle boundaries
     # This creates a rendering viewport that prevents graphics from drawing outside the border
@@ -96,6 +107,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._flexray_status_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
+    if self._lane_preference is not None:
+      self._lane_preference.render()
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -229,6 +242,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
   def hide_event(self):
     if gui_app.sunnypilot_ui():
+      self._lane_preference.close()
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.PAUSE)
 
 

@@ -105,6 +105,10 @@ class MiciMainLayout(Scroller):
         self._scroller.scroll_to(self._rect.width)
       self._setup = True
 
+    driving_view_visible = (ui_state.started and not ui_state.is_body and device.awake and
+                            gui_app.get_active_widget() is self and abs(self._car_onroad_layout.rect.x - self.rect.x) < 1.0)
+    self._car_onroad_layout.update_lane_preference(driving_view_visible)
+
     # Render
     super()._render(self._rect)
 
