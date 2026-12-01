@@ -6,20 +6,20 @@
 <br><br>
 # 🚘 This repository adds LAND ROVER vehicles to sunnypilot.
 
-This README describes **`test/lrmaster-SP-flexraylog-v2-wip`**, the C3X/C4 work-in-progress branch with Range Rover Vogue 2017 support, standalone FlexRay capture, selected DADC original logging (source 5), and read-only cruise/radar analysis observations.
+This README describes **`lrmaster-SP-flexraylog-v2`**, the C3X/C4 branch with Range Rover Vogue 2017 support, standalone FlexRay capture, selected DADC original logging (source 5), and read-only cruise/radar analysis observations.
 `lrmaster-SP` supplies the master integration; the release-based FlexRay branch remains separate.
 The pinned upstream master is **`3d8f211d4b2d7c4a981633783232c8ff8dbe402b`**
 (sunnypilot **2026.003.000**, openpilot **0.11.3**).
-The local C3 StarPilot TICI WIP has separate installation requirements.
+The comma three uses `lrmaster-SP-tici` with separate StarPilot AGNOS installation requirements.
 
 | Published branch | Purpose |
 | --- | --- |
 | `lrmaster-SP` | Land Rover upstream-master integration for C3X and C4 |
 | `test/lrmaster-SP-wip` | Defender WIP with CAN logging for C3X and C4 |
-| `lrmaster-SP-tici` | C3 base branch |
+| `lrmaster-SP-tici` | C3 with StarPilot AGNOS 20.5.5 |
 | `lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
-| `lrmaster-SP-flexraylog-v2` | Separate master-based FlexRay capture branch for C3X and C4 |
-| `test/lrmaster-SP-flexraylog-v2-wip` | This branch: FlexRay source 4/5/6 logging and read-only analysis observations for C3X and C4; clone command below |
+| `lrmaster-SP-flexraylog-v2` | This branch with FlexRay source 4/5/6 logging and read-only analysis for C3X and C4 |
+| `test/lrmaster-SP-flexraylog-v2-wip` | Development branch for standalone FlexRay capture |
 
 ### First install on C3X or C4
 
@@ -28,7 +28,7 @@ This branch targets **C3X or C4** with **AGNOS 19.9**. Run these commands in an 
 ```bash
 cd /data &&
 test ! -e openpilot && test ! -L openpilot &&
-git clone --branch test/lrmaster-SP-flexraylog-v2-wip --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot &&
+git clone --branch lrmaster-SP-flexraylog-v2 --recurse-submodules https://github.com/dolson8874/sunnypilot.git openpilot &&
 cd /data/openpilot &&
 git log -1 --oneline --decorate &&
 git submodule status --recursive
@@ -38,34 +38,36 @@ After the clone succeeds, reboot the device while offroad and allow the first st
 
 ### Update from the device screen
 
-On an existing WIP installation, open **Settings → Software** while offroad and connected to the internet.
+On an existing installation, open **Settings → Software** while offroad and connected to the internet.
 
-1. Check that the target branch is **`test/lrmaster-SP-flexraylog-v2-wip`** and that the installed repository's `origin` points to `dolson8874/sunnypilot`.
+1. Check that the target branch is **`lrmaster-SP-flexraylog-v2`** and that the installed repository's `origin` points to `dolson8874/sunnypilot`.
 2. Select **Check for update**. When an update is available, select **Download update** and wait for the install option.
 3. Select **Install** (or **Install now**) and allow the device to reboot and finish its startup build. Check the branch and commit shown in **Software** afterward.
 
-The updater fetches the selected branch, cleans its staging copy and checks out the recorded submodule commits recursively. This also removes an untracked `prebuilt` marker from the staged WIP checkout. The screen update handles these steps without separate shell commands. Back up any local source edits before using it.
+The updater fetches the selected branch, cleans its staging copy and checks out the recorded submodule commits recursively. This also removes an untracked `prebuilt` marker from the staged checkout. The screen update handles these steps without separate shell commands. Back up any local source edits before using it.
 
 If `DisableUpdates` is set to `1`, the updater exits at startup. To use the screen updater, turn off **Disable Updates** where that setting is available and reboot. To keep updates disabled, use the manual method below.
 
-### Switch from the previous WIP branch
+### Switch from the WIP branch
 
-On a device still running `lrmaster-SP-flexraylog-v2-wip`, select `test/lrmaster-SP-flexraylog-v2-wip` once as the target branch in **Settings → Software**, then download and install the update. SSH users can switch from a clean checkout and then follow the usual shell update steps.
+From a clean checkout of `test/lrmaster-SP-flexraylog-v2-wip`, select `lrmaster-SP-flexraylog-v2` in the software updater or switch using SSH. Preserve any local changes before switching.
 
-```bash
+```sh
 cd /data/openpilot &&
-git fetch origin refs/heads/test/lrmaster-SP-flexraylog-v2-wip:refs/remotes/origin/test/lrmaster-SP-flexraylog-v2-wip &&
-git switch --track origin/test/lrmaster-SP-flexraylog-v2-wip
+git fetch --no-recurse-submodules origin &&
+git switch lrmaster-SP-flexraylog-v2
 ```
 
-### Update an existing WIP checkout from the shell
+Then run the shell update below to align the submodules and check the version.
 
-While offroad, run `git -C /data/openpilot status --short --branch` and `git -C /data/openpilot remote get-url origin`. Confirm the WIP branch and fork, and preserve any local edits, including edits in submodules, before continuing.
+### Update an existing checkout from the shell
+
+While offroad, run `git -C /data/openpilot status --short --branch` and `git -C /data/openpilot remote get-url origin`. Confirm the branch and fork, and preserve any local edits, including edits in submodules, before continuing.
 
 ```bash
 cd /data/openpilot &&
-test "$(git branch --show-current)" = "test/lrmaster-SP-flexraylog-v2-wip" &&
-git pull --ff-only origin test/lrmaster-SP-flexraylog-v2-wip &&
+test "$(git branch --show-current)" = "lrmaster-SP-flexraylog-v2" &&
+git pull --ff-only origin lrmaster-SP-flexraylog-v2 &&
 git submodule sync --recursive &&
 git submodule update --init --recursive &&
 git log -1 --oneline --decorate &&
@@ -104,7 +106,7 @@ Land Rover uses safety model **39** because upstream uses **35 for BYD**, **36 f
 **37 for BMW**, and **38 for MG**. Upgrade the application and Panda firmware together.
 Regenerate CarParams using the normal startup/fingerprinting process; do not reuse legacy Land Rover safety ID 35.
 If automatic detection is unavailable, select **Land Rover Range Rover Vogue 2017** in Vehicle settings on C3X or use the **Range Rover 2017** settings page on C4.
-The Range Rover keeps stock ACC and shows its set speed and following distance. Enable MADS and Range Rover MADS to start steering with stock ACC. Selecting following distance 4 releases MADS steering.
+The Range Rover keeps stock ACC and shows its set speed and following distance. Enable MADS and Range Rover MADS to start steering with stock ACC. CANCEL turns off stock ACC while it is engaged. After ACC is off, a separate CANCEL press releases MADS steering, including when steering is paused. The following-distance setting only controls stock ACC spacing.
 Pandad rejects a legacy Land Rover configuration that would otherwise select BYD safety.
 
 The existing Land Rover disabled-angle and real-time safety test failures remain deferred.
@@ -206,7 +208,7 @@ https://docs.sunnypilot.ai/ is your one stop shop for everything from features t
 First, check out this list of items you'll need to [get started](https://community.sunnypilot.ai/t/getting-started-using-sunnypilot-in-your-supported-car/251).
 
 ## Installation
-For this Land Rover WIP branch, use [First install on C3X or C4](#first-install-on-c3x-or-c4) above. For subsequent updates, use the [device screen](#update-from-the-device-screen) or the [device shell](#update-an-existing-wip-checkout-from-the-shell). For general upstream setup, refer to the sunnypilot community forum for [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
+For this Land Rover branch, use [First install on C3X or C4](#first-install-on-c3x-or-c4) above. For subsequent updates, use the [device screen](#update-from-the-device-screen) or the [device shell](#update-an-existing-checkout-from-the-shell). For general upstream setup, refer to the sunnypilot community forum for [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
 
 ## 🎆 Pull Requests
 We welcome both pull requests and issues on GitHub. Bug fixes are encouraged.
