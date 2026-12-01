@@ -111,7 +111,7 @@ When integrating an upstream release, merge and publish the forked `panda` and `
 commits first, then record their new pointers here. The commits must be reachable from the URLs in `.gitmodules`.
 This branch integrates upstream master directly; it does not merge the release stabilization history first.
 Source packages now live under `openpilot/`; use the repository root for SCons and dependency setup.
-This branch requires StarPilot C3 AGNOS 20.5.5.
+This branch requires StarPilot C3 AGNOS 20.5.5. C3 devices that stay on AGNOS 12.8 use `lrmaster-SP-agnos12.8-tici`.
 
 Land Rover uses safety model **39** because upstream uses **35 for BYD**, **36 for Volvo**,
 **37 for BMW**, and **38 for MG**. Upgrade the application and Panda firmware together.
@@ -141,7 +141,7 @@ https://docs.sunnypilot.ai/ is your one stop shop for everything from features t
 First, check out this list of items you'll need to [get started](https://community.sunnypilot.ai/t/getting-started-using-sunnypilot-in-your-supported-car/251).
 
 ## Installation
-Use [First install on comma three](#first-install-on-comma-three) or [Update an existing C3 checkout](#update-an-existing-c3-checkout) for this WIP. For general sunnypilot setup, see [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
+Use [First install on comma three](#first-install-on-comma-three) or [Update an existing C3 checkout](#update-an-existing-c3-checkout) for this branch. For general sunnypilot setup, see [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
 
 ## 🎆 Pull Requests
 We welcome both pull requests and issues on GitHub. Bug fixes are encouraged.
