@@ -11,6 +11,7 @@ from openpilot.cereal import log, custom
 from opendbc.car import structs
 from opendbc.car.landrover.values import LandroverFlags
 from openpilot.selfdrive.selfdrived.events import Events
+from openpilot.selfdrive.selfdrived.state import StateMachine as MainStateMachine
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param
 from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
@@ -83,6 +84,42 @@ def run_frames(mads, sd, cs, n=1):
 
 
 class TestRR2017Mads(OpenpilotTestCase):
+  @parameterized.expand([(False, False), (False, True), (True, False), (True, True)], names=["disengage_on_accelerator", "mads_active"])
+  def test_gas_press_and_new_acc_edge_with_pedal_held(self, mocker, disengage_on_accelerator, mads_active):
+    mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
+    mads.rr2017 = mads.rr_acc_off_seen = mads.unified_engagement_mode = True
+    mads.disengage_on_accelerator = disengage_on_accelerator
+    mads.enabled = mads.active = mads_active
+    mads.state_machine.state = State.enabled if mads_active else State.disabled
+    sd.state_machine = MainStateMachine()
+    mads.state_machine.ss_state_machine = sd.state_machine
+    cs = make_car_state(v_ego=20)
+    cs.canValid = cs.cruiseState.enabled = cs.gasPressed = True
+    sd.CS_prev.gasPressed = True
+    sd.events.add(EventName.gasPressedOverride)
+    sd.events.add(EventName.pcmEnable)
+    sd.enabled, sd.active = sd.state_machine.update(sd.events)
+    mads.update(cs)
+    assert sd.enabled and mads.active  # ACC rose while gas was already held.
+
+    # Release and press the accelerator again while stock ACC stays on.
+    sd.events.clear()
+    released = cs.as_reader().as_builder()
+    released.gasPressed = False
+    sd.CS_prev = cs
+    sd.enabled, sd.active = sd.state_machine.update(sd.events)
+    mads.update(released)
+    sd.CS_prev = released
+    sd.events.clear()
+    sd.events.add(EventName.gasPressedOverride)
+    if disengage_on_accelerator:
+      sd.events.add(EventName.pedalPressed)
+    sd.enabled, sd.active = sd.state_machine.update(sd.events)
+    mads.update(cs)
+    assert sd.enabled == (not disengage_on_accelerator)
+    assert mads.active
+    assert not sd.events_sp.has(EventNameSP.manualSteeringRequired)
+
   def test_brake_then_cancel_without_gap_status(self, mocker):
     mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
     mads.rr2017 = True
