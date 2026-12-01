@@ -17,7 +17,7 @@ The comma three uses `lrmaster-SP-tici` with separate StarPilot AGNOS installati
 | `lrmaster-SP` | Land Rover upstream-master integration for C3X and C4 |
 | `test/lrmaster-SP-wip` | Defender WIP with CAN logging for C3X and C4 |
 | `lrmaster-SP-tici` | C3 with StarPilot AGNOS 20.5.5 |
-| `lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
+| `archive/lrmaster-SP-flexraylog` | Legacy FlexRay implementation integrated with pandad |
 | `lrmaster-SP-flexraylog-v2` | This branch with FlexRay source 4/5/6 logging and read-only analysis for C3X and C4 |
 | `test/lrmaster-SP-flexraylog-v2-wip` | Development branch for standalone FlexRay capture |
 
