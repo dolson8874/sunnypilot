@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 import pyray as rl
 from dataclasses import dataclass
@@ -130,6 +132,7 @@ class HudRenderer(Widget):
     self._chestnut_icon: rl.Texture | None = None
     self._wheel_alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
     self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+    self._wheel_touch_rect: rl.Rectangle | None = None
 
     self._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._chestnut_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
@@ -221,21 +224,27 @@ class HudRenderer(Widget):
                      rect.y + rect.height - 14 - (self._txt_wheel.height + icon.height) / 2)
     rl.draw_texture_ex(icon, pos, 0.0, 1.0, rl.Color(255, 255, 255, int(255 * opacity * alpha)))
 
+  def _normal_wheel_visible(self) -> bool:
+    bsm_detected = self._has_blind_spot_detected() if gui_app.sunnypilot_ui() else False
+    return ui_state.status != UIStatus.DISENGAGED and not bsm_detected
+
+  def wheel_touch_rect(self) -> rl.Rectangle | None:
+    if self._show_wheel_critical or not self._normal_wheel_visible():
+      return None
+    return self._wheel_touch_rect
+
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     wheel_txt = self._txt_wheel_critical if self._show_wheel_critical else self._txt_wheel
-
-    bsm_detected = self._has_blind_spot_detected() if gui_app.sunnypilot_ui() else False
-
+    normal_visible = not self._show_wheel_critical and self._normal_wheel_visible()
     if self._show_wheel_critical:
       self._wheel_alpha_filter.update(255)
       self._wheel_y_filter.update(0)
+    elif normal_visible:
+      self._wheel_alpha_filter.update(255 * 0.9)
+      self._wheel_y_filter.update(0)
     else:
-      if ui_state.status == UIStatus.DISENGAGED or bsm_detected:
-        self._wheel_alpha_filter.update(0)
-        self._wheel_y_filter.update(wheel_txt.height / 2)
-      else:
-        self._wheel_alpha_filter.update(255 * 0.9)
-        self._wheel_y_filter.update(0)
+      self._wheel_alpha_filter.update(0)
+      self._wheel_y_filter.update(wheel_txt.height / 2)
 
     # pos
     pos_x = int(rect.x + 21 + wheel_txt.width / 2)
@@ -253,6 +262,9 @@ class HudRenderer(Widget):
     src_rect = rl.Rectangle(0, 0, wheel_txt.width, wheel_txt.height)
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = (wheel_txt.width / 2, wheel_txt.height / 2)
+    self._wheel_touch_rect = None
+    if normal_visible and self._wheel_alpha_filter.x >= 32:
+      self._wheel_touch_rect = rl.Rectangle(pos_x - origin[0], pos_y - origin[1], wheel_txt.width, wheel_txt.height)
 
     # color and draw
     color = rl.Color(255, 255, 255, int(self._wheel_alpha_filter.x))

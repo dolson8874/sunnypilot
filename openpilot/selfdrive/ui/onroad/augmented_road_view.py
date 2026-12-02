@@ -19,7 +19,7 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.onroad.augmented_road_view import BORDER_COLORS_SP, AugmentedRoadViewSP
   from openpilot.selfdrive.ui.sunnypilot.onroad.driver_state import DriverStateRendererSP as DriverStateRenderer
   from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP as HudRenderer
-  from openpilot.selfdrive.ui.sunnypilot.onroad.lane_preference import OnroadLanePreference
+  from openpilot.selfdrive.ui.sunnypilot.onroad.lane_preference import OnroadLanePreference, is_low_speed_notice
   from openpilot.selfdrive.ui.sunnypilot.ui_state import OnroadTimerStatus
 
 OpState = log.SelfdriveState.OpenpilotState
@@ -99,11 +99,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
     if self._lane_preference is not None:
-      alert = self.alert_renderer.get_alert(ui_state.sm)
-      trigger = self.driver_state_renderer.face_touch_rect() if self.enabled and device.awake and alert is None else None
-      rect = self._content_rect
-      center = (rect.x + rect.width / 2, rect.y + rect.height / 2)
-      self._lane_preference.update(gui_app.mouse_events, trigger, center)
+      self._update_lane_preference()
       self._lane_preference.render()
 
     # Custom UI extension point - add custom overlays here
@@ -114,6 +110,15 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # Draw colored border based on driving state
     self._draw_border(rect)
+
+  def _update_lane_preference(self):
+    alert = self.alert_renderer.get_alert(ui_state.sm)
+    trigger = None
+    if self.enabled and device.awake and (alert is None or is_low_speed_notice(alert.alert_type, alert.size)):
+      trigger = self._hud_renderer.speed_renderer.unit_touch_rect
+    content = self._content_rect
+    center = (content.x + content.width / 2, content.y + content.height / 2)
+    self._lane_preference.update(gui_app.mouse_events, trigger, center)
 
   def _handle_mouse_press(self, _):
     if self._click_callback is not None:

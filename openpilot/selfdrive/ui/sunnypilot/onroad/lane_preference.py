@@ -4,7 +4,8 @@ import time
 
 import pyray as rl
 
-from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_label,
+from openpilot.cereal import log
+from openpilot.selfdrive.ui.sunnypilot.model_info import (BELOW_STEER_SPEED_WARNING, current_lane_preference, lane_preference_label,
                                                          lane_preference_status, onroad_lane_preference_edit_allowed,
                                                          save_lane_preference)
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS
@@ -12,8 +13,13 @@ from openpilot.system.ui.lib.application import MouseEvent, MousePos, TextAlignm
 from openpilot.system.ui.widgets.label import gui_label
 
 
+def is_low_speed_notice(alert_type: str, size: int) -> bool:
+  return alert_type == BELOW_STEER_SPEED_WARNING and size == log.SelfdriveState.AlertSize.small
+
+
 class OnroadLanePreference:
   AUTO_CLOSE_SECONDS = 5.0
+  COMPACT_PANEL_HEIGHT = 64
 
   def __init__(self, *, compact: bool):
     self.compact = compact
@@ -28,7 +34,7 @@ class OnroadLanePreference:
     if self._position is None or self._deadline is None:
       return None
     x, y = self._position
-    width, height = (244, 64) if self.compact else (440, 112)
+    width, height = (244, self.COMPACT_PANEL_HEIGHT) if self.compact else (440, 112)
     return rl.Rectangle(x - width / 2, y - height / 2, width, height)
 
   def _button_width(self) -> int:
@@ -50,7 +56,7 @@ class OnroadLanePreference:
     self._deadline = None
     self._pressed = None
 
-  def update(self, events: list[MouseEvent], trigger: rl.Rectangle | None, position: tuple[float, float]) -> None:
+  def update(self, events: list[MouseEvent], trigger: rl.Rectangle | None, position: tuple[float, float] | None) -> None:
     # Capture before the camera and its parent scroller process this frame's touches.
     now = time.monotonic()
     if trigger is not None and not onroad_lane_preference_edit_allowed():

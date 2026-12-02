@@ -81,9 +81,6 @@ class DriverStateRenderer(Widget):
     return (self._should_draw and ui_state.sm["selfdriveState"].alertSize == AlertSize.none and
             ui_state.sm.recv_frame["driverStateV2"] > ui_state.started_frame)
 
-  def face_touch_rect(self) -> rl.Rectangle | None:
-    return self.rect if self.should_draw and self._fade_filter.x > 0.05 else None
-
   def set_force_active(self, force_active: bool):
     """Force the dmoji to always appear active (green) regardless of actual state"""
     self._force_active = force_active
