@@ -311,12 +311,6 @@ class AlertRenderer(Widget, SpeedLimitAlertRenderer):
     size = 82 if len(text) <= 12 else (70 if len(text) <= 16 else 54)
     return size - 10 if has_icon else size
 
-  def primary_text_height(self, alert: Alert, width: int) -> float:
-    text = alert.text1.lower().replace('calibrating: ', 'calibrating:\n')
-    self._alert_text1_label.set_text(text)
-    self._alert_text1_label.set_font_size(self._primary_font_size(text, False))
-    return self._alert_text1_label.get_content_height(width - ALERT_MARGIN)
-
   def _draw_text(self, alert: Alert, alert_layout: AlertLayout) -> None:
     icon_side = alert_layout.icon.side if alert_layout.icon is not None else None
     alert_text1 = alert.text1.lower().replace('calibrating: ', 'calibrating:\n')

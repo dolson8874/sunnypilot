@@ -153,7 +153,9 @@ def lane_preference_edit_allowed() -> bool:
       return False
   cs, ss = sm["carState"], sm["selfdriveState"]
   informational = str(ss.alertSize) == "none" or ss.alertType == BELOW_STEER_SPEED_WARNING
-  return cs.canValid and cs.standstill and math.isfinite(cs.vEgo) and abs(cs.vEgo) <= 0.1 and informational
+  if cs.standstill and math.isfinite(cs.vEgo) and abs(cs.vEgo) <= 0.1:
+    return cs.canValid and informational
+  return onroad_lane_preference_edit_allowed()
 
 
 def onroad_lane_preference_edit_allowed() -> bool:
