@@ -101,6 +101,7 @@ class AlertRenderer(Widget, SpeedLimitAlertRenderer):
                                            letter_spacing=0.025)
 
     self._prev_alert: Alert | None = None
+    self._drawn_alert: Alert | None = None
     self._text_gen_time = 0
     self._alert_text2_gen = ''
 
@@ -156,6 +157,12 @@ class AlertRenderer(Widget, SpeedLimitAlertRenderer):
   def will_render(self) -> tuple[Alert | None, bool]:
     alert = self.get_alert(ui_state.sm)
     return alert or self._prev_alert, alert is None
+
+  def rendered_text_bottom(self, alert: Alert) -> float | None:
+    if self._drawn_alert != alert:
+      return None
+    label = self._alert_text2_label if alert.text2 else self._alert_text1_label
+    return label.rect.y + label.get_content_height(int(label.rect.width))
 
   def _icon_helper(self, alert: Alert) -> AlertLayout:
     icon_side = None
@@ -240,6 +247,7 @@ class AlertRenderer(Widget, SpeedLimitAlertRenderer):
         alert = self._prev_alert
       else:
         self._prev_alert = None
+        self._drawn_alert = None
         return False
 
     self._draw_background(alert)
@@ -249,6 +257,7 @@ class AlertRenderer(Widget, SpeedLimitAlertRenderer):
 
     alert_layout = self._icon_helper(alert)
     self._draw_text(alert, alert_layout)
+    self._drawn_alert = alert
     self._draw_icons(alert_layout)
 
     return True
