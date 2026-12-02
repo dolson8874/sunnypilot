@@ -83,11 +83,6 @@ class DriverStateRenderer(Widget):
     self.set_visible(lambda: (ui_state.sm["selfdriveState"].alertSize == AlertSize.none and
                               ui_state.sm.recv_frame["driverStateV2"] > ui_state.started_frame))
 
-  def face_touch_rect(self) -> rl.Rectangle | None:
-    if not self.is_visible:
-      return None
-    return rl.Rectangle(self.position_x - BTN_SIZE / 2, self.position_y - BTN_SIZE / 2, BTN_SIZE, BTN_SIZE)
-
   def _render(self, rect):
     # Set opacity based on active state
     opacity = 0.65 if self.is_active else 0.2
