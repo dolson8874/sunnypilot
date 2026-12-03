@@ -1,7 +1,7 @@
 import pytest
 
 from opendbc.can.packer import CANPacker
-from openpilot.selfdrive.car.rr2017_cruise import FRESH_NS, RR2017StockCruise
+from opendbc.car.landrover.rr2017_cruise import FRESH_NS, RR2017StockCruise
 
 
 def test_stock_acc_validity_and_independent_expiry():
@@ -103,7 +103,7 @@ def test_rr2017_requires_current_matching_panda_permission():
   from unittest.mock import MagicMock
   from opendbc.car import structs
   from openpilot.cereal import log
-  from openpilot.selfdrive.car.rr2017_cruise import rr2017_steering_ready
+  from openpilot.sunnypilot.selfdrive.car.landrover import rr2017_steering_ready
 
   cp = structs.CarParams(alternativeExperience=1024, safetyConfigs=[{'safetyModel': 'landrover', 'safetyParam': 49152}])
   ps = log.PandaState.new_message(safetyModel='landrover', safetyParam=49152, alternativeExperience=1024,

@@ -1,10 +1,8 @@
-import json
-
 from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.sunnypilot.selfdrive.car.sync_sunnylink_params import CAR_LIST_JSON_OUT
+from openpilot.sunnypilot.selfdrive.car.sync_sunnylink_params import load_car_list, store_vehicle_selection
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.scroller import NavScroller
@@ -61,11 +59,10 @@ class RangeRoverSettingsMici(NavScroller):
 
     if auto:
       if (ui_state.params.get("CarPlatformBundle") or {}).get("platform") == RR2017:
-        ui_state.params.remove("CarPlatformBundle")
+        store_vehicle_selection(ui_state.params, None)
     else:
-      with open(CAR_LIST_JSON_OUT) as car_list:
-        for name, data in json.load(car_list).items():
-          if data.get("platform") == RR2017:
-            ui_state.params.put("CarPlatformBundle", {**data, "name": name}, block=True)
-            break
+      for name, data in load_car_list().items():
+        if data.get("platform") == RR2017:
+          store_vehicle_selection(ui_state.params, name, data, block=True)
+          break
     self._refresh()

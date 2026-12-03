@@ -13,6 +13,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.modeld_v2.blendful import Blendful
+from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.sunnypilot.modeld_v2.constants import ModelConstants, PREFERENCE_PARAM, read_lane_preference
 
 X = np.array(ModelConstants.X_IDXS)
@@ -247,12 +248,12 @@ class TestGuardedBlendful(OpenpilotTestCase):
       assert read_lane_preference(params) == 0
       for old, new in enumerate((-10, -7, -3, 0, 3, 7, 10), start=-3):
         params.put("DefenderLanePreference", old, block=True)
-        assert read_lane_preference(params, use_legacy_defender_preference=True) == new
+        assert read_lane_preference(params, LANDROVER.LANDROVER_DEFENDER_2023) == new
         assert read_lane_preference(params) == 0
       params.put("DefenderLanePreferenceStep", -9, block=True)
-      assert read_lane_preference(params, use_legacy_defender_preference=True) == -9
+      assert read_lane_preference(params, LANDROVER.LANDROVER_DEFENDER_2023) == -9
       assert read_lane_preference(params) == 0
-      for use_legacy in (True, False):
+      for fingerprint in (LANDROVER.LANDROVER_DEFENDER_2023, LANDROVER.RANGEROVER_VOGUE_2017):
         for level, expected in ((0, 0), (7, 7), (-9, -9), (11, 0)):
           params.put(PREFERENCE_PARAM, level, block=True)
-          assert read_lane_preference(params, use_legacy_defender_preference=use_legacy) == expected
+          assert read_lane_preference(params, fingerprint) == expected

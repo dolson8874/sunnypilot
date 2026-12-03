@@ -9,10 +9,10 @@ from openpilot.cereal import log, custom
 
 from opendbc.car import structs
 from opendbc.car.hyundai.values import HyundaiFlags
-from opendbc.car.landrover.values import CAR as LANDROVER, LandroverFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.common.params import Params
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param, MADS_NO_ACC_MAIN_BUTTON
+from openpilot.sunnypilot.mads.landrover import LandroverMadsPolicy
 from openpilot.sunnypilot.mads.state import StateMachine, GEARS_ALLOW_PAUSED_SILENT
 
 State = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
@@ -30,8 +30,7 @@ class ModularAssistiveDrivingSystem:
   def __init__(self, selfdrive):
     self.CP = selfdrive.CP
     self.CP_SP = selfdrive.CP_SP
-    self.rr2017 = self.CP.carFingerprint == LANDROVER.RANGEROVER_VOGUE_2017
-    self.rr_acc_off_seen = False
+    self.landrover = LandroverMadsPolicy(self.CP)
     self.params = selfdrive.params
 
     self.enabled = False
@@ -40,7 +39,7 @@ class ModularAssistiveDrivingSystem:
     self.lateral_mismatch_counter = 0
     self.allow_always = False
     self.no_main_cruise = False
-    self.lkas_button_only = self.CP.brand == "landrover" and bool(self.CP.flags & LandroverFlags.CRUISE_HUD_BENCH)
+    self.lkas_button_only = self.landrover.lkas_button_only
     self.selfdrive = selfdrive
     self.selfdrive.enabled_prev = False
     self.state_machine = StateMachine(self)
@@ -64,6 +63,10 @@ class ModularAssistiveDrivingSystem:
       self.enabled_toggle = self.params.get_bool("Mads")
       self.steering_mode_on_brake = read_steering_mode_param(self.CP, self.CP_SP, self.params)
     self.read_params()
+
+  @property
+  def rr2017(self) -> bool:
+    return self.landrover.rr2017
 
   def read_params(self):
     self.main_enabled_toggle = not self.rr2017 and self.params.get_bool("MadsMainCruiseAllowed")
@@ -123,8 +126,7 @@ class ModularAssistiveDrivingSystem:
     elif any(not ps.controlsAllowedLateral for ps in self.selfdrive.sm['pandaStates']
              if ps.safetyModel not in IGNORED_SAFETY_MODES):
       self.lateral_mismatch_counter += 1
-    elif self.rr2017 and self.selfdrive.sm.all_checks(['pandaStates']) and any(
-        ps.safetyModel == SafetyModel.landrover and ps.controlsAllowedLateral for ps in self.selfdrive.sm['pandaStates']):
+    elif self.landrover.panda_reports_permission(self.selfdrive.sm, lateral=True):
       self.lateral_mismatch_counter = 0
 
   def update_events(self, CS: structs.CarState):
@@ -182,10 +184,7 @@ class ModularAssistiveDrivingSystem:
       if be.type == ButtonType.cancel:
         if not self.selfdrive.enabled and self.selfdrive.enabled_prev:
           self.events_sp.add(EventNameSP.manualLongitudinalRequired)
-      if self.rr2017 and be.type == ButtonType.lkas and be.pressed:
-        if self.enabled:
-          self.events_sp.remove(EventNameSP.silentLkasDisable)
-          self.events_sp.add(EventNameSP.manualSteeringRequired)
+      if self.landrover.handle_lkas_button(be, self.enabled, self.events_sp):
         continue
       if be.type == ButtonType.lkas and be.pressed and (CS.cruiseState.available or self.allow_always):
         if self.enabled:
@@ -231,17 +230,7 @@ class ModularAssistiveDrivingSystem:
 
     self.update_events(CS)
 
-    if self.rr2017:
-      if CS.canValid and not CS.cruiseState.enabled:
-        self.rr_acc_off_seen = True
-      if not CS.canValid or not self.rr_acc_off_seen:
-        self.events.remove(EventName.pcmEnable)
-        self.events.remove(EventName.buttonEnable)
-        self.events_sp.remove(EventNameSP.lkasEnable)
-        self.events_sp.remove(EventNameSP.silentLkasEnable)
-        if self.enabled:
-          self.events_sp.remove(EventNameSP.silentLkasDisable)
-          self.events_sp.add(EventNameSP.manualSteeringRequired)
+    self.landrover.enforce_acc_startup(CS, self.enabled, self.events, self.events_sp)
 
     if not self.CP.passive and self.selfdrive.initialized:
       self.enabled, self.active = self.state_machine.update()
