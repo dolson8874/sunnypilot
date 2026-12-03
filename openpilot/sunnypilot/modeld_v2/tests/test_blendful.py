@@ -157,6 +157,45 @@ class TestGuardedBlendful(OpenpilotTestCase):
         for _ in range(30):
           assert self.bf.update(sample, 20.0, True, 0.0) == 0.0
 
+  def test_center_diagnostics_distinguish_rejection_and_clear_stale_values(self):
+    sample = frame(center=0.20)
+    drive(self.bf, 2.0, center=0.20)
+    assert self.bf.center_geometry == "valid"
+    np.testing.assert_allclose(self.bf.center_errors, [-0.20] * 3)
+    np.testing.assert_allclose(self.bf.center_lane_stds, [[0.10] * 3, [0.10] * 3])
+    assert self.bf.fit_curvature > 0.0
+    assert 0.0 < self.bf.curvature <= self.bf.center_limit
+
+    short_plan = frame()
+    short_plan["plan"][0, :, 0] = np.minimum(X, 24)
+    for rejected, reason in ((frame(probs=(0.5, 0.99)), "laneProbability"),
+                             (short_plan, "planRange"), (frame(width=2.4), "laneWidth"),
+                             (frame(stds=(0.1, 0.4)), "laneUncertainty")):
+      assert self.bf.update(rejected, 20.0, True, 0.0) == 0.0
+      assert self.bf.center_geometry == reason
+      assert self.bf.center_errors is None
+      assert self.bf.fit_curvature == self.bf.center_limit == self.bf.center_frames == 0
+    assert self.bf.update(sample, 20.0, False, 0.0) == 0.0
+    assert self.bf.center_geometry == "notChecked"
+
+  def test_reports_forward_lane_uncertainty_when_the_guard_rejects_it(self):
+    sample = frame(center=0.20)
+    sample['lane_lines_stds'][0, 1, :, 0] = 0.08 + 0.001 * X
+    sample['lane_lines_stds'][0, 2, :, 0] = 0.03 + 0.007 * X
+
+    assert self.bf.update(sample, 20.0, True, 0.0) == 0.0
+    assert self.bf.center_geometry == "laneUncertainty"
+    assert self.bf.center_lane_stds is not None
+    left_std, right_std = self.bf.center_lane_stds
+    np.testing.assert_allclose(left_std, [0.095, 0.10, 0.105])
+    np.testing.assert_allclose(right_std, [0.135, 0.17, 0.205])
+
+    assert self.bf.update(frame(width=2.4), 20.0, True, 0.0) == 0.0
+    assert self.bf.center_lane_stds is None
+    self.bf.update(sample, 20.0, True, 0.0)
+    assert self.bf.update(sample, 20.0, False, 0.0) == 0.0
+    assert self.bf.center_lane_stds is None
+
   def test_override_and_toggle_clear_correction_and_require_new_confirmation(self):
     sample = frame(center=0.2)
     assert drive(self.bf, 5.0, center=0.2)[-1] > 0.0

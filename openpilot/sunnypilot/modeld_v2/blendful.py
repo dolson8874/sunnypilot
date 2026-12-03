@@ -40,6 +40,11 @@ class Blendful:
     self._offset_level = 0
     self.preference_ready = False
     self.reason = "unknown"
+    self.center_geometry = "notChecked"
+    self.center_errors: np.ndarray | None = None
+    self.center_lane_stds: tuple[np.ndarray, np.ndarray] | None = None
+    self.fit_curvature = 0.0
+    self.center_limit = 0.0
     self.guard_was_enabled = False
     self.center_direction = 0
     self.center_frames = 0
@@ -63,6 +68,10 @@ class Blendful:
     self.preference_ready = False
     self.l_prob = self.r_prob = 0.0
     self.model_curvature = model_curvature
+    self.center_geometry = "notChecked"
+    self.center_errors = None
+    self.center_lane_stds = None
+    self.fit_curvature = self.center_limit = 0.0
     if not enabled:
       if self.curvature or self.trust or self.guard_was_enabled:
         self.__init__(self.guard_lane_center, self.preference)
@@ -76,6 +85,7 @@ class Blendful:
       if not fading and np.isfinite(v_ego) and np.isfinite(model_curvature):
         self.reason = "laneGeometry"
         center_errors = self._center_errors(model_output)
+        self.center_errors = center_errors
       fading = center_errors is None
       if fading:
         self.preferred_offset = 0.0
@@ -85,8 +95,10 @@ class Blendful:
       self.lane_width.initialized = False
       self.going_around = False
     target = 0.0 if fading else self._target(model_output, v_ego, model_curvature)
+    self.fit_curvature = target
     if self.guard_lane_center:
       limit = self._center_limit(center_errors, v_ego)
+      self.center_limit = limit
       lower, upper = min(0.0, limit), max(0.0, limit)
       target = float(np.clip(target, lower, upper))
       self.smooth = float(np.clip(self.smooth, lower, upper))
@@ -111,17 +123,29 @@ class Blendful:
     lines = model_output['lane_lines'][0, 1:3, :, 0]
     stds = model_output['lane_lines_stds'][0, 1:3, :, 0]
     plan = model_output['plan'][0, :, :2]
-    if (not np.all(np.isfinite(probs)) or np.any(probs < CENTER_MIN_LANE_PROB) or
-        not np.all(np.isfinite(lines)) or not np.all(np.isfinite(stds)) or np.any(stds <= 0) or
-        not np.all(np.isfinite(plan)) or np.any(np.diff(plan[:, 0]) < 0) or
+    if not np.all(np.isfinite(probs)) or np.any(probs < CENTER_MIN_LANE_PROB):
+      self.center_geometry = "laneProbability"
+      return None
+    if not np.all(np.isfinite(lines)):
+      self.center_geometry = "invalidLane"
+      return None
+    if not np.all(np.isfinite(stds)) or np.any(stds <= 0):
+      self.center_geometry = "laneUncertainty"
+      return None
+    if (not np.all(np.isfinite(plan)) or np.any(np.diff(plan[:, 0]) < 0) or
         plan[0, 0] > CENTER_CHECK_X[0] or plan[-1, 0] < CENTER_CHECK_X[-1]):
+      self.center_geometry = "planRange"
       return None
 
     left, right = [np.interp(CENTER_CHECK_X, X_IDXS, line) for line in lines]
     width = right - left
     if np.any((width < 2.5) | (width > LANE_WIDTH_CLIP[1])):
+      self.center_geometry = "laneWidth"
       return None
-    if any(np.any(np.interp(CENTER_CHECK_X, X_IDXS, std) > LINE_STD[0]) for std in stds):
+    left_std, right_std = (np.interp(CENTER_CHECK_X, X_IDXS, std) for std in stds)
+    self.center_lane_stds = left_std, right_std
+    if np.any(left_std > LINE_STD[0]) or np.any(right_std > LINE_STD[0]):
+      self.center_geometry = "laneUncertainty"
       return None
     desired = 0.0
     if self.preference or self.preferred_offset:
@@ -139,6 +163,7 @@ class Blendful:
       if self.preferred_offset == desired or abs(self.preferred_offset) > abs(previous):
         self._offset_level = self.preference
     self.preference_ready = self.preferred_offset == desired
+    self.center_geometry = "valid"
     return np.interp(CENTER_CHECK_X, plan[:, 0], plan[:, 1]) - (left + right) / 2 - self.preferred_offset
 
   def _center_limit(self, errors: np.ndarray | None, v_ego: float) -> float:
