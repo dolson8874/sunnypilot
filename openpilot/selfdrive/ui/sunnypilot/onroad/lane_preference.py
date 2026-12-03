@@ -27,8 +27,13 @@ class OnroadLanePreference:
     self._deadline: float | None = None
     self._level = 0
     self._trigger: rl.Rectangle | None = None
+    self._press_trigger: rl.Rectangle | None = None
     self._capturing = False
     self._pressed: str | None = None
+
+  @property
+  def is_open(self) -> bool:
+    return self._deadline is not None
 
   def _panel(self) -> rl.Rectangle | None:
     if self._position is None or self._deadline is None:
@@ -43,7 +48,8 @@ class OnroadLanePreference:
   def _target(self, pos: MousePos) -> str | None:
     panel = self._panel()
     if panel is None:
-      return "open" if self._trigger is not None and rl.check_collision_point_rec(pos, self._trigger) else None
+      trigger = self._press_trigger if self._press_trigger is not None else self._trigger
+      return "open" if trigger is not None and rl.check_collision_point_rec(pos, trigger) else None
     if not rl.check_collision_point_rec(pos, panel):
       return None
     if pos.x < panel.x + self._button_width():
@@ -55,6 +61,7 @@ class OnroadLanePreference:
   def close(self) -> None:
     self._deadline = None
     self._pressed = None
+    self._press_trigger = None
 
   def update(self, events: list[MouseEvent], trigger: rl.Rectangle | None, position: tuple[float, float] | None) -> None:
     # Capture before the camera and its parent scroller process this frame's touches.
@@ -72,10 +79,15 @@ class OnroadLanePreference:
       if event.slot != 0:
         remaining.append(event)
         continue
+      if event.left_pressed:
+        self._press_trigger = None
       hit = self._target(event.pos)
       if event.left_pressed:
         self._capturing = hit is not None
         self._pressed = hit
+        if hit == "open" and not self.compact:
+          # The speed digits can change width between press and release.
+          self._press_trigger = trigger
       if not self._capturing:
         remaining.append(event)
         continue
@@ -92,6 +104,7 @@ class OnroadLanePreference:
             self._deadline = now + self.AUTO_CLOSE_SECONDS
         self._capturing = False
         self._pressed = None
+        self._press_trigger = None
     events[:] = remaining
 
   def render(self) -> None:

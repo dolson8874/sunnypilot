@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import pyray as rl
 
@@ -9,6 +10,7 @@ from openpilot.selfdrive.ui.mici.onroad import hud_renderer as compact_hud
 from openpilot.selfdrive.ui.mici.onroad.alert_renderer import Alert
 from openpilot.selfdrive.ui.onroad import augmented_road_view as wide_view
 from openpilot.selfdrive.ui.sunnypilot import model_info
+from openpilot.selfdrive.ui.sunnypilot.onroad import blendful
 from openpilot.selfdrive.ui.sunnypilot.onroad import lane_preference as overlay
 from openpilot.selfdrive.ui.sunnypilot.onroad import speed_renderer
 from openpilot.system.ui.lib.application import MouseEvent, MousePos
@@ -132,24 +134,25 @@ def test_hud_tap_opens_panel_and_inactivity_hides_it(monkeypatch, compact, cente
 
 
 @pytest.mark.parametrize("metric, unit", [(True, "km/h"), (False, "mph")])
-def test_wide_speed_unit_tap_uses_drawn_position_and_keeps_speed_number_unchanged(monkeypatch, metric, unit):
+def test_wide_speed_digits_follow_sidebar_and_ignore_unit_and_max_taps(monkeypatch, metric, unit):
   state = SimpleNamespace(hide_v_ego_ui=False, is_metric=metric)
   monkeypatch.setattr(speed_renderer, "ui_state", state)
   monkeypatch.setattr(speed_renderer, "tr", lambda s: s)
-  monkeypatch.setattr(speed_renderer, "measure_text_cached", lambda _, text, size: rl.Vector2(len(text) * 30, size))
+  monkeypatch.setattr(speed_renderer, "measure_text_cached", lambda _, text, size: rl.Vector2(len(text) * 30, size * 1.24))
   drawn = []
   monkeypatch.setattr(speed_renderer.rl, "draw_text_ex", lambda _, text, pos, *args: drawn.append((text, pos)))
   renderer = SimpleNamespace(speed=44, _font_bold=None, _font_medium=None)
   events = []
   monkeypatch.setattr(wide_view.gui_app, "_mouse_events", events)
   monkeypatch.setattr(wide_view, "device", SimpleNamespace(awake=True))
-  state.alert = None
   monkeypatch.setattr(wide_view, "ui_state", SimpleNamespace(sm=None))
   panel = overlay.OnroadLanePreference(compact=False)
   monkeypatch.setattr(overlay, "onroad_lane_preference_edit_allowed", lambda: True)
   monkeypatch.setattr(overlay, "current_lane_preference", lambda: 0)
-  view = SimpleNamespace(enabled=True, alert_renderer=SimpleNamespace(get_alert=lambda _: state.alert),
+  view = SimpleNamespace(enabled=True,
                          _hud_renderer=SimpleNamespace(speed_renderer=renderer), _lane_preference=panel)
+  low_speed = Alert(size=log.SelfdriveState.AlertSize.small, alert_type=model_info.BELOW_STEER_SPEED_WARNING)
+  can_error = Alert(size=log.SelfdriveState.AlertSize.small, alert_type="canError/immediateDisable")
   for sidebar_width in (0, 300):
     view._content_rect = rl.Rectangle(sidebar_width, 0, 2160 - sidebar_width, 1080)
     speed_renderer.SpeedRenderer.render(renderer, view._content_rect)
@@ -157,19 +160,125 @@ def test_wide_speed_unit_tap_uses_drawn_position_and_keeps_speed_number_unchange
     assert speed_text == "44" and unit_text == unit
     unit_center = MousePos(unit_pos.x + len(unit) * 15, 290)
     speed_center = MousePos(speed_pos.x + 30, 180)
-    events[:] = [MouseEvent(speed_center, 0, True, False, True, 0)]
-    wide_view.AugmentedRoadView._update_lane_preference(view)
-    assert len(events) == 1 and panel._panel() is None
-    state.alert = Alert(size=log.SelfdriveState.AlertSize.small, alert_type=model_info.BELOW_STEER_SPEED_WARNING)
-    events[:] = [MouseEvent(unit_center, 0, True, False, True, 0), MouseEvent(unit_center, 0, False, True, False, 0)]
-    wide_view.AugmentedRoadView._update_lane_preference(view)
-    assert not events and panel._panel() is not None
-    state.alert = Alert(size=log.SelfdriveState.AlertSize.small, alert_type="canError/immediateDisable")
-    wide_view.AugmentedRoadView._update_lane_preference(view)
-    assert panel._panel() is None
+    assert renderer.speed_touch_rect.y + renderer.speed_touch_rect.height == pytest.approx(unit_pos.y)
+    for point in (unit_center, MousePos(sidebar_width + 140, 130)):
+      events[:] = [MouseEvent(point, 0, True, False, True, 0), MouseEvent(point, 0, False, True, False, 0)]
+      wide_view.AugmentedRoadView._update_lane_preference(view, None)
+      assert len(events) == 2 and not panel.is_open
+    for alert in (None, low_speed):
+      events[:] = [MouseEvent(speed_center, 0, True, False, True, 0), MouseEvent(speed_center, 0, False, True, False, 0)]
+      wide_view.AugmentedRoadView._update_lane_preference(view, alert)
+      assert not events and panel.is_open
+      wide_view.AugmentedRoadView._update_lane_preference(view, can_error)
+      assert not panel.is_open
   state.hide_v_ego_ui = True
   speed_renderer.SpeedRenderer.render(renderer, view._content_rect)
-  assert renderer.unit_touch_rect is None
+  assert renderer.speed_touch_rect is None
+
+
+def test_wide_speed_tap_keeps_initial_width_and_cancels_when_layout_or_eligibility_changes(monkeypatch):
+  state = SimpleNamespace(allowed=True)
+  monkeypatch.setattr(overlay, "onroad_lane_preference_edit_allowed", lambda: state.allowed)
+  monkeypatch.setattr(overlay, "current_lane_preference", lambda: 1)
+  panel = overlay.OnroadLanePreference(compact=False)
+  three_digits, two_digits = rl.Rectangle(90, 70, 320, 180), rl.Rectangle(130, 70, 240, 180)
+  point, center = MousePos(100, 180), (250, 540)
+  for changed, allowed, visible, opens in ((False, True, True, True), (True, True, True, False),
+                                           (False, False, True, False), (False, True, False, False)):
+    state.allowed = True
+    panel.update([MouseEvent(point, 0, True, False, True, 0)], three_digits, center)
+    state.allowed = allowed
+    events = [MouseEvent(point, 0, False, True, False, 0)]
+    panel.update(events, two_digits if visible else None, (center[0] + 150, center[1]) if changed else center)
+    assert panel.is_open is opens
+    assert not events
+    panel.close()
+
+
+def test_wide_readout_visibility_and_placement_in_driving_view(monkeypatch):
+  monkeypatch.setattr(wide_view, "ui_state", SimpleNamespace(sm=None))
+  monkeypatch.setattr(wide_view, "device", SimpleNamespace(awake=True))
+  state = SimpleNamespace(alert=None)
+  drawn = []
+  panel = SimpleNamespace(is_open=False, render=lambda: None)
+  view = SimpleNamespace(enabled=True, _lane_preference=panel, _content_rect=rl.Rectangle(330, 30, 1800, 1020),
+                         alert_renderer=SimpleNamespace(get_alert=lambda _: state.alert),
+                         _update_lane_preference=lambda _: None,
+                         _hud_renderer=SimpleNamespace(speed_renderer=SimpleNamespace(unit_bottom=331)),
+                         model_renderer=SimpleNamespace(blendful=SimpleNamespace(draw_preference_readout=lambda *args: drawn.append(args))))
+  wide_view.AugmentedRoadView._render_lane_preference(view)
+  assert len(drawn) == 1 and drawn[0][1] == 344
+  panel.is_open = True
+  wide_view.AugmentedRoadView._render_lane_preference(view)
+  panel.is_open = False
+  state.alert = Alert(size=log.SelfdriveState.AlertSize.small, alert_type=model_info.BELOW_STEER_SPEED_WARNING)
+  wide_view.AugmentedRoadView._render_lane_preference(view)
+  assert len(drawn) == 1
+
+
+def test_wide_blendful_readout_requires_fresh_applied_nonzero_preference(monkeypatch):
+  class Streams(dict):
+    pass
+
+  data = SimpleNamespace(blendfulPreference=0, blendfulPreferenceReady=True, blendfulTrust=0.8, blendfulCurvature=0.0)
+  cs = SimpleNamespace(vEgo=20.0, canValid=True, steerFaultTemporary=False, steerFaultPermanent=False)
+  cc = SimpleNamespace(latActive=True)
+  sm = Streams(modelDataV2SP=data, carState=cs, carControl=cc)
+  sm.valid = dict.fromkeys(sm, True)
+  sm.recv_time = dict.fromkeys(sm, 1.0)
+  now = SimpleNamespace(t=1.0)
+  monkeypatch.setattr(blendful, "ui_state", SimpleNamespace(sm=sm))
+  monkeypatch.setattr(blendful.time, "monotonic", lambda: now.t)
+  monkeypatch.setattr(blendful.gui_app, "font", lambda _: None)
+  readout = blendful.BlendfulRenderer(inline_readout=False)
+  readout._center_points = np.ones((2, 2))
+  readout._trust = 0.8
+  drawn = []
+  monkeypatch.setattr(readout, "_draw_readout", lambda r, *, show_units: drawn.append(
+    (r.x, r.y, r.width, r.height, show_units, readout._pull_display.x)))
+
+  def draw():
+    count = len(drawn)
+    readout.draw_preference_readout(rl.Rectangle(330, 30, 1800, 1020), 344)
+    return len(drawn) > count
+
+  assert not draw()
+  data.blendfulPreference = -2
+  assert draw()
+  assert drawn[-1] == (1100, 344, 260, 90, True, 0)
+  data.blendfulPreferenceReady = False
+  assert not draw()
+  data.blendfulPreferenceReady = True
+  data.blendfulCurvature = -0.001
+  assert draw() and drawn[-1][-1] < 0.0
+  data.blendfulPreference, data.blendfulCurvature = 2, 0.001
+  sm.recv_time['modelDataV2SP'] = now.t = 1.1
+  assert draw() and drawn[-1][-1] > 0.0
+  now.t = 1.4
+  assert not draw()
+  sm.recv_time = dict.fromkeys(sm, now.t)
+  cc.latActive = False
+  assert not draw()
+  cc.latActive = True
+  cs.canValid = False
+  assert not draw()
+  cs.canValid = True
+  assert draw()
+  data.blendfulPreference = 0
+  assert not draw()
+
+
+def test_compact_blendful_readout_keeps_existing_placement_without_units(monkeypatch):
+  monkeypatch.setattr(blendful.UIStateSP, "lateral_active", lambda _: True)
+  monkeypatch.setattr(blendful.gui_app, "font", lambda _: None)
+  monkeypatch.setattr(blendful, "draw_polygon", lambda *args: None)
+  readout = blendful.BlendfulRenderer(rect_relative=True)
+  readout._center_points = np.ones((2, 2))
+  readout._trust = 0.8
+  drawn = []
+  monkeypatch.setattr(readout, "_draw_readout", lambda r, *, show_units=False: drawn.append((r.x, r.y, r.width, r.height, show_units)))
+  readout.draw(rl.Rectangle(0, 0, 476, 240))
+  assert drawn == [(143, 10, 190, 76, False)]
 
 
 def test_compact_wheel_target_tracks_the_visible_normal_wheel(monkeypatch):
