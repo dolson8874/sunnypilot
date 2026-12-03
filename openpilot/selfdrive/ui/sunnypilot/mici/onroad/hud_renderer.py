@@ -26,9 +26,10 @@ class HudRendererSP(HudRenderer):
     return super()._cruise_speed_display(set_speed, engaged)
 
   def _set_speed_caption(self) -> str:
+    caption = super()._set_speed_caption()
     if (stock := self._rr_stock_cruise) is not None and stock.gap:
-      return tr("GAP {}").format(stock.gap)
-    return super()._set_speed_caption()
+      return f"{caption}   {tr('GAP {}').format(stock.gap)}"
+    return caption
 
   def _update_state(self) -> None:
     self._rr_stock_cruise = stock_cruise_display(ui_state)
