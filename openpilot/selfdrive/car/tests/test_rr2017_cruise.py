@@ -18,7 +18,7 @@ def test_stock_acc_validity_and_independent_expiry():
     assert decoder.update([(stamp, [speed, gap])], stamp) == (84.25, expected_gap)
 
   expiry = stamp + FRESH_NS
-  invalid_packets = [(speed[0], speed[1], 2), (gap[0], gap[1][:-1], 0)]
+  invalid_packets = [(speed[0], speed[1], 2), (speed[0], speed[1][:-1], 0), (gap[0], gap[1] + b'\0', 0)]
   assert decoder.update([(expiry, invalid_packets)], expiry) == (0, 0)
   assert decoder.update([(expiry, [gap])], expiry) == (0, 1)
   assert decoder.update([], expiry - 1) == (84.25, 0)
@@ -77,6 +77,26 @@ def test_cancel_does_not_use_stale_input(reason):
   stamp = start + (9 if reason == "stale_button" else 4) * dt
   decoder.update([(stamp, [pressed])], stamp)
   assert not decoder.lkas_release_requested
+
+
+@pytest.mark.parametrize("acc_on_first", [False, True])
+def test_cancel_respects_frame_order_within_one_batch(acc_on_first):
+  decoder = RR2017StockCruise(mads_cancel_release=True)
+  packer = CANPacker('landrover_rangerover_2017')
+  release = packer.make_can_msg('CRUISE_ACC', 0, {'CruiseCancelRequestCandidate': 0})
+  press = packer.make_can_msg('CRUISE_ACC', 0, {'CruiseCancelRequestCandidate': 1})
+  acc_off = packer.make_can_msg('CRUISE_CONTROL', 0, {'CRUISE_ON': 0})
+  acc_on = packer.make_can_msg('CRUISE_CONTROL', 0, {'CRUISE_ON': 1})
+  start = 1_000_000_000
+  period = 50_000_000
+  for step in range(3):
+    stamp = start + step * period
+    decoder.update([(stamp, [acc_off, release])], stamp)
+
+  frames = [acc_on, press] if acc_on_first else [press, acc_on]
+  stamp = start + 3 * period
+  decoder.update([(stamp, frames)], stamp)
+  assert decoder.lkas_release_requested is not acc_on_first
 
 
 def test_rr2017_requires_current_matching_panda_permission():
