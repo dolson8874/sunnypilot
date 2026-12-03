@@ -63,9 +63,27 @@ bool LogReader::load(const char *data, size_t size, std::atomic<bool> *abort,
         requires_migration = false;
       }
 
-      if (!filters_.empty()) {
-        if (which >= filters_.size() || !filters_[which])
-          continue;
+      kj::Array<capnp::word> migrated_flexray;
+      if (which == cereal::Event::GPS_LOCATION_S_P && event.hasGpsLocationSP()) {
+        const auto archived = reader.getRoot<cereal::ArchivedFlexrayEvent>().getFlexrayStatus();
+        // Upstream GPS has no text pointer. The archived FlexRay event shares this tag and has a state string.
+        if (archived.hasState()) {
+          which = cereal::Event::FLEXRAY_STATUS;
+          if (filters_.empty() || (which < filters_.size() && filters_[which])) {
+            MessageBuilder msg;
+            auto restored = msg.initEvent(event.getValid());
+            restored.setLogMonoTime(event.getLogMonoTime());
+            restored.setFlexrayStatus(archived);
+            migrated_flexray = capnp::messageToFlatArray(msg);
+            event_data = migrated_flexray.asPtr();
+          }
+        }
+      }
+
+      if (!filters_.empty() && (which >= filters_.size() || !filters_[which]))
+        continue;
+
+      if (!filters_.empty() || migrated_flexray.size() > 0) {
         auto buf = buffer_.allocate(event_data.size() * sizeof(capnp::word));
         memcpy(buf, event_data.begin(), event_data.size() * sizeof(capnp::word));
         event_data = kj::arrayPtr((const capnp::word *)buf, event_data.size());
