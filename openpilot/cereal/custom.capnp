@@ -455,6 +455,7 @@ struct CarStateSP @0xb86e6369214c01c8 {
   speedLimit @0 :Float32;
   stockCruiseGap @1 :UInt8;  # 0 when unavailable, 1–4 for the stock ACC setting.
   stockCruiseSetSpeedKph @2 :Float32;  # 0 when unavailable.
+  stockCruiseStandby @3 :Bool;  # A retained set speed after an observed stock ACC cancellation.
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {
