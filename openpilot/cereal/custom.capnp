@@ -455,6 +455,7 @@ struct CarStateSP @0xb86e6369214c01c8 {
   speedLimit @0 :Float32;
   stockCruiseGap @1 :UInt8;  # 0 when unavailable, 1–4 for the stock ACC setting.
   stockCruiseSetSpeedKph @2 :Float32;  # 0 when unavailable.
+  stockCruiseStandby @3 :Bool;  # A retained set speed after an observed stock ACC cancellation.
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {
@@ -525,7 +526,19 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   }
 }
 
-struct FlexrayStatus @0xcb9fd56c7057593a {
+struct GpsLocationSP @0xcb9fd56c7057593a {
+  latitude @0 :Float64;
+  longitude @1 :Float64;
+  speed @2 :Float32;
+  bearingDeg @3 :Float32;
+  horizontalAccuracy @4 :Float32;  # m
+  bearingAccuracyDeg @5 :Float32;
+  hasFix @6 :Bool;
+  gpsOK @7 :Bool;  # a raw fix arrived in the last 2 s
+  fused @8 :Bool;  # false while passing the raw fix through
+}
+
+struct FlexrayStatus @0x9ccdc8676701b412 {
   state @0 :Text;
   pid @1 :UInt32;
   retryCount @2 :UInt32;
@@ -551,7 +564,12 @@ struct CruiseAnalysis @0xc2243c65e0340384 {
   snapshotJson @1 :Text;  # Versioned candidate observation; original raw events remain authoritative.
 }
 
-struct CustomReserved12 @0x9ccdc8676701b412 {
+# Offline view of the pointer used by Event @136 in older Land Rover logs.
+struct ArchivedFlexrayEvent {
+  logMonoTime @0 :UInt64;
+  eventDiscriminant @1 :UInt16;
+  valid @2 :Bool = true;
+  flexrayStatus @3 :FlexrayStatus;
 }
 
 struct CustomReserved13 @0xcd96dafb67a082d0 {

@@ -1,7 +1,7 @@
 import pytest
 
 from opendbc.can.packer import CANPacker
-from openpilot.selfdrive.car.rr2017_cruise import FRESH_NS, RR2017StockCruise
+from opendbc.car.landrover.rr2017_cruise import FRESH_NS, RR2017StockCruise
 
 
 def test_stock_acc_validity_and_independent_expiry():
@@ -18,10 +18,38 @@ def test_stock_acc_validity_and_independent_expiry():
     assert decoder.update([(stamp, [speed, gap])], stamp) == (84.25, expected_gap)
 
   expiry = stamp + FRESH_NS
-  invalid_packets = [(speed[0], speed[1], 2), (gap[0], gap[1][:-1], 0)]
+  invalid_packets = [(speed[0], speed[1], 2), (speed[0], speed[1][:-1], 0), (gap[0], gap[1] + b'\0', 0)]
   assert decoder.update([(expiry, invalid_packets)], expiry) == (0, 0)
   assert decoder.update([(expiry, [gap])], expiry) == (0, 1)
   assert decoder.update([], expiry - 1) == (84.25, 0)
+
+
+@pytest.mark.parametrize("reason,expected", [("brake", True), ("cancel", True), ("unknown", False)])
+def test_stock_gap_standby_requires_an_observed_cancellation(reason, expected):
+  decoder = RR2017StockCruise()
+  packer = CANPacker('landrover_rangerover_2017')
+  speed = packer.make_can_msg('CR00', 0, {'VSetDist': 84.25})
+  gap = packer.make_can_msg('CR01', 0, {'GAP': 2})
+  cancel = packer.make_can_msg('CRUISE_ACC', 0, {'CruiseCancelRequestCandidate': 1})
+  start = 1_000_000_000
+  dt = 50_000_000
+
+  assert decoder.update([(start, [speed, gap])], start) == (84.25, 4)
+  assert not decoder.standby  # Startup with a cached set speed.
+
+  now = start + dt
+  decoder.update([(now, [speed, gap])], now, cruise_active=True)
+  now += dt
+  frames = [speed, gap, cancel] if reason == "cancel" else [speed, gap]
+  decoder.update([(now, frames)], now, brake_pressed=reason == "brake")
+  assert decoder.standby is expected
+
+  now += FRESH_NS
+  assert decoder.update([(now, [gap])], now) == (0, 4)
+  assert not decoder.standby
+  now += dt
+  assert decoder.update([(now, [speed])], now) == (84.25, 4)
+  assert not decoder.standby  # Fresh CAN alone does not re-arm a lost standby state.
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -79,11 +107,31 @@ def test_cancel_does_not_use_stale_input(reason):
   assert not decoder.lkas_release_requested
 
 
+@pytest.mark.parametrize("acc_on_first", [False, True])
+def test_cancel_respects_frame_order_within_one_batch(acc_on_first):
+  decoder = RR2017StockCruise(mads_cancel_release=True)
+  packer = CANPacker('landrover_rangerover_2017')
+  release = packer.make_can_msg('CRUISE_ACC', 0, {'CruiseCancelRequestCandidate': 0})
+  press = packer.make_can_msg('CRUISE_ACC', 0, {'CruiseCancelRequestCandidate': 1})
+  acc_off = packer.make_can_msg('CRUISE_CONTROL', 0, {'CRUISE_ON': 0})
+  acc_on = packer.make_can_msg('CRUISE_CONTROL', 0, {'CRUISE_ON': 1})
+  start = 1_000_000_000
+  period = 50_000_000
+  for step in range(3):
+    stamp = start + step * period
+    decoder.update([(stamp, [acc_off, release])], stamp)
+
+  frames = [acc_on, press] if acc_on_first else [press, acc_on]
+  stamp = start + 3 * period
+  decoder.update([(stamp, frames)], stamp)
+  assert decoder.lkas_release_requested is not acc_on_first
+
+
 def test_rr2017_requires_current_matching_panda_permission():
   from unittest.mock import MagicMock
   from opendbc.car import structs
   from openpilot.cereal import log
-  from openpilot.selfdrive.car.rr2017_cruise import rr2017_steering_ready
+  from openpilot.sunnypilot.selfdrive.car.landrover import rr2017_steering_ready
 
   cp = structs.CarParams(alternativeExperience=1024, safetyConfigs=[{'safetyModel': 'landrover', 'safetyParam': 49152}])
   ps = log.PandaState.new_message(safetyModel='landrover', safetyParam=49152, alternativeExperience=1024,

@@ -152,6 +152,9 @@ class HudRenderer(Widget):
   def _cruise_speed_display(self, set_speed: float, engaged: bool) -> tuple[float, bool]:
     return set_speed, engaged
 
+  def _set_speed_caption(self) -> str:
+    return tr("MAX")
+
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
     sm = ui_state.sm
@@ -193,6 +196,8 @@ class HudRenderer(Widget):
 
     if self.is_cruise_set:
       self._draw_set_speed(rect)
+    else:
+      self._set_speed_alpha_filter.x = 0.0
 
     self._draw_model_source(rect)
 
@@ -309,7 +314,7 @@ class HudRenderer(Widget):
       set_speed_color,
     )
 
-    max_text = tr("MAX")
+    max_text = self._set_speed_caption()
     rl.draw_text_ex(
       self._font_semi_bold,
       max_text,

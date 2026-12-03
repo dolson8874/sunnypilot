@@ -9,7 +9,6 @@ import math
 import os
 import time
 
-from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.common.hardware.hw import Paths
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_MAX_LEVEL, PREFERENCE_PARAM, read_lane_preference
@@ -130,8 +129,7 @@ def lane_preference_available() -> bool:
 
 
 def current_lane_preference() -> int:
-  use_legacy = ui_state.CP is not None and ui_state.CP.carFingerprint == LANDROVER.LANDROVER_DEFENDER_2023
-  return read_lane_preference(ui_state.params, use_legacy_defender_preference=use_legacy)
+  return read_lane_preference(ui_state.params, getattr(ui_state.CP, "carFingerprint", None))
 
 
 def lane_preference_label(level: int, *, compact: bool = False) -> str:

@@ -15,9 +15,20 @@ from openpilot.common.swaglog import cloudlog
 CAR_LIST_JSON_OUT = os.path.join(BASEDIR, "openpilot", "sunnypilot", "selfdrive", "car", "car_list.json")
 
 
-def update_car_list_param():
+def load_car_list():
   with open(CAR_LIST_JSON_OUT) as f:
-    current_car_list = json.load(f)
+    return json.load(f)
+
+
+def store_vehicle_selection(params, platform_name, platform=None, *, block=False):
+  if platform_name is None:
+    params.remove("CarPlatformBundle")
+  elif platform is not None:
+    params.put("CarPlatformBundle", {**platform, "name": platform_name}, block=block)
+
+
+def update_car_list_param():
+  current_car_list = load_car_list()
 
   params = Params()
   if params.get("CarList") != current_car_list:

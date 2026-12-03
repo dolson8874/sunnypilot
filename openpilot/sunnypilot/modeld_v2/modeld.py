@@ -27,7 +27,6 @@ from openpilot.cereal.messaging import PubMaster, SubMaster
 from openpilot.cereal.visionipc import VisionStreamType
 from msgq.visionipc import VisionIpcClient, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
-from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.hardware.usb import cable_connected
@@ -372,9 +371,8 @@ def main(demo=False):
   DH = DesireHelper()
   meta_constants = load_meta_constants()
   RELC = RoadEdgeLaneChangeController()
-  use_legacy_defender_preference = CP.carFingerprint == LANDROVER.LANDROVER_DEFENDER_2023
   blendful_enabled = params.get_bool("Blendful")
-  preference = read_lane_preference(params, use_legacy_defender_preference=use_legacy_defender_preference)
+  preference = read_lane_preference(params, CP.carFingerprint)
   blendful = Blendful(guard_lane_center=True, preference=preference)
   preference_read_at = time.monotonic()
 
@@ -424,7 +422,7 @@ def main(demo=False):
     now = time.monotonic()
     if blendful_enabled and now - preference_read_at >= 0.25:
       preference_read_at = now
-      blendful.preference = read_lane_preference(params, use_legacy_defender_preference=use_legacy_defender_preference)
+      blendful.preference = read_lane_preference(params, CP.carFingerprint)
     lat_delay = model.lat_delay + model.LAT_SMOOTH_SECONDS
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
