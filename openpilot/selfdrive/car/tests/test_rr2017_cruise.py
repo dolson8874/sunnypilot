@@ -24,6 +24,34 @@ def test_stock_acc_validity_and_independent_expiry():
   assert decoder.update([], expiry - 1) == (84.25, 0)
 
 
+@pytest.mark.parametrize("reason,expected", [("brake", True), ("cancel", True), ("unknown", False)])
+def test_stock_gap_standby_requires_an_observed_cancellation(reason, expected):
+  decoder = RR2017StockCruise()
+  packer = CANPacker('landrover_rangerover_2017')
+  speed = packer.make_can_msg('CR00', 0, {'VSetDist': 84.25})
+  gap = packer.make_can_msg('CR01', 0, {'GAP': 2})
+  cancel = packer.make_can_msg('CRUISE_ACC', 0, {'CruiseCancelRequestCandidate': 1})
+  start = 1_000_000_000
+  dt = 50_000_000
+
+  assert decoder.update([(start, [speed, gap])], start) == (84.25, 4)
+  assert not decoder.standby  # Startup with a cached set speed.
+
+  now = start + dt
+  decoder.update([(now, [speed, gap])], now, cruise_active=True)
+  now += dt
+  frames = [speed, gap, cancel] if reason == "cancel" else [speed, gap]
+  decoder.update([(now, frames)], now, brake_pressed=reason == "brake")
+  assert decoder.standby is expected
+
+  now += FRESH_NS
+  assert decoder.update([(now, [gap])], now) == (0, 4)
+  assert not decoder.standby
+  now += dt
+  assert decoder.update([(now, [speed])], now) == (84.25, 4)
+  assert not decoder.standby  # Fresh CAN alone does not re-arm a lost standby state.
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("transition", ["brake", "cancel"])
 def test_mads_cancel_requires_fresh_acc_off_and_new_press(enabled, transition):

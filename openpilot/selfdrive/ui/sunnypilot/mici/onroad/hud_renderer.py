@@ -8,7 +8,9 @@ import pyray as rl
 
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators import BlindSpotIndicators
+from openpilot.selfdrive.ui.sunnypilot.onroad.landrover.stock_cruise import StockCruiseDisplay, stock_cruise_display
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.multilang import tr
 
 
 class HudRendererSP(HudRenderer):
@@ -16,8 +18,20 @@ class HudRendererSP(HudRenderer):
     super().__init__()
     self.blind_spot_indicators = BlindSpotIndicators()
     self._sp_engaged: bool = False
+    self._rr_stock_cruise: StockCruiseDisplay | None = None
+
+  def _cruise_speed_display(self, set_speed: float, engaged: bool) -> tuple[float, bool]:
+    if (stock := self._rr_stock_cruise) is not None:
+      return (stock.speed_kph if stock.available else -1.0), stock.available and stock.speed_kph > 0
+    return super()._cruise_speed_display(set_speed, engaged)
+
+  def _set_speed_caption(self) -> str:
+    if (stock := self._rr_stock_cruise) is not None and stock.gap:
+      return tr("GAP {}").format(stock.gap)
+    return super()._set_speed_caption()
 
   def _update_state(self) -> None:
+    self._rr_stock_cruise = stock_cruise_display(ui_state)
     super()._update_state()
     self.blind_spot_indicators.update()
 
