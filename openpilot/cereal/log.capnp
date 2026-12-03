@@ -2649,9 +2649,9 @@ struct Event {
     carStateSP @114 :Custom.CarStateSP;
     liveMapDataSP @115 :Custom.LiveMapDataSP;
     modelDataV2SP @116 :Custom.ModelDataV2SP;
-    flexrayStatus @136 :Custom.FlexrayStatus;
+    gpsLocationSP @136 :Custom.GpsLocationSP;
     cruiseAnalysis @137 :Custom.CruiseAnalysis;
-    customReserved12 @138 :Custom.CustomReserved12;
+    flexrayStatus @138 :Custom.FlexrayStatus;
     customReserved13 @139 :Custom.CustomReserved13;
     customReserved14 @140 :Custom.CustomReserved14;
     customReserved15 @141 :Custom.CustomReserved15;

@@ -16,6 +16,7 @@ from collections.abc import Iterable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 from openpilot.cereal import log as capnp_log
+from openpilot.cereal import custom as capnp_custom
 from openpilot.common.swaglog import cloudlog
 from openpilot.tools.lib.filereader import FileReader
 from openpilot.tools.lib.file_sources import comma_api_source, internal_source, openpilotci_source, comma_car_segments_source, Source
@@ -114,7 +115,16 @@ class _LogFileReader:
     self._ents = []
     try:
       for e in ents:
-        self._ents.append(CachedEventReader(e))
+        cached = CachedEventReader(e)
+        if e._has("gpsLocationSP"):
+          # Upstream GPS has no text pointer. Old FlexRay status at the same
+          # union tag always publishes its state as text.
+          with capnp_custom.ArchivedFlexrayEvent.from_bytes(e.as_builder().to_bytes()) as archived:
+            if archived.flexrayStatus._has("state"):
+              restored = capnp_log.Event.new_message(logMonoTime=e.logMonoTime, valid=e.valid)
+              restored.flexrayStatus = archived.flexrayStatus
+              cached = CachedEventReader(restored.as_reader(), "flexrayStatus")
+        self._ents.append(cached)
     except capnp.KjException:
       warnings.warn("Corrupted events detected", RuntimeWarning, stacklevel=1)
 
