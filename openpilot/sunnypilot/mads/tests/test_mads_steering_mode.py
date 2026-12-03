@@ -91,7 +91,7 @@ class TestRR2017Mads(OpenpilotTestCase):
   @parameterized.expand([(False, False), (False, True), (True, False), (True, True)], names=["disengage_on_accelerator", "mads_active"])
   def test_gas_press_and_new_acc_edge_with_pedal_held(self, mocker, disengage_on_accelerator, mads_active):
     mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
-    mads.rr2017 = mads.rr_acc_off_seen = mads.unified_engagement_mode = True
+    mads.landrover.rr2017 = mads.landrover.acc_off_seen = mads.unified_engagement_mode = True
     mads.disengage_on_accelerator = disengage_on_accelerator
     mads.enabled = mads.active = mads_active
     mads.state_machine.state = State.enabled if mads_active else State.disabled
@@ -126,7 +126,7 @@ class TestRR2017Mads(OpenpilotTestCase):
 
   def test_cancel_while_paused_prevents_silent_resume(self, mocker):
     mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
-    mads.rr2017 = mads.no_main_cruise = mads.rr_acc_off_seen = True
+    mads.landrover.rr2017 = mads.no_main_cruise = mads.landrover.acc_off_seen = True
     mads.state_machine.state = State.paused
     mads.enabled = True
     cs = make_car_state(standstill=True)
@@ -142,7 +142,7 @@ class TestRR2017Mads(OpenpilotTestCase):
 
   def test_rr_lateral_mismatch_requires_consecutive_checks(self, mocker):
     mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
-    mads.rr2017 = mads.enabled = mads.active = sd.enabled = True
+    mads.landrover.rr2017 = mads.enabled = mads.active = sd.enabled = True
     panda = sd.sm['pandaStates'][0]
     panda.safetyModel = SafetyModel.landrover
     for _ in range(200):
@@ -158,8 +158,8 @@ class TestRR2017Mads(OpenpilotTestCase):
 
   def test_brake_then_cancel_without_gap_status(self, mocker):
     mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
-    mads.rr2017 = True
-    mads.rr_acc_off_seen = True
+    mads.landrover.rr2017 = True
+    mads.landrover.acc_off_seen = True
     mads.state_machine.state = State.enabled
     mads.enabled = mads.active = True
     sd.CP.brand = "landrover"
