@@ -541,6 +541,19 @@ def main(demo=False):
       mdv2sp_send.modelDataV2SP.blendfulLeftProb = blendful.l_prob
       mdv2sp_send.modelDataV2SP.blendfulRightProb = blendful.r_prob
       mdv2sp_send.modelDataV2SP.blendfulLaneWidth = float(blendful.lane_width.x)
+      mdv2sp_send.modelDataV2SP.blendfulCenterGeometry = blendful.center_geometry
+      if blendful.center_errors is not None:
+        error_15, error_20, error_25 = map(float, blendful.center_errors)
+        mdv2sp_send.modelDataV2SP.blendfulCenterError15 = error_15
+        mdv2sp_send.modelDataV2SP.blendfulCenterError20 = error_20
+        mdv2sp_send.modelDataV2SP.blendfulCenterError25 = error_25
+      mdv2sp_send.modelDataV2SP.blendfulConfirmFrames = blendful.center_frames
+      mdv2sp_send.modelDataV2SP.blendfulFitCurvature = blendful.fit_curvature
+      mdv2sp_send.modelDataV2SP.blendfulCenterLimit = blendful.center_limit
+      if blendful.center_lane_stds is not None:
+        left_std, right_std = blendful.center_lane_stds
+        mdv2sp_send.modelDataV2SP.blendfulLeftLaneStd = left_std.tolist()
+        mdv2sp_send.modelDataV2SP.blendfulRightLaneStd = right_std.tolist()
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
       drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
 

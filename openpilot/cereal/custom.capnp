@@ -481,6 +481,25 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   blendfulReason @10 :BlendfulReason;
   blendfulPreference @11 :Int8;
   blendfulPreferenceReady @12 :Bool;
+  blendfulCenterGeometry @13 :BlendfulCenterGeometry;
+  blendfulCenterError15 @14 :Float32; # m, relative to the preference-adjusted lane center
+  blendfulCenterError20 @15 :Float32;
+  blendfulCenterError25 @16 :Float32;
+  blendfulConfirmFrames @17 :UInt8;
+  blendfulFitCurvature @18 :Float32; # 1/m, before the center guard and smoothing
+  blendfulCenterLimit @19 :Float32; # 1/m, signed bound applied by the guard
+  blendfulLeftLaneStd @20 :List(Float32); # meters at 15, 20, and 25 m; empty when not checked
+  blendfulRightLaneStd @21 :List(Float32); # same distances as blendfulLeftLaneStd
+
+  enum BlendfulCenterGeometry {
+    notChecked @0;
+    valid @1;
+    laneProbability @2;
+    invalidLane @3;
+    laneUncertainty @4;
+    planRange @5;
+    laneWidth @6;
+  }
 
   enum BlendfulReason {
     unknown @0;
