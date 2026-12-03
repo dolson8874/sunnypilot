@@ -3,7 +3,8 @@ import copy
 import uuid
 from itertools import islice
 
-from openpilot.system.cruise_analysis.radar import RadarWindows
+from opendbc.car.landrover.radar_dbc import RADAR_BUS
+from openpilot.system.cruise_analysis.radar import LAYOUT, RadarWindows
 
 VERSION = 1
 # Host observation watchdogs: replayed batch gaps were <=103 ms (CAN/FR), <=171 ms (radar headers).
@@ -18,10 +19,6 @@ def motorola(data, start, size):
     value = (value << 1) | ((data[start // 8] >> (start % 8)) & 1)
     start = start + 15 if start % 8 == 0 else start - 1
   return value
-
-
-def intel(data, start, size):
-  return (int.from_bytes(data, 'little') >> start) & ((1 << size) - 1)
 
 
 class Observer:
@@ -69,8 +66,7 @@ class Observer:
       self.order += 1
       src, address, data = int(frame.src), int(frame.address), bytes(frame.dat)
       # Returned/rejected sources (128/192 bits), CAN2, diagnostic and control IDs stay raw only.
-      radar = transport == "can" and src == 1 and (0x190 <= address <= 0x196 or
-                            0x200 <= address <= 0x475 and (address - 0x200) % 16 < 6)
+      radar = LAYOUT.messages.get(address) if transport == "can" and src == RADAR_BUS else None
       fr = transport == "flexray" and src == 6 and address in (0x1f, 0x31)
       can = transport == "can" and src == 0 and address in (0x100, 0x102, 0x10c)
       if not (radar or fr or can):
@@ -90,7 +86,7 @@ class Observer:
         reason = 'length'
       elif fr and not data[0] & 4:
         reason = 'nfi0'
-      elif radar and len(data) != (7 if address >= 0x200 and address % 16 == 4 else 8):
+      elif radar and len(data) != radar.size:
         reason = 'length'
       elif can and len(data) != 8:
         reason = 'length'
@@ -107,12 +103,13 @@ class Observer:
             ('hudOnRaw', 165, 1), ('greenRaw', 154, 1), ('modeRaw', 146, 3))}
         elif src == 0:
           values = {'word56Raw': int.from_bytes(data[5:7], 'big')} if address == 0x10c else {}
-        elif radar and address >= 0x200:
-          member = address % 16
-          if member == 2:
-            values = {'aRaw': intel(data, 27, 12), 'bRaw': intel(data, 28, 11), 'vRaw': intel(data, 39, 12)}
-          elif member == 4:
-            values = {'indexRaw': intel(data, 20, 6)}
+        elif radar:
+          if "RANGE_I27_RAW" in radar.sigs:
+            values = {'aRaw': radar.sigs["RANGE_I27_RAW"].get_raw_value(data),
+                      'bRaw': radar.sigs["RANGE_I28_RAW"].get_raw_value(data),
+                      'vRaw': radar.sigs["REL_SPEED_I39_RAW"].get_raw_value(data)}
+          elif "SLOT_INDEX_RAW" in radar.sigs:
+            values = {'indexRaw': radar.sigs["SLOT_INDEX_RAW"].get_raw_value(data)}
       self.counts['rejected'] += int(reason is not None)
       self.frames[key] = {'src': src, 'address': address, 'mux': mux, 'hex': data.hex(), 'length': len(data),
                               'eventMonoTime': stamp, 'hostReceiveMonoTime': host_ns, 'order': self.order,
@@ -125,12 +122,12 @@ class Observer:
     frames = copy.deepcopy(self.frames)
     for frame in frames.values():
       frame['ageNs'] = now_ns - frame['eventMonoTime']
-      frame['staleAfterNs'] = 2_000_000_000 if frame['src'] == 1 else 1_000_000_000
+      frame['staleAfterNs'] = 2_000_000_000 if frame['src'] == RADAR_BUS else 1_000_000_000
       frame['freshness'] = ('clockConflict' if frame['ageNs'] < 0 else
                             'stale' if frame['ageNs'] >= frame['staleAfterNs'] else 'recent')
     slots = []
-    for slot in range(40):
-      members = [frames.get(f'1:{0x200 + 16 * slot + member}:-1') for member in range(6)]
+    for slot, addresses in enumerate(LAYOUT.slots):
+      members = [frames.get(f'{RADAR_BUS}:{address}:-1') for address in addresses]
       received = [m for m in members if m is not None]
       # Do not combine counter reuse across publication cycles into a completed group.
       slots.append({'slot': slot, 'memberMask': sum(1 << i for i, m in enumerate(members) if m is not None),

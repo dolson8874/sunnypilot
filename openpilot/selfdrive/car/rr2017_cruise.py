@@ -6,10 +6,8 @@ from opendbc.can.parser import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.landrover.values import CAR, CanBus, DBC
 
-SET_SPEED_FRAME = 0x284
-GAP_FRAME = 0x2F0
-ACC_STATE_FRAME = 0x156
-CANCEL_FRAME = 0x2D0
+SET_SPEED_MSG = "CR00"
+GAP_MSG = "CR01"
 FRESH_NS = 400_000_000  # Ten periods at the 25 Hz specified by the RR source.
 GAP_LEVELS = (3, 2, 4, 1)
 # Match the RR2017 Panda safety hook. ACC OFF must predate the CANCEL press.
@@ -37,12 +35,16 @@ def rr2017_steering_ready(cp, sm, now_ns):
 
 class RR2017StockCruise:
   def __init__(self, *, mads_cancel_release: bool = False):
-    self.parser = CANParser(DBC[CAR.RANGEROVER_VOGUE_2017][Bus.pt], [(SET_SPEED_FRAME, 25), (GAP_FRAME, 25)], CanBus.UNDERBODY)
+    self.parser = CANParser(DBC[CAR.RANGEROVER_VOGUE_2017][Bus.pt], [(SET_SPEED_MSG, 25), (GAP_MSG, 25)], CanBus.UNDERBODY)
+    messages = self.parser.dbc.name_to_msg
+    self._display_sizes = {messages[name].address: messages[name].size for name in (SET_SPEED_MSG, GAP_MSG)}
 
     self.mads_cancel_release = mads_cancel_release
     self.lkas_release_requested = False
-    self._acc_on = self.parser.dbc.addr_to_msg[ACC_STATE_FRAME].sigs['CRUISE_ON']
-    self._cancel_pressed = self.parser.dbc.addr_to_msg[CANCEL_FRAME].sigs['CruiseCancelRequestCandidate']
+    self._acc_message = messages["CRUISE_CONTROL"]
+    self._cancel_message = messages["CRUISE_ACC"]
+    self._acc_on = self._acc_message.sigs["CRUISE_ON"]
+    self._cancel_pressed = self._cancel_message.sigs["CruiseCancelRequestCandidate"]
     self._last_acc_ns = None
     self._acc_off_since_ns = None
     self._last_button_ns = None
@@ -56,11 +58,11 @@ class RR2017StockCruise:
       else:
         self._last_acc_ns = self._acc_off_since_ns = self._last_button_ns = None
         self._cancel_armed = False
-    packets = [(stamp, [frame for frame in frames if frame[0] in (SET_SPEED_FRAME, GAP_FRAME) and
-                        frame[2] == CanBus.UNDERBODY and len(frame[1]) == 8]) for stamp, frames in can_packets]
+    packets = [(stamp, [frame for frame in frames if frame[2] == CanBus.UNDERBODY and
+                        self._display_sizes.get(frame[0]) == len(frame[1])]) for stamp, frames in can_packets]
     self.parser.update(packets)
-    speed = self._fresh_value(SET_SPEED_FRAME, 'VSetDist', now_ns)
-    gap = self._fresh_value(GAP_FRAME, 'GAP', now_ns)
+    speed = self._fresh_value(SET_SPEED_MSG, 'VSetDist', now_ns)
+    gap = self._fresh_value(GAP_MSG, 'GAP', now_ns)
     return (speed if speed is not None else 0.0,
             GAP_LEVELS[int(gap)] if gap is not None else 0)
 
@@ -69,10 +71,10 @@ class RR2017StockCruise:
       if not 0 <= now_ns - stamp < FRESH_NS:
         continue
       for address, data, bus in frames:
-        if bus != CanBus.UNDERBODY or len(data) != 8:
+        if bus != CanBus.UNDERBODY:
           continue
 
-        if address == ACC_STATE_FRAME:
+        if address == self._acc_message.address and len(data) == self._acc_message.size:
           if now_ns - stamp > ACC_FRESH_NS:
             continue
           if self._acc_on.get_raw_value(data):
@@ -81,7 +83,7 @@ class RR2017StockCruise:
                 not 0 <= stamp - self._last_acc_ns <= ACC_FRESH_NS):
             self._acc_off_since_ns = stamp
           self._last_acc_ns = stamp
-        elif address == CANCEL_FRAME:
+        elif address == self._cancel_message.address and len(data) == self._cancel_message.size:
           if self._last_button_ns is None or not 0 <= stamp - self._last_button_ns < FRESH_NS:
             self._cancel_armed = False
           self._last_button_ns = stamp
@@ -94,8 +96,8 @@ class RR2017StockCruise:
                 self._acc_off_since_ns is not None and stamp - self._acc_off_since_ns >= ACC_OFF_CONFIRM_NS):
               self.lkas_release_requested = True
 
-  def _fresh_value(self, address: int, signal: str, now_ns: int) -> float | None:
-    received = self.parser.ts_nanos[address][signal]
+  def _fresh_value(self, message: str, signal: str, now_ns: int) -> float | None:
+    received = self.parser.ts_nanos[message][signal]
     if received and 0 <= now_ns - received < FRESH_NS:
-      return self.parser.vl[address][signal]
+      return self.parser.vl[message][signal]
     return None
