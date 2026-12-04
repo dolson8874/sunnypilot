@@ -62,8 +62,7 @@ class HudRendererSP(HudRenderer):
     super()._update_state()
     if (stock := self._rr_stock_cruise) is not None:
       self.is_cruise_available = stock.available
-      self.set_speed = stock.speed_kph if ui_state.is_metric else stock.speed_kph * CV.KPH_TO_MPH
-      self.is_cruise_set = self.is_cruise_available and self.set_speed > 0.0
+      self.is_cruise_set = self.is_cruise_available and self.is_cruise_set
     self.road_name_renderer.update()
     self.speed_limit_renderer.update()
     self.smart_cruise_control_renderer.update()
@@ -125,7 +124,7 @@ class HudRendererSP(HudRenderer):
     )
 
     rr_stock = self._rr_stock_cruise
-    gap = rr_stock.gap if rr_stock is not None else stock_cruise_gap()
+    gap = stock_cruise_gap()
     set_speed_text = CRUISE_DISABLED_CHAR if not self.is_cruise_set else str(round(self.set_speed))
     speed_font_size = (72 if rr_stock is not None else 78) if gap else FONT_SIZES.set_speed
     speed_text_width = measure_text_cached(self._font_bold, set_speed_text, speed_font_size).x
