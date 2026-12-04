@@ -324,9 +324,9 @@ def test_compact_low_speed_notice_only_opens_wheel_panel_when_text_fits(monkeypa
   other = Alert(size=log.SelfdriveState.AlertSize.small, alert_type="canError/immediateDisable")
   events = []
   monkeypatch.setattr(compact_view.gui_app, "_mouse_events", events)
-  state = SimpleNamespace(navigation_enabled=False, nav_destination_set=False, alert=None, text_bottom=None)
+  state = SimpleNamespace(navigation_enabled=False, nav_destination_set=False, alert=None, text_bottom=None, edit_allowed=True)
   monkeypatch.setattr(compact_view, "ui_state", state)
-  monkeypatch.setattr(overlay, "onroad_lane_preference_edit_allowed", lambda: True)
+  monkeypatch.setattr(overlay, "onroad_lane_preference_edit_allowed", lambda: state.edit_allowed)
   monkeypatch.setattr(overlay, "current_lane_preference", lambda: -2)
   panel = overlay.OnroadLanePreference(compact=True)
   view = SimpleNamespace(enabled=True, rect=rl.Rectangle(0, 0, 536, 240), _lane_preference=panel,
@@ -336,21 +336,44 @@ def test_compact_low_speed_notice_only_opens_wheel_panel_when_text_fits(monkeypa
                          is_swiping_left=lambda: False)
   view._lane_preference_center = lambda alert: compact_view.AugmentedRoadView._lane_preference_center(view, alert)
 
-  def tap_wheel():
-    point = MousePos(45, 200)
+  def tap(point=MousePos(45, 200)):
     events[:] = [MouseEvent(point, 0, True, False, True, 0), MouseEvent(point, 0, False, True, False, 0)]
     compact_view.AugmentedRoadView.update_lane_preference(view, True)
 
-  tap_wheel()
+  tap()
   assert not events and panel._panel().y == 88
   state.alert = low_speed
   for bottom in (None, 170):
     state.text_bottom = bottom
-    tap_wheel()
-    assert len(events) == 2 and panel._panel() is None
+    tap()
+    assert not events and panel._panel() is None
+  tap(MousePos(400, 120))
+  assert len(events) == 2 and panel._panel() is None
+
   state.text_bottom = 156
-  tap_wheel()
+  state.edit_allowed = False
+  tap()
+  assert not events and panel._panel() is None
+
+  # The warning is initially unlaid out. Space becoming available before release
+  # must not turn the swallowed tap into a request to open the panel.
+  state.edit_allowed = True
+  state.text_bottom = None
+  point = MousePos(45, 200)
+  events[:] = [MouseEvent(point, 0, True, False, True, 0)]
+  compact_view.AugmentedRoadView.update_lane_preference(view, True)
+  assert not events and not panel.is_open
+  state.text_bottom = 156
+  events[:] = [MouseEvent(point, 0, False, True, False, 0)]
+  compact_view.AugmentedRoadView.update_lane_preference(view, True)
+  assert not events and not panel.is_open
+
+  tap()
   assert not events and panel._panel().y == 168
+  state.navigation_enabled = state.nav_destination_set = True
+  tap()
+  assert not events and not panel.is_open
+  state.navigation_enabled = state.nav_destination_set = False
   state.alert = other
-  tap_wheel()
+  tap()
   assert len(events) == 2 and panel._panel() is None
