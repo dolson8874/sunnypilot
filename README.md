@@ -101,6 +101,17 @@ scons -u -j2 openpilot/selfdrive/pandad/pandad \
 
 The software updater stages this branch's app updates in `/data/safe_staging_starpilot`. An update that changes the AGNOS retention policy requires a separately verified checkout. The operating system and boot slots are managed through the StarPilot OS installation tools.
 
+### Check an external Red Panda
+
+To check an external Red Panda on a C3, connect it by USB with the vehicle CAN disconnected and run from the app checkout:
+
+```sh
+cd /data/openpilot
+/usr/local/venv/bin/python3 -m openpilot.selfdrive.pandad.tici_usb_panda_probe
+```
+
+The command skips the internal DOS Panda and reports external USB candidates by port, hardware type, and compatibility status. An empty list means no external Panda was enumerated. The probe reads device metadata. The Red Panda firmware signature comparison requires the built H7 image. Keep the internal DOS Panda selected for vehicle operation.
+
 ### CAN logging and branch integration
 
 This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration. Use `test/lrmaster-SP-flexraylog-v2-wip` for USB/SPI FlexRay capture and live FlexRay analysis in Cabana.
