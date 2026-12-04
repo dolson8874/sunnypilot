@@ -101,6 +101,25 @@ scons -u -j2 openpilot/selfdrive/pandad/pandad \
 
 The software updater stages this branch's app updates in `/data/safe_staging_starpilot`. An update that changes the AGNOS retention policy requires a separately verified checkout. The operating system and boot slots are managed through the StarPilot OS installation tools.
 
+### Check an external Red Panda
+
+To check an external Red Panda on a C3, connect it by USB with the vehicle CAN disconnected and run from the app checkout:
+
+```sh
+cd /data/openpilot
+/usr/local/venv/bin/python3 -m openpilot.selfdrive.pandad.tici_usb_panda_probe
+```
+
+The command skips the internal DOS Panda and reports external USB candidates by port, hardware type, and compatibility status. An empty list means no external Panda was enumerated. The probe reads device metadata. The Red Panda firmware signature comparison requires the `panda/board/obj/panda_h7.bin.signed` build target from this checkout.
+
+### KA4 CAN FD bench setup on C3
+
+For a compatible Kia Carnival KA4 with Smart Cruise Control, select **Kia Carnival 2022-24** in Vehicle settings, connect a compatible external Red Panda, and reboot offroad. Use the connector specified for your market and variant. The catalog lists Hyundai A for 2022–24 and Hyundai K for the 2023 China-only entry. Confirm the exact model and harness before connecting vehicle CAN. The menu entry uses the `KIA_CARNIVAL_4TH_GEN` platform. Newer or facelift/HEV variants need separate identification.
+
+In this mode the Red Panda is the sole vehicle CAN interface and `pandad` uses the existing Hyundai CAN FD safety mode. The internal DOS Panda stays silent and handles the C3 fan and camera IR. If the external Panda is missing or does not match the H7 firmware and protocol, the app waits for a compatible board. A lost CAN Panda session requires an offroad restart. To return to the internal Panda, clear the KA4 selection and reboot offroad. External firmware is checked at startup. Firmware preparation for the external Red Panda is separate from connecting it.
+
+This path requires hardware bench validation with a CAN FD-capable harness before use on a vehicle.
+
 ### CAN logging and branch integration
 
 This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration. Use `lrmaster-SP-flexraylog-v2` for USB/SPI FlexRay capture and live FlexRay analysis in Cabana.

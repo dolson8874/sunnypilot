@@ -153,6 +153,10 @@ msgstr "\"add new device\"를 눌러 오른쪽의 QR 코드를 스캔하세요"
 msgid "Close"
 msgstr "닫기"
 
+#: openpilot/selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "Done"
+msgstr "완료"
+
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Current Version"
 msgstr "현재 버전"
@@ -884,6 +888,10 @@ msgstr "🔥 파이어호스 모드 🔥"
 #: openpilot/selfdrive/ui/sunnypilot/onroad/hud_renderer.py
 msgid "Stock GAP {}"
 msgstr "순정 GAP {}"
+
+#: openpilot/selfdrive/ui/sunnypilot/mici/onroad/hud_renderer.py openpilot/selfdrive/ui/sunnypilot/onroad/hud_renderer.py
+msgid "GAP {}"
+msgstr "차간 {}"
 
 msgid "Lane position preference"
 msgstr "차로 내 선호 위치"

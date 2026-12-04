@@ -44,6 +44,7 @@ class Alert:
   text2: str = ""
   size: int = 0
   status: int = 0
+  alert_type: str = ""
 
 
 # Pre-defined alert instances
@@ -112,7 +113,8 @@ class AlertRenderer(Widget):
       return None
 
     # Return current alert
-    return Alert(text1=ss.alertText1, text2=ss.alertText2, size=ss.alertSize.raw, status=ss.alertStatus.raw)
+    return Alert(text1=ss.alertText1, text2=ss.alertText2, size=ss.alertSize.raw, status=ss.alertStatus.raw,
+                 alert_type=ss.alertType)
 
   def _render(self, rect: rl.Rectangle):
     alert = self.get_alert(ui_state.sm)

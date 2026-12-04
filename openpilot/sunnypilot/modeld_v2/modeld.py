@@ -27,7 +27,6 @@ from openpilot.cereal.messaging import PubMaster, SubMaster
 from openpilot.cereal.visionipc import VisionStreamType
 from msgq.visionipc import VisionIpcClient, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
-from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.hardware.usb import cable_connected
@@ -372,10 +371,10 @@ def main(demo=False):
   DH = DesireHelper()
   meta_constants = load_meta_constants()
   RELC = RoadEdgeLaneChangeController()
-  use_legacy_defender_preference = CP.carFingerprint == LANDROVER.LANDROVER_DEFENDER_2023
   blendful_enabled = params.get_bool("Blendful")
-  preference = read_lane_preference(params, use_legacy_defender_preference=use_legacy_defender_preference)
+  preference = read_lane_preference(params, CP.carFingerprint)
   blendful = Blendful(guard_lane_center=True, preference=preference)
+  preference_read_at = time.monotonic()
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -420,7 +419,10 @@ def main(demo=False):
       model.PLANPLUS_CONTROL = params.get("PlanplusControl", return_default=True)
       camera_offset_helper.set_offset(params.get("CameraOffset", return_default=True))
       blendful_enabled = params.get_bool("Blendful")
-      blendful.preference = read_lane_preference(params, use_legacy_defender_preference=use_legacy_defender_preference)
+    now = time.monotonic()
+    if blendful_enabled and now - preference_read_at >= 0.25:
+      preference_read_at = now
+      blendful.preference = read_lane_preference(params, CP.carFingerprint)
     lat_delay = model.lat_delay + model.LAT_SMOOTH_SECONDS
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
@@ -539,6 +541,19 @@ def main(demo=False):
       mdv2sp_send.modelDataV2SP.blendfulLeftProb = blendful.l_prob
       mdv2sp_send.modelDataV2SP.blendfulRightProb = blendful.r_prob
       mdv2sp_send.modelDataV2SP.blendfulLaneWidth = float(blendful.lane_width.x)
+      mdv2sp_send.modelDataV2SP.blendfulCenterGeometry = blendful.center_geometry
+      if blendful.center_errors is not None:
+        error_15, error_20, error_25 = map(float, blendful.center_errors)
+        mdv2sp_send.modelDataV2SP.blendfulCenterError15 = error_15
+        mdv2sp_send.modelDataV2SP.blendfulCenterError20 = error_20
+        mdv2sp_send.modelDataV2SP.blendfulCenterError25 = error_25
+      mdv2sp_send.modelDataV2SP.blendfulConfirmFrames = blendful.center_frames
+      mdv2sp_send.modelDataV2SP.blendfulFitCurvature = blendful.fit_curvature
+      mdv2sp_send.modelDataV2SP.blendfulCenterLimit = blendful.center_limit
+      if blendful.center_lane_stds is not None:
+        left_std, right_std = blendful.center_lane_stds
+        mdv2sp_send.modelDataV2SP.blendfulLeftLaneStd = left_std.tolist()
+        mdv2sp_send.modelDataV2SP.blendfulRightLaneStd = right_std.tolist()
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
       drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
 

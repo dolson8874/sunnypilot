@@ -41,6 +41,27 @@ void test_safety_config() {
   std::tie(model, param) = PandaSafety::getSafetyConfig(params.asReader());
   CHECK(model == Model::NO_OUTPUT);
   CHECK(param == 0);
+
+  using PandaType = cereal::PandaState::PandaType;
+  params.setBrand("hyundai");
+  params.setCarFingerprint("KIA_CARNIVAL_4TH_GEN");
+  config = params.initSafetyConfigs(1)[0];
+  config.setSafetyModel(Model::HYUNDAI_CANFD);
+  config.setSafetyParam(16);
+  std::tie(model, param) = PandaSafety::getSafetyConfig(params.asReader(), PandaType::RED_PANDA);
+  CHECK(model == Model::HYUNDAI_CANFD);
+  CHECK(param == 16);
+  CHECK(PandaSafety::getSafetyConfig(params.asReader(), PandaType::DOS).first == Model::NO_OUTPUT);
+  CHECK(PandaSafety::getSafetyConfig(params.asReader(), PandaType::TRES).first == Model::HYUNDAI_CANFD);
+
+  params.setPassive(true);
+  CHECK(PandaSafety::getSafetyConfig(params.asReader(), PandaType::RED_PANDA).first == Model::NO_OUTPUT);
+  params.setPassive(false);
+  params.setCarFingerprint("KIA_EV6");
+  CHECK(PandaSafety::getSafetyConfig(params.asReader(), PandaType::RED_PANDA).first == Model::NO_OUTPUT);
+  params.setCarFingerprint("KIA_CARNIVAL_4TH_GEN");
+  params.initSafetyConfigs(2)[0].setSafetyModel(Model::HYUNDAI_CANFD);
+  CHECK(PandaSafety::getSafetyConfig(params.asReader(), PandaType::RED_PANDA).first == Model::NO_OUTPUT);
 }
 
 namespace {
@@ -51,7 +72,7 @@ std::vector<uint16_t> obd_writes;
 }  // namespace
 
 // Link PandaSafety to a Panda double so the test exercises real Params without a USB device.
-Panda::Panda(std::string) {}
+Panda::Panda(std::string, bool) {}
 
 bool Panda::set_safety_model(cereal::CarParams::SafetyModel model, uint16_t param) {
   CHECK(model == cereal::CarParams::SafetyModel::ELM327);

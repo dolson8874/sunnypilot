@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 import pyray as rl
 from dataclasses import dataclass
@@ -104,6 +106,7 @@ class HudRenderer(Widget):
     self.is_cruise_available: bool = True
     self.set_speed: float = SET_SPEED_NA
     self._set_speed_changed_time: float = 0
+    self._show_set_speed = False
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
     self._engaged: bool = False
@@ -129,6 +132,7 @@ class HudRenderer(Widget):
     self._chestnut_icon: rl.Texture | None = None
     self._wheel_alpha_filter = FirstOrderFilter(0, 0.05, 1 / gui_app.target_fps)
     self._wheel_y_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+    self._wheel_touch_rect: rl.Rectangle | None = None
 
     self._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._chestnut_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
@@ -144,6 +148,12 @@ class HudRenderer(Widget):
   def drawing_top_icons(self) -> bool:
     # whether we're drawing any top icons currently
     return bool(self._set_speed_alpha_filter.x > 1e-2)
+
+  def _cruise_speed_display(self, set_speed: float, engaged: bool) -> tuple[float, bool]:
+    return set_speed, engaged
+
+  def _set_speed_caption(self) -> str:
+    return tr("MAX")
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
@@ -162,8 +172,10 @@ class HudRenderer(Widget):
       controls_state.deprecated.vCruise if v_cruise_cluster == 0.0 else v_cruise_cluster
     )
     engaged = sm['selfdriveState'].enabled
-    if (set_speed != self.set_speed and engaged) or (engaged and not self._engaged):
+    set_speed, show_set_speed = self._cruise_speed_display(set_speed, engaged)
+    if show_set_speed and (set_speed != self.set_speed or not self._show_set_speed):
       self._set_speed_changed_time = rl.get_time()
+    self._show_set_speed = show_set_speed
     if engaged != self._engaged:
       self._chestnut_fade_time = rl.get_time() if engaged else 0
     self._engaged = engaged
@@ -184,6 +196,8 @@ class HudRenderer(Widget):
 
     if self.is_cruise_set:
       self._draw_set_speed(rect)
+    else:
+      self._set_speed_alpha_filter.x = 0.0
 
     self._draw_model_source(rect)
 
@@ -215,21 +229,27 @@ class HudRenderer(Widget):
                      rect.y + rect.height - 14 - (self._txt_wheel.height + icon.height) / 2)
     rl.draw_texture_ex(icon, pos, 0.0, 1.0, rl.Color(255, 255, 255, int(255 * opacity * alpha)))
 
+  def _normal_wheel_visible(self) -> bool:
+    bsm_detected = self._has_blind_spot_detected() if gui_app.sunnypilot_ui() else False
+    return ui_state.status != UIStatus.DISENGAGED and not bsm_detected
+
+  def wheel_touch_rect(self) -> rl.Rectangle | None:
+    if self._show_wheel_critical or not self._normal_wheel_visible():
+      return None
+    return self._wheel_touch_rect
+
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     wheel_txt = self._txt_wheel_critical if self._show_wheel_critical else self._txt_wheel
-
-    bsm_detected = self._has_blind_spot_detected() if gui_app.sunnypilot_ui() else False
-
+    normal_visible = not self._show_wheel_critical and self._normal_wheel_visible()
     if self._show_wheel_critical:
       self._wheel_alpha_filter.update(255)
       self._wheel_y_filter.update(0)
+    elif normal_visible:
+      self._wheel_alpha_filter.update(255 * 0.9)
+      self._wheel_y_filter.update(0)
     else:
-      if ui_state.status == UIStatus.DISENGAGED or bsm_detected:
-        self._wheel_alpha_filter.update(0)
-        self._wheel_y_filter.update(wheel_txt.height / 2)
-      else:
-        self._wheel_alpha_filter.update(255 * 0.9)
-        self._wheel_y_filter.update(0)
+      self._wheel_alpha_filter.update(0)
+      self._wheel_y_filter.update(wheel_txt.height / 2)
 
     # pos
     pos_x = int(rect.x + 21 + wheel_txt.width / 2)
@@ -247,6 +267,9 @@ class HudRenderer(Widget):
     src_rect = rl.Rectangle(0, 0, wheel_txt.width, wheel_txt.height)
     dest_rect = rl.Rectangle(pos_x, pos_y, wheel_txt.width, wheel_txt.height)
     origin = (wheel_txt.width / 2, wheel_txt.height / 2)
+    self._wheel_touch_rect = None
+    if normal_visible and self._wheel_alpha_filter.x >= 32:
+      self._wheel_touch_rect = rl.Rectangle(pos_x - origin[0], pos_y - origin[1], wheel_txt.width, wheel_txt.height)
 
     # color and draw
     color = rl.Color(255, 255, 255, int(self._wheel_alpha_filter.x))
@@ -262,7 +285,7 @@ class HudRenderer(Widget):
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:
     """Draw the MAX speed indicator box."""
     alpha = self._set_speed_alpha_filter.update(0 < rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE and
-                                                self._can_draw_top_icons and self._engaged)
+                                                self._can_draw_top_icons and self._show_set_speed)
     if alpha < 1e-2:
       return
 
@@ -291,7 +314,7 @@ class HudRenderer(Widget):
       set_speed_color,
     )
 
-    max_text = tr("MAX")
+    max_text = self._set_speed_caption()
     rl.draw_text_ex(
       self._font_semi_bold,
       max_text,

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from panda import McuType, Panda, PandaProtocolMismatch
-from openpilot.selfdrive.pandad import pandad
+from openpilot.selfdrive.pandad import pandad, tici_usb_panda_probe
 
 
 SERIAL = "ABCDEF0123456789ABCDEF01"
@@ -80,3 +80,43 @@ def test_dos_recovers_only_f4_on_the_internal_port(dos, mcu_type):
       bootloader.recover.assert_called_once_with()
     dfu.usb_list.assert_called_once_with(usb_port=(1, (1, 2)))
     dfu.assert_called_once_with(dfu_serial, usb_port=(1, (1, 2)))
+
+
+@pytest.mark.parametrize("platform,red_present,expected_args", [
+  (None, True, []),
+  ("LANDROVER_RANGE_ROVER_2017", True, []),
+  ("KIA_CARNIVAL_4TH_GEN", False, None),
+  ("KIA_CARNIVAL_4TH_GEN", True, ["--tici-red-panda", "external-red-serial"]),
+])
+def test_tici_pandad_selects_one_vehicle_can_source(monkeypatch, platform, red_present, expected_args):
+  params = MagicMock()
+  params.get.return_value = {"platform": platform} if platform else None
+  monkeypatch.setattr(pandad, "Params", lambda: params)
+  monkeypatch.setattr(pandad.HARDWARE, "get_device_type", lambda: "tici")
+  monkeypatch.setattr(pandad, "prepare_tici_panda", prepare_dos := MagicMock(return_value=SERIAL))
+  monkeypatch.setattr(tici_usb_panda_probe, "select_external_red_panda", find_red := MagicMock(
+    return_value="external-red-serial" if red_present else None))
+  monkeypatch.setattr(pandad.subprocess, "Popen", popen := MagicMock())
+  monkeypatch.setenv("MANAGER_DAEMON", "test")
+  monkeypatch.setattr(pandad.signal, "signal", install_handler := MagicMock())
+
+  sleeps = 0
+
+  def wait(_):
+    nonlocal sleeps
+    sleeps += 1
+    # An external session that has exited must stay disconnected through another loop.
+    if sleeps == (2 if platform == "KIA_CARNIVAL_4TH_GEN" and red_present else 1):
+      install_handler.call_args.args[1](pandad.signal.SIGINT, None)
+
+  monkeypatch.setattr(pandad.time, "sleep", wait)
+  pandad.main()
+
+  if expected_args is None:
+    popen.assert_not_called()
+    prepare_dos.assert_not_called()
+  else:
+    assert popen.call_args.args[0] == ["./pandad", SERIAL, *expected_args]
+    popen.assert_called_once()
+    prepare_dos.assert_called_once()
+  assert find_red.call_count == (1 if platform == "KIA_CARNIVAL_4TH_GEN" else 0)

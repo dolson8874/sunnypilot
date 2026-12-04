@@ -6,7 +6,7 @@
 #include "common/params.h"
 #include "selfdrive/pandad/panda.h"
 
-void pandad_main_thread(std::string serial);
+void pandad_main_thread(std::string serial, const std::string &red_serial = {});
 
 // deprecated devices
 static const std::vector<cereal::PandaState::PandaType> SUPPORTED_PANDA_TYPES = {
@@ -21,7 +21,8 @@ class PandaSafety {
 public:
   PandaSafety(Panda *panda) : panda_(panda) {}
   void configureSafetyMode(bool is_onroad);
-  static std::pair<cereal::CarParams::SafetyModel, uint16_t> getSafetyConfig(cereal::CarParams::Reader car_params);
+  static std::pair<cereal::CarParams::SafetyModel, uint16_t> getSafetyConfig(
+      cereal::CarParams::Reader car_params, cereal::PandaState::PandaType panda_type = cereal::PandaState::PandaType::UNKNOWN);
   bool getOffroadMode();
 
 private:

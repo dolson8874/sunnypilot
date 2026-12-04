@@ -29,7 +29,7 @@ public:
 
 class PandaUsbHandle final : public PandaCommsHandle {
 public:
-  explicit PandaUsbHandle(const std::string &serial);
+  PandaUsbHandle(const std::string &serial, bool external_red);
   ~PandaUsbHandle() override;
 
   int control_write(uint8_t request, uint16_t param1, uint16_t param2, unsigned int timeout=TIMEOUT) override;
