@@ -6,9 +6,10 @@ See the LICENSE.md file in the root directory for more details.
 """
 import pyray as rl
 
-from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
+from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer, SET_SPEED_NA
 from openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators import BlindSpotIndicators
 from openpilot.selfdrive.ui.sunnypilot.onroad.landrover.stock_cruise import StockCruiseDisplay, stock_cruise_display
+from openpilot.selfdrive.ui.sunnypilot.onroad.stock_cruise_gap import stock_cruise_gap
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
 
@@ -22,13 +23,13 @@ class HudRendererSP(HudRenderer):
 
   def _cruise_speed_display(self, set_speed: float, engaged: bool) -> tuple[float, bool]:
     if (stock := self._rr_stock_cruise) is not None:
-      return (stock.speed_kph if stock.available else -1.0), stock.available and stock.speed_kph > 0
+      return (set_speed if stock.available else -1.0), stock.available and 0 < set_speed < SET_SPEED_NA
     return super()._cruise_speed_display(set_speed, engaged)
 
   def _set_speed_caption(self) -> str:
     caption = super()._set_speed_caption()
-    if (stock := self._rr_stock_cruise) is not None and stock.gap:
-      return f"{caption}   {tr('GAP {}').format(stock.gap)}"
+    if self._rr_stock_cruise is not None and (gap := stock_cruise_gap()):
+      return f"{caption}   {tr('GAP {}').format(gap)}"
     return caption
 
   def _update_state(self) -> None:
