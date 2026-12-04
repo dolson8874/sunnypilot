@@ -10,31 +10,35 @@ def test_stock_acc_validity_and_independent_expiry():
   stamp = 1_000_000_000
   assert decoder.update([], stamp) == (0, 0)
 
-  speed = packer.make_can_msg('CR00', 0, {'VSetDist': 84.25})
+  # CR00 raw 8695 from the recorded RR2017 90 km/h candidate.
+  speed = (0x284, bytes.fromhex('00000000000021f7'), 0)
+  expected_speed = 8695 * 0.01035
   for encoded, expected_gap in enumerate((3, 2, 4, 1)):
     stamp += 1
     gap = packer.make_can_msg('CR01', 0, {'GAP': encoded})
     gap = (gap[0], gap[1][:-1] + bytes([gap[1][-1] | 20]), gap[2])
-    assert decoder.update([(stamp, [speed, gap])], stamp) == (84.25, expected_gap)
+    assert decoder.update([(stamp, [speed, gap])], stamp) == (expected_speed, expected_gap)
 
   expiry = stamp + FRESH_NS
   invalid_packets = [(speed[0], speed[1], 2), (speed[0], speed[1][:-1], 0), (gap[0], gap[1] + b'\0', 0)]
   assert decoder.update([(expiry, invalid_packets)], expiry) == (0, 0)
   assert decoder.update([(expiry, [gap])], expiry) == (0, 1)
-  assert decoder.update([], expiry - 1) == (84.25, 0)
+  assert decoder.update([], expiry - 1) == (expected_speed, 0)
 
 
 @pytest.mark.parametrize("reason,expected", [("brake", True), ("cancel", True), ("unknown", False)])
 def test_stock_gap_standby_requires_an_observed_cancellation(reason, expected):
   decoder = RR2017StockCruise()
   packer = CANPacker('landrover_rangerover_2017')
-  speed = packer.make_can_msg('CR00', 0, {'VSetDist': 84.25})
+  # CR00 raw 8695 from the recorded RR2017 90 km/h candidate.
+  speed = (0x284, bytes.fromhex('00000000000021f7'), 0)
+  expected_speed = 8695 * 0.01035
   gap = packer.make_can_msg('CR01', 0, {'GAP': 2})
   cancel = packer.make_can_msg('CRUISE_ACC', 0, {'CruiseCancelRequestCandidate': 1})
   start = 1_000_000_000
   dt = 50_000_000
 
-  assert decoder.update([(start, [speed, gap])], start) == (84.25, 4)
+  assert decoder.update([(start, [speed, gap])], start) == (expected_speed, 4)
   assert not decoder.standby  # Startup with a cached set speed.
 
   now = start + dt
@@ -48,7 +52,7 @@ def test_stock_gap_standby_requires_an_observed_cancellation(reason, expected):
   assert decoder.update([(now, [gap])], now) == (0, 4)
   assert not decoder.standby
   now += dt
-  assert decoder.update([(now, [speed])], now) == (84.25, 4)
+  assert decoder.update([(now, [speed])], now) == (expected_speed, 4)
   assert not decoder.standby  # Fresh CAN alone does not re-arm a lost standby state.
 
 
