@@ -59,12 +59,21 @@ std::vector<std::string> PandaSafety::fetchCarParams() {
   return {params_.get("CarParams"), params_.get("CarParamsSP")};
 }
 
-std::pair<cereal::CarParams::SafetyModel, uint16_t> PandaSafety::getSafetyConfig(cereal::CarParams::Reader car_params) {
+std::pair<cereal::CarParams::SafetyModel, uint16_t> PandaSafety::getSafetyConfig(
+    cereal::CarParams::Reader car_params, cereal::PandaState::PandaType panda_type) {
+  using Model = cereal::CarParams::SafetyModel;
+  using PandaType = cereal::PandaState::PandaType;
   const auto configs = car_params.getSafetyConfigs();
   if (configs.size() == 0) {
     return {cereal::CarParams::SafetyModel::NO_OUTPUT, 0U};
   }
   const auto model = configs[0].getSafetyModel();
+  if ((panda_type == PandaType::DOS && model == Model::HYUNDAI_CANFD) ||
+      (panda_type == PandaType::RED_PANDA &&
+       (configs.size() != 1 || model != Model::HYUNDAI_CANFD || car_params.getPassive() ||
+        car_params.getCarFingerprint() != "KIA_CARNIVAL_4TH_GEN"))) {
+    return {Model::NO_OUTPUT, 0U};
+  }
   // ID 35 was Land Rover in the old fork; upstream now assigns it to BYD.
   if (car_params.getBrand() == "landrover" && model == cereal::CarParams::SafetyModel::BYD) {
     LOGE("Refusing legacy Land Rover safety ID 35; regenerate CarParams with the matching firmware");
@@ -87,7 +96,7 @@ void PandaSafety::setSafetyMode(const std::vector<std::string> &params_string) {
   uint16_t alternative_experience = car_params.getAlternativeExperience();
   uint16_t safety_param_sp = car_params_sp.getSafetyParam();
 
-  auto [safety_model, safety_param] = getSafetyConfig(car_params);
+  auto [safety_model, safety_param] = getSafetyConfig(car_params, panda_->hw_type);
 
   LOGW("setting safety model: %d, param: %d, alternative experience: %d, param_sp: %d", (int)safety_model, safety_param, alternative_experience, safety_param_sp);
   panda_->set_alternative_experience(alternative_experience, safety_param_sp);

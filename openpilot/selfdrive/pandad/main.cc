@@ -1,4 +1,5 @@
 #include <cassert>
+#include <string_view>
 
 #include "selfdrive/pandad/pandad.h"
 #include "common/swaglog.h"
@@ -17,6 +18,13 @@ int main(int argc, char *argv[]) {
   }
 
   std::string serial = (argc > 1) ? argv[1] : "";
-  pandad_main_thread(serial);
+  if (argc == 4 && std::string_view(argv[2]) == "--tici-red-panda" && !serial.empty() && argv[3][0] != '\0') {
+    if (Hardware::get_device_type() != cereal::InitData::DeviceType::TICI) return 1;
+    pandad_main_thread(serial, argv[3]);
+  } else if (argc <= 2) {
+    pandad_main_thread(serial);
+  } else {
+    return 1;
+  }
   return 0;
 }

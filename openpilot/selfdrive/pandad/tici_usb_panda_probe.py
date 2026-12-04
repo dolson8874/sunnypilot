@@ -6,7 +6,7 @@ from contextlib import closing
 
 import usb1
 
-from panda import McuType, Panda
+from panda import McuType, Panda, PandaProtocolMismatch
 from openpilot.selfdrive.pandad.pandad import TICI_DOS_USB_PORT, get_expected_signature
 
 
@@ -56,14 +56,40 @@ def _probe_device(device: usb1.USBDevice) -> dict:
     return result | {"status": "usb_error", "error": type(exc).__name__}
 
 
+def _external_usb_pandas(context: usb1.USBContext):
+  return (
+    device for device in context.getDeviceList(skip_on_error=True)
+    if device.getVendorID() in Panda.USB_VIDS and device.getProductID() in Panda.USB_PIDS
+    and (device.getBusNumber(), tuple(device.getPortNumberList())) != TICI_DOS_USB_PORT
+  )
+
+
 def probe_external_usb_pandas() -> list[dict]:
   with usb1.USBContext() as context:
-    return [
-      _probe_device(device)
-      for device in context.getDeviceList(skip_on_error=True)
-      if device.getVendorID() in Panda.USB_VIDS and device.getProductID() in Panda.USB_PIDS
-      and (device.getBusNumber(), tuple(device.getPortNumberList())) != TICI_DOS_USB_PORT
-    ]
+    return [_probe_device(device) for device in _external_usb_pandas(context)]
+
+
+def select_external_red_panda() -> str | None:
+  with usb1.USBContext() as context:
+    red_pandas = []
+    for device in _external_usb_pandas(context):
+      result = _probe_device(device)
+      if result.get("hardware_type") == Panda.HW_TYPE_RED_PANDA.hex():
+        red_pandas.append((device, result["status"]))
+
+    if not red_pandas:
+      return None
+    if len(red_pandas) != 1:
+      raise PandaProtocolMismatch("Expected one external Red Panda for KA4")
+
+    device, status = red_pandas[0]
+    if status != "compatible":
+      raise PandaProtocolMismatch(f"External Red Panda is unavailable: {status}")
+
+    serial = device.getSerialNumber()
+    if len(serial) != 24:
+      raise PandaProtocolMismatch("Invalid external Red Panda USB serial")
+    return serial
 
 
 if __name__ == "__main__":

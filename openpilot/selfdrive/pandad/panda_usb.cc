@@ -12,13 +12,17 @@ constexpr unsigned control_timeout_ms = 100;
 constexpr unsigned bulk_timeout_ms = 5;
 
 bool is_internal_dos_port(libusb_device *device) {
-  libusb_device_descriptor desc = {};
   uint8_t ports[2] = {};
-  return libusb_get_device_descriptor(device, &desc) == 0 &&
-         desc.idVendor == 0x3801 && desc.idProduct == 0xddcc &&
-         libusb_get_bus_number(device) == 1 &&
+  return libusb_get_bus_number(device) == 1 &&
          libusb_get_port_numbers(device, ports, sizeof(ports)) == 2 &&
          ports[0] == 1 && ports[1] == 2;
+}
+
+bool is_panda_usb_app(libusb_device *device, bool external_red) {
+  libusb_device_descriptor desc = {};
+  return libusb_get_device_descriptor(device, &desc) == 0 && desc.idProduct == 0xddcc &&
+         (desc.idVendor == 0x3801 || (external_red && desc.idVendor == 0xbbaa)) &&
+         is_internal_dos_port(device) != external_red;
 }
 
 std::string read_serial(libusb_device *device, libusb_device_handle *handle) {
@@ -30,13 +34,14 @@ std::string read_serial(libusb_device *device, libusb_device_handle *handle) {
 }
 }  // namespace
 
-PandaUsbHandle::PandaUsbHandle(const std::string &serial) {
+PandaUsbHandle::PandaUsbHandle(const std::string &serial, bool external_red) {
+  if (external_red && serial.empty()) throw std::runtime_error("External Red Panda requires a selected serial");
   if (libusb_init(&ctx) != 0) throw std::runtime_error("Unable to initialize Panda USB");
 
   libusb_device **devices = nullptr;
   const ssize_t count = libusb_get_device_list(ctx, &devices);
   for (ssize_t i = 0; i < count; ++i) {
-    if (!is_internal_dos_port(devices[i]) || libusb_open(devices[i], &device) != 0) continue;
+    if (!is_panda_usb_app(devices[i], external_red) || libusb_open(devices[i], &device) != 0) continue;
     hw_serial = read_serial(devices[i], device);
     if (!hw_serial.empty() && (serial.empty() || serial == hw_serial)) break;
     libusb_close(device);
@@ -50,7 +55,8 @@ PandaUsbHandle::PandaUsbHandle(const std::string &serial) {
     return;
   }
   cleanup();
-  throw std::runtime_error("Unable to claim the internal C3 Panda USB interface");
+  throw std::runtime_error(external_red ? "Unable to claim the external Red Panda USB interface" :
+                                         "Unable to claim the internal C3 Panda USB interface");
 }
 
 PandaUsbHandle::~PandaUsbHandle() {
@@ -75,7 +81,7 @@ std::vector<std::string> PandaUsbHandle::list() {
   const ssize_t count = libusb_get_device_list(context, &devices);
   for (ssize_t i = 0; i < count; ++i) {
     libusb_device_handle *candidate = nullptr;
-    if (!is_internal_dos_port(devices[i]) || libusb_open(devices[i], &candidate) != 0) continue;
+    if (!is_panda_usb_app(devices[i], false) || libusb_open(devices[i], &candidate) != 0) continue;
     const auto serial = read_serial(devices[i], candidate);
     libusb_close(candidate);
     if (!serial.empty()) serials.push_back(serial);
@@ -85,7 +91,7 @@ std::vector<std::string> PandaUsbHandle::list() {
 }
 
 void PandaUsbHandle::mark_failed(const char *transfer, uint8_t code, int requested, int transferred, unsigned timeout_ms, int error) {
-  LOGE_100("Internal Panda USB %s failed: code=0x%02x requested=%d transferred=%d timeout=%ums error=%s",
+  LOGE_100("Panda USB %s failed: code=0x%02x requested=%d transferred=%d timeout=%ums error=%s",
            transfer, code, requested, transferred, timeout_ms, libusb_error_name(error));
   comms_healthy = false;
   connected = false;

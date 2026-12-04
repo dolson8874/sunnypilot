@@ -8,6 +8,8 @@ import pyray as rl
 from collections.abc import Callable
 from functools import partial
 
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
+from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import DialogResult, Widget
@@ -71,16 +73,18 @@ class PlatformSelector(Button):
     self._rect.width = parent_rect.width
 
   def _on_clicked(self):
-    if ui_state.params.get("CarPlatformBundle"):
-      store_vehicle_selection(ui_state.params, None)
-      self.refresh()
-      if self._on_platform_change:
-        self._on_platform_change()
+    if bundle := ui_state.params.get("CarPlatformBundle"):
+      if HARDWARE.get_device_type() == "tici" and bundle.get("platform") == HYUNDAI_CAR.KIA_CARNIVAL_4TH_GEN:
+        gui_app.push_widget(ConfirmDialog(tr("Restart your device while offroad to switch back to the internal Panda."),
+                                          tr("Confirm"), callback=partial(self._confirm_platform, None)))
+      else:
+        self._set_platform(None)
     else:
       self._show_platform_dialog()
 
   def _set_platform(self, platform_name):
-    if data := self._platforms.get(platform_name):
+    data = self._platforms.get(platform_name)
+    if platform_name is None or data is not None:
       store_vehicle_selection(ui_state.params, platform_name, data)
       self.refresh()
       if self._on_platform_change:
@@ -88,8 +92,12 @@ class PlatformSelector(Button):
 
   def _on_platform_selected(self, dialog, res):
     if res == DialogResult.CONFIRM and dialog.selection_ref:
-      offroad_msg = tr("This setting will take effect immediately.") if ui_state.is_offroad() else \
-                    tr("This setting will take effect once the device enters offroad state.")
+      data = self._platforms.get(dialog.selection_ref, {})
+      if HARDWARE.get_device_type() == "tici" and data.get("platform") == HYUNDAI_CAR.KIA_CARNIVAL_4TH_GEN:
+        offroad_msg = tr("Connect a compatible external Red Panda and restart your device while offroad.")
+      else:
+        offroad_msg = tr("This setting will take effect immediately.") if ui_state.is_offroad() else \
+                      tr("This setting will take effect once the device enters offroad state.")
 
       callback = partial(self._confirm_platform, dialog.selection_ref)
       confirm_dialog = ConfirmDialog(offroad_msg, tr("Confirm"), callback=callback)

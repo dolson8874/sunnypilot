@@ -7,6 +7,7 @@ import signal
 import subprocess
 
 from panda import Panda, PandaDFU, PandaProtocolMismatch, McuType, FW_PATH
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.hardware import HARDWARE
@@ -93,6 +94,11 @@ def prepare_tici_panda() -> str | None:
     return panda.get_usb_serial()
 
 
+def tici_uses_external_red_panda(params: Params) -> bool:
+  bundle = params.get("CarPlatformBundle")
+  return isinstance(bundle, dict) and bundle.get("platform") == HYUNDAI_CAR.KIA_CARNIVAL_4TH_GEN
+
+
 def check_panda_support(panda_serials: list[str]) -> list[str]:
   spi_serials = set(Panda.spi_list())
   for serial in panda_serials:
@@ -123,17 +129,39 @@ def main() -> None:
   signal.signal(signal.SIGINT, signal_handler)
 
   if HARDWARE.get_device_type() == "tici":
+    from openpilot.selfdrive.pandad.tici_usb_panda_probe import select_external_red_panda
+
+    # Select once at startup. Disconnecting the Red Panda must never assign CAN to the DOS.
+    external = tici_uses_external_red_panda(Params())
+    external_started = False
+    waiting_for_red_panda = False
     while not do_exit:
       try:
+        if external_started:
+          time.sleep(1)
+          continue
+        red_serial = select_external_red_panda() if external else None
+        if external and red_serial is None:
+          if not waiting_for_red_panda:
+            cloudlog.warning("KA4 requires a compatible external USB Red Panda")
+            waiting_for_red_panda = True
+          time.sleep(1)
+          continue
         serial = prepare_tici_panda()
         if serial is not None:
           os.environ["MANAGER_DAEMON"] = "pandad"
-          process = subprocess.Popen(["./pandad", serial], cwd=os.path.join(BASEDIR, "openpilot/selfdrive/pandad"))
+          command = ["./pandad", serial]
+          if red_serial is not None:
+            command += ["--tici-red-panda", red_serial]
+          process = subprocess.Popen(command, cwd=os.path.join(BASEDIR, "openpilot/selfdrive/pandad"))
+          external_started = external
           if do_exit:
             process.send_signal(signal.SIGINT)
           process.wait()
+          if external and not do_exit:
+            cloudlog.error("KA4 Panda session stopped; reboot offroad to reconnect")
       except Exception:
-        cloudlog.exception("pandad.tici_dos")
+        cloudlog.exception("pandad.tici_usb")
       if not do_exit:
         time.sleep(1)
     return

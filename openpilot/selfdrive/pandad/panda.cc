@@ -13,15 +13,23 @@
 
 const bool PANDAD_MAXOUT = getenv("PANDAD_MAXOUT") != nullptr;
 
-Panda::Panda(std::string serial) {
+Panda::Panda(std::string serial, bool external_red) {
   if (Hardware::get_device_type() == cereal::InitData::DeviceType::TICI) {
-    handle = std::make_unique<PandaUsbHandle>(serial);
+    handle = std::make_unique<PandaUsbHandle>(serial, external_red);
     hw_type = get_hw_type();
-    if (hw_type != cereal::PandaState::PandaType::DOS) {
+    if (external_red) {
+      if (hw_type != cereal::PandaState::PandaType::RED_PANDA || !up_to_date()) {
+        throw std::runtime_error("Expected an external Red Panda with matching H7 firmware");
+      }
+      if (!set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT)) {
+        throw std::runtime_error("Unable to initialize the external Red Panda with no output");
+      }
+    } else if (hw_type != cereal::PandaState::PandaType::DOS) {
       throw std::runtime_error("Expected a DOS Panda on the internal C3 USB port");
     }
     LOGW("connected to %s over USB", serial.c_str());
   } else {
+    if (external_red) throw std::runtime_error("External Red Panda mode requires C3");
     handle = std::make_unique<PandaSpiHandle>(serial);
     hw_type = get_hw_type();
     LOGW("connected to %s over SPI", serial.c_str());

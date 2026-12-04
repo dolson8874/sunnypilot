@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, call
 import pytest
 import usb1
 
-from panda import McuType, Panda
+from panda import McuType, Panda, PandaProtocolMismatch
 from openpilot.selfdrive.pandad import tici_usb_panda_probe as probe
 
 
@@ -17,6 +17,7 @@ def usb_device(ports=(1, 3), *, product=0xDDCC, vendor=0x3801, hardware_type=Pan
   device.getPortNumberList.return_value = list(ports)
   device.getProductID.return_value = product
   device.getVendorID.return_value = vendor
+  device.getSerialNumber.return_value = "ABCDEF0123456789ABCDEF01"
 
   handle = MagicMock(spec=usb1.USBDeviceHandle)
   replies = {
@@ -87,3 +88,34 @@ def test_missing_firmware_reference_and_usb_permission_are_reported(monkeypatch)
   result = probe._probe_device(device)
   assert result["status"] == "usb_error"
   assert result["error"] == "USBErrorAccess"
+
+
+def test_selects_one_compatible_red_panda(monkeypatch):
+  dos, _, _ = usb_device(ports=(1, 2), hardware_type=Panda.HW_TYPE_DOS)
+  non_red, _, _ = usb_device(ports=(1, 4), hardware_type=Panda.HW_TYPE_TRES)
+  red, red_handle, replies = usb_device()
+  another_red, _, _ = usb_device(ports=(1, 5))
+  context = MagicMock(spec=usb1.USBContext)
+  context.__enter__.return_value = context
+  monkeypatch.setattr(probe.usb1, "USBContext", lambda: context)
+  monkeypatch.setattr(probe, "get_expected_signature", lambda mcu: SIGNATURE)
+
+  context.getDeviceList.return_value = [dos, non_red]
+  assert probe.select_external_red_panda() is None
+
+  context.getDeviceList.return_value += [red]
+  assert probe.select_external_red_panda() == red.getSerialNumber.return_value
+  red_handle.controlWrite.assert_not_called()
+  dos.open.assert_not_called()
+
+  red.getSerialNumber.return_value = ""
+  with pytest.raises(PandaProtocolMismatch, match="Invalid external Red Panda USB serial"):
+    probe.select_external_red_panda()
+
+  replies[0xDD] = b"\0" * 8
+  with pytest.raises(PandaProtocolMismatch, match="protocol_mismatch"):
+    probe.select_external_red_panda()
+
+  context.getDeviceList.return_value += [another_red]
+  with pytest.raises(PandaProtocolMismatch, match="Expected one external Red Panda"):
+    probe.select_external_red_panda()

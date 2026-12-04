@@ -36,16 +36,16 @@ bool process_mads_heartbeat(SubMaster *sm) {
   return sm->allAliveAndValid({"selfdriveStateSP"}) && mads.getEnabled();
 }
 
-Panda *connect(std::string serial) {
+Panda *connect(std::string serial, bool external_red = false) {
   std::unique_ptr<Panda> panda;
   try {
-    panda = std::make_unique<Panda>(serial);
+    panda = std::make_unique<Panda>(serial, external_red);
   } catch (std::exception &e) {
     return nullptr;
   }
 
   // common panda config
-  if (getenv("BOARDD_LOOPBACK")) {
+  if (!external_red && getenv("BOARDD_LOOPBACK")) {
     panda->set_loopback(true);
   }
   //panda->enable_deepsleep();
@@ -64,7 +64,7 @@ Panda *connect(std::string serial) {
     return panda.release();
   }
 
-  if (!panda->up_to_date() && (dos || !getenv("BOARDD_SKIP_FW_CHECK"))) {
+  if (!external_red && !panda->up_to_date() && (dos || !getenv("BOARDD_SKIP_FW_CHECK"))) {
     throw std::runtime_error("Panda firmware out of date. Run pandad.py to update.");
   }
 
@@ -83,7 +83,7 @@ void can_send_thread(Panda *panda, bool fake_send) {
   // run as fast as messages come in
   while (!do_exit && check_connected(panda)) {
     std::unique_ptr<Message> msg(subscriber->receive());
-    if (!msg) {
+    if (!msg || do_exit) {
       continue;
     }
 
@@ -253,7 +253,7 @@ std::optional<bool> send_panda_states(PubMaster *pm, Panda *panda, bool is_onroa
   return ignition_local;
 }
 
-void send_peripheral_state(Panda *panda, PubMaster *pm) {
+void send_peripheral_state(Panda *panda, PubMaster *pm, Panda *peripherals) {
   auto health_opt = panda->get_state();
   if (!health_opt) {
     return;
@@ -262,16 +262,16 @@ void send_peripheral_state(Panda *panda, PubMaster *pm) {
   // build msg
   MessageBuilder msg;
   auto evt = msg.initEvent();
-  evt.setValid(panda->comms_healthy());
+  evt.setValid(panda->comms_healthy() && peripherals->comms_healthy());
 
   auto ps = evt.initPeripheralState();
-  ps.setPandaType(panda->hw_type);
+  ps.setPandaType(peripherals->hw_type);
 
   health_t health = *health_opt;
   ps.setVoltage(health.voltage_pkt);
   ps.setCurrent(health.current_pkt);
 
-  uint16_t fan_speed_rpm = panda->get_fan_speed();
+  uint16_t fan_speed_rpm = peripherals->get_fan_speed();
   ps.setFanSpeedRpm(fan_speed_rpm);
 
   pm->send("peripheralState", msg);
@@ -376,7 +376,7 @@ void process_peripheral_state(Panda *panda, PubMaster *pm, bool no_fan_control, 
   }
 }
 
-void pandad_run(Panda *panda) {
+void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
   const bool no_fan_control = getenv("NO_FAN_CONTROL") != nullptr;
   const bool spoofing_started = getenv("STARTED") != nullptr;
   const bool fake_send = getenv("FAKESEND") != nullptr;
@@ -394,12 +394,13 @@ void pandad_run(Panda *panda) {
   bool always_offroad = false;
 
   // Main loop: receive CAN first, then process lower priority panda and peripheral state.
-  while (!do_exit && check_connected(panda)) {
+  Panda *peripherals = dos_peripherals ? dos_peripherals : panda;
+  while (!do_exit && check_connected(panda) && check_connected(peripherals)) {
     can_recv(panda, &pm);
 
     // Process peripheral state at 20 Hz
     if (rk.frame() % 5 == 0) {
-      process_peripheral_state(panda, &pm, no_fan_control, is_onroad);
+      process_peripheral_state(peripherals, &pm, no_fan_control, is_onroad);
     }
 
     // Process panda state at 10 Hz
@@ -412,12 +413,14 @@ void pandad_run(Panda *panda) {
       engaged_mads = process_mads_heartbeat(&sm);
       always_offroad = panda_safety.getOffroadMode();
       process_panda_state(panda, &pm, engaged, engaged_mads, is_onroad, spoofing_started, always_offroad);
+      // The DOS stays in SILENT and only services the C3 fan and camera IR.
+      if (dos_peripherals) dos_peripherals->send_heartbeat(false, false);
       panda_safety.configureSafetyMode(is_onroad);
     }
 
     // Send out peripheralState at 2Hz
     if (rk.frame() % 50 == 0) {
-      send_peripheral_state(panda, &pm);
+      send_peripheral_state(panda, &pm, peripherals);
     }
 
     // Forward logs from panda to cloudlog if available
@@ -435,16 +438,38 @@ void pandad_run(Panda *panda) {
   }
 
   // Close relay on exit to prevent a fault
-  if (is_onroad && !engaged) {
-    if (panda->connected()) {
-      panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT);
-    }
+  if ((dos_peripherals || (is_onroad && !engaged)) && panda->connected()) {
+    panda->set_safety_model(cereal::CarParams::SafetyModel::NO_OUTPUT);
   }
 
   send_thread.join();
 }
 
-void pandad_main_thread(std::string serial) {
+void pandad_main_thread(std::string serial, const std::string &red_serial) {
+  if (!red_serial.empty()) {
+    std::unique_ptr<Panda> dos;
+    try {
+      dos = std::make_unique<Panda>(serial);
+    } catch (const std::exception &e) {
+      LOGE("KA4 C3 peripheral Panda unavailable: %s", e.what());
+      return;
+    }
+    if (!dos->up_to_date() || !dos->set_safety_model(cereal::CarParams::SafetyModel::SILENT)) {
+      LOGE("Unable to initialize the internal DOS Panda in silent mode for KA4");
+      return;
+    }
+    dos->set_power_saving(false);
+    dos->send_heartbeat(false, false);
+
+    std::unique_ptr<Panda> red(connect(red_serial, true));
+    if (red && dos->connected() && !do_exit) {
+      pandad_run(red.get(), dos.get());
+    } else {
+      LOGE("KA4 external Red Panda USB initialization failed");
+    }
+    return;
+  }
+
   if (serial.empty()) {
     auto serials = Panda::list();
 
