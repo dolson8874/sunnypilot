@@ -562,8 +562,7 @@ class SelfdriveD:
       self.mismatch_counter = 0
     elif any(not ps.controlsAllowed for ps in self.sm['pandaStates'] if ps.safetyModel not in IGNORED_SAFETY_MODES):
       self.mismatch_counter += 1
-    elif self.mads.rr2017 and self.sm.all_checks(['pandaStates']) and any(
-        ps.safetyModel == SafetyModel.landrover and ps.controlsAllowed for ps in self.sm['pandaStates']):
+    elif self.mads.landrover.panda_reports_permission(self.sm):
       self.mismatch_counter = 0
 
     return CS

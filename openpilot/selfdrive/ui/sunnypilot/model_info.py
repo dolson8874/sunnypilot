@@ -9,7 +9,6 @@ import math
 import os
 import time
 
-from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.common.hardware.hw import Paths
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_MAX_LEVEL, PREFERENCE_PARAM, read_lane_preference
@@ -108,6 +107,7 @@ def model_info() -> tuple[str, str, str]:
 # mirrors the manager's ModelCache keys; the manager restamps them on a successful fetch
 MODEL_SYNC_KEYS = ("ModelManager_LastSyncTime", "ModelManager_LastSyncTime_Chestnut")
 MODEL_SYNC_TIMEOUT = 20.0
+BELOW_STEER_SPEED_WARNING = "belowSteerSpeed/warning"
 
 
 def refresh_model_list() -> None:
@@ -129,13 +129,14 @@ def lane_preference_available() -> bool:
 
 
 def current_lane_preference() -> int:
-  use_legacy = ui_state.CP is not None and ui_state.CP.carFingerprint == LANDROVER.LANDROVER_DEFENDER_2023
-  return read_lane_preference(ui_state.params, use_legacy_defender_preference=use_legacy)
+  return read_lane_preference(ui_state.params, getattr(ui_state.CP, "carFingerprint", None))
 
 
-def lane_preference_label(level: int) -> str:
+def lane_preference_label(level: int, *, compact: bool = False) -> str:
   if level not in PREFERENCE_LEVELS or not level:
     return tr("0 Center")
+  if compact:
+    return (tr("Left {}") if level < 0 else tr("Right {}")).format(abs(level))
   percent = abs(level) * 100 // PREFERENCE_MAX_LEVEL
   return (tr("-{} Left {}%") if level < 0 else tr("+{} Right {}%")).format(abs(level), percent)
 
@@ -149,8 +150,30 @@ def lane_preference_edit_allowed() -> bool:
     if not (sm.valid[service] and 0 <= now - sm.recv_time[service] <= 0.25):
       return False
   cs, ss = sm["carState"], sm["selfdriveState"]
-  informational = str(ss.alertSize) == "none" or ss.alertType == "belowSteerSpeed/warning"
-  return cs.canValid and cs.standstill and math.isfinite(cs.vEgo) and abs(cs.vEgo) <= 0.1 and informational
+  informational = str(ss.alertSize) == "none" or ss.alertType == BELOW_STEER_SPEED_WARNING
+  if cs.standstill and math.isfinite(cs.vEgo) and abs(cs.vEgo) <= 0.1:
+    return cs.canValid and informational
+  return onroad_lane_preference_edit_allowed()
+
+
+def onroad_lane_preference_edit_allowed() -> bool:
+  if ui_state.is_offroad() or not lane_preference_available():
+    return False
+  sm = ui_state.sm
+  now = time.monotonic()
+  services = ("carState", "carControl", "selfdriveState", "selfdriveStateSP", "modelV2")
+  if not all(sm.valid[s] and 0 <= now - sm.recv_time[s] <= 0.25 for s in services):
+    return False
+  cs, cc, ss = sm["carState"], sm["carControl"], sm["selfdriveState"]
+  if (not cs.canValid or not math.isfinite(cs.vEgo) or cs.steerFaultTemporary or cs.steerFaultPermanent or
+      cs.steeringPressed or cs.leftBlinker or cs.rightBlinker or str(sm["modelV2"].meta.laneChangeState) != "off"):
+    return False
+  mads = sm["selfdriveStateSP"].mads
+  if str(ss.state) == "overriding" or str(mads.state) in ("overriding", "paused"):
+    return False
+  if ss.alertType == BELOW_STEER_SPEED_WARNING:
+    return bool(ss.enabled or mads.enabled)
+  return str(ss.alertSize) == "none" and bool(cc.latActive)
 
 
 def lane_preference_status(level: int) -> str:
@@ -165,8 +188,9 @@ def lane_preference_status(level: int) -> str:
   return tr("Pending")
 
 
-def save_lane_preference(level: int, *, allow_onroad: bool = False) -> bool:
-  allowed = lane_preference_edit_allowed() if allow_onroad else ui_state.is_offroad()
+def save_lane_preference(level: int, *, allow_onroad: bool = False, from_driving_view: bool = False) -> bool:
+  allowed = onroad_lane_preference_edit_allowed() if from_driving_view else (
+    lane_preference_edit_allowed() if allow_onroad else ui_state.is_offroad())
   if level not in PREFERENCE_LEVELS or not allowed or not lane_preference_available():
     return False
   ui_state.params.put(PREFERENCE_PARAM, level)
