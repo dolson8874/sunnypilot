@@ -217,11 +217,12 @@ class AugmentedRoadView(CameraView):
       return
     alert, _ = self._alert_renderer.will_render()
     navigation = ui_state.navigation_enabled and ui_state.nav_destination_set
+    low_speed_notice = alert is not None and is_low_speed_notice(alert.alert_type, alert.size)
     trigger = None
-    center = self._lane_preference_center(alert)
-    if driving_view_visible and self.enabled and center is not None and not navigation and not self.is_swiping_left():
+    center = None if navigation else self._lane_preference_center(alert)
+    if driving_view_visible and self.enabled and (center is not None or low_speed_notice) and not self.is_swiping_left():
       trigger = self._hud_renderer.wheel_touch_rect()
-    self._lane_preference.update(gui_app.mouse_events, trigger, center)
+    self._lane_preference.update(gui_app.mouse_events, trigger, center, consume_unavailable_trigger=low_speed_notice)
 
   def _lane_preference_center(self, alert: Alert | None) -> tuple[float, float] | None:
     rect = self.rect

@@ -63,12 +63,14 @@ class OnroadLanePreference:
     self._pressed = None
     self._press_trigger = None
 
-  def update(self, events: list[MouseEvent], trigger: rl.Rectangle | None, position: tuple[float, float] | None) -> None:
+  def update(self, events: list[MouseEvent], trigger: rl.Rectangle | None, position: tuple[float, float] | None,
+             *, consume_unavailable_trigger: bool = False) -> None:
     # Capture before the camera and its parent scroller process this frame's touches.
     now = time.monotonic()
-    if trigger is not None and not onroad_lane_preference_edit_allowed():
+    can_open = trigger is not None and position is not None and onroad_lane_preference_edit_allowed()
+    if not can_open and not consume_unavailable_trigger:
       trigger = None
-    if trigger is None or position != self._position or (self._deadline is not None and now >= self._deadline):
+    if not can_open or position != self._position or (self._deadline is not None and now >= self._deadline):
       self.close()
     self._trigger, self._position = trigger, position
 
@@ -84,8 +86,9 @@ class OnroadLanePreference:
       hit = self._target(event.pos)
       if event.left_pressed:
         self._capturing = hit is not None
-        self._pressed = hit
-        if hit == "open" and not self.compact:
+        # A blocked wheel tap belongs to the HUD even if the panel can open by release.
+        self._pressed = hit if can_open else None
+        if self._pressed == "open" and not self.compact:
           # The speed digits can change width between press and release.
           self._press_trigger = trigger
       if not self._capturing:
@@ -94,7 +97,7 @@ class OnroadLanePreference:
       if hit != self._pressed:
         self._pressed = None
       if event.left_released:
-        if self._pressed == "open" and onroad_lane_preference_edit_allowed():
+        if self._pressed == "open" and can_open:
           self._level = current_lane_preference()
           self._deadline = now + self.AUTO_CLOSE_SECONDS
         elif self._pressed in ("left", "right"):
