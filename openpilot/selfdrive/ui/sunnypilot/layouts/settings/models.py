@@ -9,7 +9,8 @@ import time
 import pyray as rl
 
 from openpilot.cereal import custom
-from openpilot.selfdrive.ui.sunnypilot.model_info import current_lane_preference, lane_preference_available, lane_preference_label, save_lane_preference
+from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
+                                                         lane_preference_label, save_lane_preference)
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_PARAM
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, resolve_bundle_by_ref
 from openpilot.common.constants import CV
@@ -111,8 +112,8 @@ class ModelsLayout(Widget):
 
     self.lane_preference_control = OptionControlSP(
       PREFERENCE_PARAM, PREFERENCE_LEVELS.start, PREFERENCE_LEVELS.stop - 1,
-      enabled=ui_state.is_offroad, label_width=500, label_callback=lane_preference_label,
-      read_value=current_lane_preference, write_value=save_lane_preference,
+      enabled=lane_preference_edit_allowed, label_width=500, label_callback=lane_preference_label,
+      read_value=current_lane_preference, write_value=lambda level: save_lane_preference(level, allow_onroad=True),
     )
     self.lane_preference = ListItemSP(title=tr("Lane position preference"), action_item=self.lane_preference_control)
     self.camera_offset = option_item_sp(tr("Adjust Camera Offset"), "CameraOffset", -35, 35,

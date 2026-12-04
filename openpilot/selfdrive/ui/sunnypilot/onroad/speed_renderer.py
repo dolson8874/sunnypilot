@@ -18,6 +18,8 @@ class SpeedRenderer:
   def __init__(self):
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
+    self.speed_touch_rect: rl.Rectangle | None = None
+    self.unit_bottom = 0.0
 
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
     self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
@@ -31,6 +33,11 @@ class SpeedRenderer:
     self.speed = max(0.0, v_ego * speed_conversion)
 
   def render(self, rect: rl.Rectangle) -> None:
+    self.speed_touch_rect = None
+    unit_text = tr("km/h") if ui_state.is_metric else tr("mph")
+    unit_text_size = measure_text_cached(self._font_medium, unit_text, FONT_SIZES.speed_unit)
+    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, 290 - unit_text_size.y / 2)
+    self.unit_bottom = unit_pos.y + unit_text_size.y
     if ui_state.hide_v_ego_ui:
       return
 
@@ -40,7 +47,7 @@ class SpeedRenderer:
     speed_pos = rl.Vector2(rect.x + rect.width / 2 - speed_text_size.x / 2, 180 - speed_text_size.y / 2)
     rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, COLORS.WHITE)
 
-    unit_text = tr("km/h") if ui_state.is_metric else tr("mph")
-    unit_text_size = measure_text_cached(self._font_medium, unit_text, FONT_SIZES.speed_unit)
-    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, 290 - unit_text_size.y / 2)
     rl.draw_text_ex(self._font_medium, unit_text, unit_pos, FONT_SIZES.speed_unit, 0, COLORS.WHITE_TRANSLUCENT)
+    # Font line boxes can overlap. Keep the unit label outside the tap target.
+    speed_bottom = min(speed_pos.y + speed_text_size.y, unit_pos.y)
+    self.speed_touch_rect = rl.Rectangle(speed_pos.x - 16, speed_pos.y, speed_text_size.x + 32, speed_bottom - speed_pos.y)

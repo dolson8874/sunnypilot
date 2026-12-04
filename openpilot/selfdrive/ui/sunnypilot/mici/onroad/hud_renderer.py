@@ -6,10 +6,12 @@ See the LICENSE.md file in the root directory for more details.
 """
 import pyray as rl
 
-from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
+from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer, SET_SPEED_NA
 from openpilot.selfdrive.ui.sunnypilot.onroad.blind_spot_indicators import BlindSpotIndicators
-from openpilot.selfdrive.ui.sunnypilot.onroad.landrover.stock_cruise import stock_cruise_display_kph
+from openpilot.selfdrive.ui.sunnypilot.onroad.landrover.stock_cruise import StockCruiseDisplay, stock_cruise_display
+from openpilot.selfdrive.ui.sunnypilot.onroad.stock_cruise_gap import stock_cruise_gap
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.multilang import tr
 
 
 class HudRendererSP(HudRenderer):
@@ -17,14 +19,21 @@ class HudRendererSP(HudRenderer):
     super().__init__()
     self.blind_spot_indicators = BlindSpotIndicators()
     self._sp_engaged: bool = False
+    self._rr_stock_cruise: StockCruiseDisplay | None = None
 
   def _cruise_speed_display(self, set_speed: float, engaged: bool) -> tuple[float, bool]:
-    if (stock := stock_cruise_display_kph(ui_state)) is not None:
-      available, speed_kph = stock
-      return (speed_kph if available else -1.0), available and speed_kph > 0
+    if (stock := self._rr_stock_cruise) is not None:
+      return (set_speed if stock.available else -1.0), stock.available and 0 < set_speed < SET_SPEED_NA
     return super()._cruise_speed_display(set_speed, engaged)
 
+  def _set_speed_caption(self) -> str:
+    caption = super()._set_speed_caption()
+    if self._rr_stock_cruise is not None and (gap := stock_cruise_gap()):
+      return f"{caption}   {tr('GAP {}').format(gap)}"
+    return caption
+
   def _update_state(self) -> None:
+    self._rr_stock_cruise = stock_cruise_display(ui_state)
     super()._update_state()
     self.blind_spot_indicators.update()
 

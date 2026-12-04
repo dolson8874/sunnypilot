@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pyray as rl
 import numpy as np
 import math

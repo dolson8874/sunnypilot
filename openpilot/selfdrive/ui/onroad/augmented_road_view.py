@@ -4,8 +4,8 @@ from openpilot.cereal import log
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
-from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.ui_state import device, ui_state, UIStatus
+from openpilot.selfdrive.ui.onroad.alert_renderer import Alert, AlertRenderer
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
@@ -19,6 +19,7 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.onroad.augmented_road_view import BORDER_COLORS_SP, AugmentedRoadViewSP
   from openpilot.selfdrive.ui.sunnypilot.onroad.driver_state import DriverStateRendererSP as DriverStateRenderer
   from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP as HudRenderer
+  from openpilot.selfdrive.ui.sunnypilot.onroad.lane_preference import OnroadLanePreference, is_low_speed_notice
   from openpilot.selfdrive.ui.sunnypilot.ui_state import OnroadTimerStatus
 
 OpState = log.SelfdriveState.OpenpilotState
@@ -58,6 +59,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self._lane_preference = OnroadLanePreference(compact=False) if gui_app.sunnypilot_ui() else None
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -96,6 +98,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._flexray_status_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
+    if self._lane_preference is not None:
+      self._render_lane_preference()
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -105,6 +109,21 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # Draw colored border based on driving state
     self._draw_border(rect)
+
+  def _update_lane_preference(self, alert: Alert | None) -> None:
+    trigger = None
+    if self.enabled and device.awake and (alert is None or is_low_speed_notice(alert.alert_type, alert.size)):
+      trigger = self._hud_renderer.speed_renderer.speed_touch_rect
+    content = self._content_rect
+    center = (content.x + content.width / 2, content.y + content.height / 2)
+    self._lane_preference.update(gui_app.mouse_events, trigger, center)
+
+  def _render_lane_preference(self) -> None:
+    alert = self.alert_renderer.get_alert(ui_state.sm)
+    self._update_lane_preference(alert)
+    if alert is None and self.enabled and device.awake and not self._lane_preference.is_open:
+      self.model_renderer.blendful.draw_preference_readout(self._content_rect, self._hud_renderer.speed_renderer.unit_bottom + 13)
+    self._lane_preference.render()
 
   def _handle_mouse_press(self, _):
     if self._click_callback is not None:
@@ -229,6 +248,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
   def hide_event(self):
     if gui_app.sunnypilot_ui():
+      self._lane_preference.close()
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.PAUSE)
 
 

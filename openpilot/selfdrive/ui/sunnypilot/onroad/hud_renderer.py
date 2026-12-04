@@ -9,7 +9,7 @@ import pyray as rl
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiRenderer, DeveloperUiState, get_bottom_dev_ui_offset
-from openpilot.selfdrive.ui.sunnypilot.onroad.landrover.stock_cruise import stock_cruise_display_kph
+from openpilot.selfdrive.ui.sunnypilot.onroad.landrover.stock_cruise import StockCruiseDisplay, stock_cruise_display
 from openpilot.selfdrive.ui.sunnypilot.onroad.road_name import RoadNameRenderer
 from openpilot.selfdrive.ui.sunnypilot.onroad.rocket_fuel import RocketFuel
 from openpilot.selfdrive.ui.sunnypilot.onroad.speed_limit import SpeedLimitRenderer
@@ -45,9 +45,13 @@ class HudRendererSP(HudRenderer):
     self.icbm_active_counter: int = 0
     self.speed_cluster: float = 0.0
     self.speed_conv: float = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
+    self._rr_stock_cruise: StockCruiseDisplay | None = None
 
   def _update_state(self) -> None:
+    self._rr_stock_cruise = stock_cruise_display(ui_state)
     if ui_state.sm.recv_frame["carState"] < ui_state.started_frame:
+      if self._rr_stock_cruise is not None:
+        self.is_cruise_available = self.is_cruise_set = False
       return
 
     if ui_state.CP_SP is not None:
@@ -56,10 +60,9 @@ class HudRendererSP(HudRenderer):
     self.speed_cluster = ui_state.sm['carState'].cruiseState.speedCluster * self.speed_conv
 
     super()._update_state()
-    if (stock := stock_cruise_display_kph(ui_state)) is not None:
-      self.is_cruise_available, speed_kph = stock
-      self.set_speed = speed_kph if ui_state.is_metric else speed_kph * CV.KPH_TO_MPH
-      self.is_cruise_set = self.is_cruise_available and self.set_speed > 0.0
+    if (stock := self._rr_stock_cruise) is not None:
+      self.is_cruise_available = stock.available
+      self.is_cruise_set = self.is_cruise_available and self.is_cruise_set
     self.road_name_renderer.update()
     self.speed_limit_renderer.update()
     self.smart_cruise_control_renderer.update()
@@ -120,9 +123,10 @@ class HudRendererSP(HudRenderer):
       max_color,
     )
 
+    rr_stock = self._rr_stock_cruise
     gap = stock_cruise_gap()
     set_speed_text = CRUISE_DISABLED_CHAR if not self.is_cruise_set else str(round(self.set_speed))
-    speed_font_size = 78 if gap else FONT_SIZES.set_speed
+    speed_font_size = (72 if rr_stock is not None else 78) if gap else FONT_SIZES.set_speed
     speed_text_width = measure_text_cached(self._font_bold, set_speed_text, speed_font_size).x
     rl.draw_text_ex(
       self._font_bold,
@@ -133,10 +137,11 @@ class HudRendererSP(HudRenderer):
       set_speed_color,
     )
     if gap:
-      gap_text = tr("Stock GAP {}").format(gap)
-      gap_size = measure_text_cached(self._font_semi_bold, gap_text, 22)
+      gap_text = (tr("GAP {}") if rr_stock is not None else tr("Stock GAP {}")).format(gap)
+      gap_font_size = 34 if rr_stock is not None else 22
+      gap_size = measure_text_cached(self._font_semi_bold, gap_text, gap_font_size)
       gap_pos = rl.Vector2(x + (set_speed_width - gap_size.x) / 2, y + set_speed_rect.height - gap_size.y - 9)
-      rl.draw_text_ex(self._font_semi_bold, gap_text, gap_pos, 22, 0, COLORS.WHITE)
+      rl.draw_text_ex(self._font_semi_bold, gap_text, gap_pos, gap_font_size, 0, COLORS.WHITE)
 
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     self.speed_renderer.render(rect)

@@ -2,6 +2,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from opendbc.car.landrover.values import CAR as LANDROVER
+
 if TYPE_CHECKING:
   from openpilot.common.params import Params
 
@@ -10,12 +12,12 @@ PREFERENCE_LEVELS = range(-PREFERENCE_MAX_LEVEL, PREFERENCE_MAX_LEVEL + 1)
 PREFERENCE_PARAM = "BlendfulLanePreferenceStep"
 
 
-def read_lane_preference(params: "Params", *, use_legacy_defender_preference: bool = False) -> int:
+def read_lane_preference(params: "Params", car_fingerprint: str | None = None) -> int:
   level = params.get(PREFERENCE_PARAM)
   if level is not None:
     return level if level in PREFERENCE_LEVELS else 0
   # Only the Defender used the old settings in modeld.
-  if not use_legacy_defender_preference:
+  if car_fingerprint != LANDROVER.LANDROVER_DEFENDER_2023:
     return 0
   level = params.get("DefenderLanePreferenceStep")
   if level is not None:

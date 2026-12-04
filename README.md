@@ -23,7 +23,7 @@ The comma three uses `lrmaster-SP-tici` with separate StarPilot AGNOS installati
 
 ### First install on C3X or C4
 
-This branch targets **C3X or C4** with **AGNOS 19.9**. Run these commands in an offroad device shell with internet access. The device launcher uses `/data/openpilot`. Back up and move an existing installation out of that path before cloning. For an existing checkout of this WIP, use the update methods below.
+This branch targets **C3X or C4** with **AGNOS 19.9**. Run these commands in an offroad device shell with internet access. The device launcher uses `/data/openpilot`. Back up and move an existing installation out of that path before cloning. For an existing checkout of this branch, use the update methods below.
 
 ```bash
 cd /data &&
@@ -75,7 +75,7 @@ git -C opendbc_repo log -1 --oneline &&
 git submodule status --recursive
 ```
 
-A different branch stops the command chain before the pull. If Git reports that a fast-forward is impossible, inspect the local commits with `git status -sb` and `git log --oneline --left-right HEAD...origin/test/lrmaster-SP-flexraylog-v2-wip`. A leading space in each submodule status line means it matches the recorded commit. A leading `-`, `+` or `U` indicates an uninitialized submodule, a different commit or a conflict respectively.
+A different branch stops the command chain before the pull. If Git reports that a fast-forward is impossible, inspect the local commits with `git status -sb` and `git log --oneline --left-right HEAD...origin/lrmaster-SP-flexraylog-v2`. A leading space in each submodule status line means it matches the recorded commit. A leading `-`, `+` or `U` indicates an uninitialized submodule, a different commit or a conflict respectively.
 
 For a manual update that changes native code, Params keys or message schemas, run the following **after the update succeeds**. The Blendful lane preference update is one such change.
 
