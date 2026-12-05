@@ -1,17 +1,10 @@
-"""Isolated bounded observer, independent of the display option and vehicle control."""
-import faulthandler
+"""Decode offline inputs and reproduce archived cruise-analysis snapshots."""
 import json
 import math
-import signal
-import time
 
 from openpilot.cereal import messaging
-from openpilot.cereal.services import SERVICE_LIST
-from openpilot.common.swaglog import cloudlog
-from openpilot.system.cruise_analysis.observer import MAX_EVENT_BYTES, Observer
-
-INPUTS = ('can', 'carState', 'carControl', 'carOutput', 'carParams', 'carParamsSP',
-          'accelerometer', 'gyroscope')
+from openpilot.cereal.services import QueueSize
+from openpilot.system.cruise_analysis.observer import MAX_EVENT_BYTES
 
 
 def json_value(value):
@@ -26,14 +19,14 @@ def json_value(value):
   return value
 
 
-# msgq requires three aligned messages (including its 8-byte length) per queue.
-# Keep a separate application budget even when transport capacity is enlarged.
+# Preserve the size limits of the archived live format when recreating snapshots.
+LEGACY_QUEUE_SIZE = QueueSize.MEDIUM
 MAX_SNAPSHOT_BYTES = 200000
 
 
 def message_fits(size):
   aligned = (size + 8 + 7) // 8 * 8
-  return size <= MAX_SNAPSHOT_BYTES and 3 * aligned <= SERVICE_LIST['cruiseAnalysis'].queue_size
+  return size <= MAX_SNAPSHOT_BYTES and 3 * aligned <= LEGACY_QUEUE_SIZE
 
 
 def make_message(observer, now_ns):
@@ -79,46 +72,3 @@ def consume_raw(observer, name, raw, receive_ns):
   except Exception as exc:
     observer.counts['errors'] += 1
     observer.last_error = f'{type(exc).__name__}: {exc}'[:256]
-
-
-def main():
-  faulthandler.enable()
-  cloudlog.info('cruise_analysis starting queue_bytes=%d snapshot_budget=%d',
-                SERVICE_LIST['cruiseAnalysis'].queue_size, MAX_SNAPSHOT_BYTES)
-  stopping = False
-
-  def stop(_signum, _frame):
-    nonlocal stopping
-    stopping = True
-
-  signal.signal(signal.SIGTERM, stop)
-  signal.signal(signal.SIGINT, stop)
-  observer = Observer()
-  sockets = {name: messaging.sub_sock(name, conflate=name != 'can') for name in INPUTS}
-  pm = messaging.PubMaster(['cruiseAnalysis'])
-  publish_at = 0.0
-  while not stopping:
-    # Bounded work per input and per pass, so a busy CAN stream cannot starve status publication.
-    for name, sock in sockets.items():
-      for _ in range(64):
-        raw = sock.receive(non_blocking=True)
-        if raw is None:
-          break
-        consume_raw(observer, name, raw, time.monotonic_ns())
-    now = time.monotonic()
-    if now >= publish_at:
-      try:
-        message = make_message(observer, time.monotonic_ns()).to_bytes()
-        if not message_fits(len(message)):
-          raise ValueError('cruiseAnalysis serialized message exceeds transport budget')
-        pm.send('cruiseAnalysis', message)
-      except Exception as exc:
-        observer.counts['errors'] += 1
-        observer.last_error = f'publish {type(exc).__name__}: {exc}'[:256]
-        cloudlog.error('cruise_analysis %s', observer.last_error)
-      publish_at = now + 0.5
-    time.sleep(0.01)
-
-
-if __name__ == '__main__':
-  main()
