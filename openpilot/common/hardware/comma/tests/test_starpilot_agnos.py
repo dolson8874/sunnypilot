@@ -34,7 +34,7 @@ class TestStarPilotAgnos(unittest.TestCase):
                 starpilot_agnos.require_supported_device()
 
   def test_tici_wip_onroad_requires_verified_port(self):
-    channel = 'test/lrmaster-SP-tici-wip'
+    channel = 'test/lrmaster-SP-tici-flexraylog-v2-wip'
     self.assertEqual(starpilot_agnos.UPDATE_BRANCH, channel)
     for device, version, supported in (
       ('comma tici', '20.5.5', True),
@@ -57,6 +57,7 @@ class TestStarPilotAgnos(unittest.TestCase):
       self.assertTrue(starpilot_agnos.supports_tici_onroad('release-tici', 'tici'))
       self.assertFalse(starpilot_agnos.supports_tici_onroad('test/lrmaster-SP-wip-starpilot-agnos', 'feature'))
       self.assertFalse(starpilot_agnos.supports_tici_onroad('test/lrmaster-SP-wip', 'feature'))
+      self.assertFalse(starpilot_agnos.supports_tici_onroad('test/lrmaster-SP-tici-wip', 'feature'))
       self.assertFalse(starpilot_agnos.supports_tici_onroad('test/lrmaster-SP-flexraylog-v2-wip', 'feature'))
 
   def test_app_only_update(self):

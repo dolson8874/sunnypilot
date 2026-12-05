@@ -6,7 +6,7 @@
 <br><br>
 # 🚘 This repository adds LAND ROVER vehicles to sunnypilot.
 
-This README describes **`test/lrmaster-SP-tici-wip`**, the C3 test branch based on `test/lrmaster-SP-wip`.
+This README describes **`test/lrmaster-SP-tici-flexraylog-v2-wip`**, the C3 branch for standalone FlexRay capture, based on `test/lrmaster-SP-tici-wip`.
 
 The C3 uses **StarPilot AGNOS 20.5.5** as its operating system. The application, UI, model manager, and vehicle integration come from **sunnypilot `test/lrmaster-SP-wip`**. This port also brings StarPilot’s AR0231 camera support into sunnypilot’s camera service.
 
@@ -29,9 +29,9 @@ Continue when the output is `20.5.5`. This branch expects that exact C3 version.
 Clone to a separate directory and verify the checkout before moving the active app:
 
 ```sh
-git clone --recurse-submodules --branch test/lrmaster-SP-tici-wip \
-  https://github.com/dolson8874/sunnypilot.git /data/openpilot-tici-wip &&
-cd /data/openpilot-tici-wip &&
+git clone --recurse-submodules --branch test/lrmaster-SP-tici-flexraylog-v2-wip \
+  https://github.com/dolson8874/sunnypilot.git /data/openpilot-tici-flexraylog-v2-wip &&
+cd /data/openpilot-tici-flexraylog-v2-wip &&
 python3 openpilot/common/hardware/comma/starpilot_agnos.py &&
 git submodule status --recursive
 ```
@@ -42,7 +42,7 @@ The submodule status lines should begin with a space, indicating the recorded co
 (
   set -e
   cd /data
-  test -x openpilot-tici-wip/launch_openpilot.sh
+  test -x openpilot-tici-flexraylog-v2-wip/launch_openpilot.sh
   backup=$(mktemp -d /data/sunnypilot-backup.XXXXXX)
   if [ -e continue.sh ] || [ -L continue.sh ]; then
     cp -a -- continue.sh "$backup/continue.sh"
@@ -50,7 +50,7 @@ The submodule status lines should begin with a space, indicating the recorded co
   if [ -e openpilot ] || [ -L openpilot ]; then
     mv -T -- openpilot "$backup/openpilot"
   fi
-  if ! mv -T -- openpilot-tici-wip openpilot; then
+  if ! mv -T -- openpilot-tici-flexraylog-v2-wip openpilot; then
     if [ -e "$backup/openpilot" ] || [ -L "$backup/openpilot" ]; then
       mv -T -- "$backup/openpilot" openpilot
     fi
@@ -85,7 +85,7 @@ From the already active checkout:
 
 ```sh
 cd /data/openpilot &&
-test "$(git branch --show-current)" = "test/lrmaster-SP-tici-wip" &&
+test "$(git branch --show-current)" = "test/lrmaster-SP-tici-flexraylog-v2-wip" &&
 git pull --ff-only &&
 git submodule sync --recursive &&
 git submodule update --init --recursive &&
@@ -124,7 +124,15 @@ This path requires hardware bench validation with a CAN FD-capable harness befor
 
 ### CAN logging and branch integration
 
-This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration. Use `test/lrmaster-SP-flexraylog-v2-wip` for USB/SPI FlexRay capture and live FlexRay analysis in Cabana.
+This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration.
+
+### FlexRay logging on C3
+
+**Record FlexRay Data** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.
+
+**Show FlexRay Receive Status** defaults to off and can be enabled separately. It shows frames per second for sources 4 and 6. To omit source 5, set **Skip FlexRay source 5 recording** in Developer settings while offroad. The setting takes effect the next time capture starts. For the optional physical CAN `0x1FA` diagnostics, `FlexrayDiagnosticBus=-1` keeps observation disabled until a Panda bus is selected.
+
+Bench validation should confirm FTDI discovery, the configured clock, received frames, and the resulting rlog. Check joint USB operation separately when using both an FTDI logger and an external Panda.
 
 `git submodule update --init --recursive` checks out the exact submodule commits recorded by this branch.
 Do not use `git submodule update --remote` to prepare a matching device checkout.

@@ -6,7 +6,7 @@ DEVICE_MODEL = Path('/sys/firmware/devicetree/base/model')
 OS_VERSION = Path('/VERSION')
 REQUIRED_MODEL = 'comma tici'
 REQUIRED_VERSION = '20.5.5'
-UPDATE_BRANCH = 'test/lrmaster-SP-tici-wip'
+UPDATE_BRANCH = 'test/lrmaster-SP-tici-flexraylog-v2-wip'
 POLICY_FILES = (
   'launch_openpilot.sh',
   'launch_env.sh',

@@ -29,6 +29,7 @@ _services: dict[str, tuple] = {
   "chestnutGpuState": (False, 10.),
   "touch": (True, 20., 1),
   "can": (True, 100., 2053, QueueSize.BIG),  # decimation gives ~3 msgs in a full segment
+  "flexray": (True, 100., None, QueueSize.BIG),  # Logging-only transport carrying Event.can; raw subscribers only (not SubMaster). No qlog.
   "controlsState": (True, 100., 10, QueueSize.MEDIUM),
   "selfdriveState": (True, 100., 10),
   "pandaStates": (True, 10., 1),
@@ -87,6 +88,7 @@ _services: dict[str, tuple] = {
   # sunnypilot
   "gpsLocationSP": (True, 20., 20),
   "cruiseAnalysis": (True, 2., None, QueueSize.MEDIUM),  # Analysis only, full rlog; no qlog.
+  "flexrayStatus": (True, 1., 1),
   "modelManagerSP": (False, 1., 1, QueueSize.BIG),
   "backupManagerSP": (False, 1., 1, QueueSize.BIG),
   "selfdriveStateSP": (True, 100., 10),

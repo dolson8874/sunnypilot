@@ -56,8 +56,8 @@ IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 
 
 def driving_processes_missing(not_running):
-  # Only optional map/analysis services are excluded; keep all driving watchdogs.
-  return not_running - {'mapd', 'cruise_analysis'}
+  # Keep driving watchdogs independent of optional display and recording services.
+  return not_running - {'mapd', 'cruise_analysis', 'flexray_logd'}
 
 
 class SelfdriveD:

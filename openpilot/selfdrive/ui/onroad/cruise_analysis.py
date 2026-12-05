@@ -12,7 +12,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, font_fallba
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
-def indicator_rect(rect, bottom_debug=False, right_debug=False):
+def indicator_rect(rect, bottom_debug=False, right_debug=False, alert_height=0):
   """Reserve the actual bottom debug bar, driver icon and right debug column."""
   scale = 0.5 if rect.height < 700 else 1.0
   margin = 24 * scale
@@ -21,7 +21,7 @@ def indicator_rect(rect, bottom_debug=False, right_debug=False):
   if width < 160 * scale:
     return None
   driver_space = UI_BORDER_SIZE + BTN_SIZE if scale == 1 else 0
-  bottom_space = (61 if bottom_debug else 0) + driver_space
+  bottom_space = max((61 if bottom_debug else 0) + driver_space, alert_height)
   height = 112 * scale
   y = rect.y + rect.height - bottom_space - 12 * scale - height
   if y < rect.y + margin:

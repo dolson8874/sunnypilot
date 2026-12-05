@@ -61,8 +61,8 @@ def test_large_snapshot_real_msgq_roundtrip():
 @pytest.mark.parametrize('required', ['pandad', 'controlsd', 'card', 'selfdrived', 'modeld', 'loggerd'])
 def test_only_optional_processes_exempt(required):
   from openpilot.selfdrive.selfdrived.selfdrived import driving_processes_missing
-  assert driving_processes_missing({'cruise_analysis', 'mapd'}) == set()
-  assert driving_processes_missing({'cruise_analysis', 'mapd', required}) == {required}
+  assert driving_processes_missing({'cruise_analysis', 'flexray_logd', 'mapd'}) == set()
+  assert driving_processes_missing({'cruise_analysis', 'flexray_logd', 'mapd', required}) == {required}
 
 
 def test_optional_observer_retry_backoff(monkeypatch):

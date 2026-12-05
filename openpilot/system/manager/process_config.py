@@ -31,6 +31,9 @@ def logging(started: bool, params: Params, CP: car.CarParams) -> bool:
   run = (not CP.notCar) or not params.get_bool("DisableLogging")
   return started and run
 
+def flexray_logging(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return logging(started, params, CP) and params.get_bool("FlexrayLoggingEnabled")
+
 def cruise_analysis_logging(started: bool, params: Params, CP: car.CarParams) -> bool:
   return logging(started, params, CP) and CP.brand == "landrover" and params.get_bool("CruiseAnalysisEnabled")
 
@@ -114,6 +117,13 @@ def or_(*fns):
 def and_(*fns):
   return lambda *args: operator.and_(*(fn(*args) for fn in fns))
 
+class FlexrayProcess(PythonProcess):
+  def start(self) -> None:
+    if self.proc is not None and self.proc.exitcode is not None:
+      self.stop()
+    super().start()
+
+
 class AnalysisProcess(PythonProcess):
   """Bound retries of the optional observer without delaying manager or capture."""
   retry_at = 0.0
@@ -137,6 +147,7 @@ class AnalysisProcess(PythonProcess):
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
 
+  FlexrayProcess("flexray_logd", "openpilot.system.flexray_logd.flexrayd", flexray_logging, enabled=not PC),
   AnalysisProcess("cruise_analysis", "openpilot.system.cruise_analysis.analysisd", cruise_analysis_logging, enabled=not PC),
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
