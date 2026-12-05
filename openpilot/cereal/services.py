@@ -86,7 +86,6 @@ _services: dict[str, tuple] = {
 
   # sunnypilot
   "gpsLocationSP": (True, 20., 20),
-  "cruiseAnalysis": (True, 2., None, QueueSize.MEDIUM),  # Analysis only, full rlog; no qlog.
   "modelManagerSP": (False, 1., 1, QueueSize.BIG),
   "backupManagerSP": (False, 1., 1, QueueSize.BIG),
   "selfdriveStateSP": (True, 100., 10),

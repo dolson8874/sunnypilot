@@ -1,7 +1,6 @@
 import numpy as np
 import pyray as rl
 from openpilot.cereal import log
-from openpilot.selfdrive.ui.onroad.cruise_analysis import CruiseAnalysisRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import device, ui_state, UIStatus
@@ -56,7 +55,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     self.model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
-    self._cruise_analysis_renderer = CruiseAnalysisRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
     self._lane_preference = OnroadLanePreference(compact=False) if gui_app.sunnypilot_ui() else None
@@ -95,7 +93,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
-    self._cruise_analysis_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
     if self._lane_preference is not None:
