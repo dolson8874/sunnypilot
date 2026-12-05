@@ -101,6 +101,92 @@ scons -u -j2 openpilot/selfdrive/pandad/pandad \
 
 The software updater stages this branch's app updates in `/data/safe_staging_starpilot`. An update that changes the AGNOS retention policy requires a separately verified checkout. The operating system and boot slots are managed through the StarPilot OS installation tools.
 
+### Set up an NVMe SSD for C3 logs
+
+On comma three with StarPilot AGNOS 20.5.5, mount a detected NVMe SSD at `/data/media` to store route logs under `/data/media/0/realdata`. Do the setup over SSH while offroad. Mounting here also changes where the app sees other media data, including downloaded models and maps. Back up any data you need from `/data/media` before mounting the SSD. The internal files stay on the device and reappear when the SSD is unmounted.
+
+#### Check the disk and prepare ext4
+
+```sh
+sudo lsblk -o NAME,TYPE,SIZE,MODEL,FSTYPE,MOUNTPOINT
+findmnt -n -o SOURCE,TARGET --target /data
+findmnt --mountpoint /data/media
+systemctl cat comma.service
+sudo wipefs -n /dev/nvme0n1
+```
+
+Use the size, model, filesystem, and mount points to confirm the NVMe is the intended SSD and that neither it nor any partition on it is in use. If `/data/media` is already a mount point, review that configuration first. Skip formatting when the SSD already has an ext4 filesystem. If it is on a partition, use that partition (for example, `/dev/nvme0n1p1`) in the next section.
+
+**Formatting erases data on the selected disk.** For a new or intentionally erased SSD with no partition table, this example puts ext4 on the whole disk:
+
+```sh
+sudo mkfs.ext4 /dev/nvme0n1
+```
+
+#### Enable the mount at boot
+
+Set `ssd_dev` to the device holding the ext4 filesystem. The service uses its filesystem UUID and waits up to 60 seconds for the SSD to appear. A missing disk, a mount failure, or a different filesystem already mounted at `/data/media` is reported by systemd.
+
+```sh
+(
+  set -e
+  ssd_dev=/dev/nvme0n1
+  test "$(sudo blkid -s TYPE -o value "$ssd_dev")" = ext4
+  ssd_uuid=$(sudo blkid -s UUID -o value "$ssd_dev")
+  test -n "$ssd_uuid"
+  sudo mkdir -p /data/media
+  test ! -e /etc/systemd/system/mount-nvme.service
+  test ! -L /etc/systemd/system/mount-nvme.service
+
+  sudo mount -o remount,rw /
+  trap 'sudo mount -o remount,ro /' EXIT
+  sudo tee /etc/systemd/system/mount-nvme.service >/dev/null <<'UNIT'
+[Unit]
+Description=Mount NVMe SSD for openpilot media
+RequiresMountsFor=/data
+Before=comma.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=65s
+Environment=SSD_UUID=REPLACE_WITH_EXT4_UUID
+ExecStart=/bin/sh -ec '\
+  disk="/dev/disk/by-uuid/$${SSD_UUID}"; \
+  if mountpoint -q /data/media; then \
+    mounted=$$(findmnt -n -o UUID --mountpoint /data/media); \
+    [ "$$mounted" = "$$SSD_UUID" ] || { echo "A different volume is mounted at /data/media" >&2; exit 1; }; \
+    exit 0; \
+  fi; \
+  i=0; \
+  until [ -b "$$disk" ]; do \
+    [ "$$i" -lt 60 ] || { echo "NVMe SSD did not appear" >&2; exit 1; }; \
+    sleep 1; i=$$((i + 1)); \
+  done; \
+  exec mount -t ext4 -o noatime "$$disk" /data/media'
+
+[Install]
+WantedBy=multi-user.target comma.service
+UNIT
+  sudo sed -i "s/REPLACE_WITH_EXT4_UUID/$ssd_uuid/" /etc/systemd/system/mount-nvme.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable mount-nvme.service
+)
+```
+
+For the first mount, exit the app so that no process is writing to the internal media path. On a standard StarPilot installation the launcher is `comma.service`. Start the mount, check the SSD, then create the log directory for the `comma` user before restarting the app:
+
+```sh
+sudo systemctl stop comma.service &&
+sudo systemctl start mount-nvme.service &&
+findmnt --mountpoint /data/media &&
+sudo install -d -m 0755 -o comma -g "$(id -gn comma)" /data/media/0 /data/media/0/realdata &&
+sudo -u comma test -w /data/media/0/realdata &&
+sudo systemctl start comma.service
+```
+
+Reboot offroad and run `findmnt --mountpoint /data/media` again to verify the automatic mount. Check failures with `journalctl -u mount-nvme.service -b --no-pager`. To return to internal storage, disable the service and reboot. Temporarily remount `/` read-write for `sudo systemctl disable mount-nvme.service`, then remount it read-only.
+
 ### Check an external Red Panda
 
 To check an external Red Panda on a C3, connect it by USB with the vehicle CAN disconnected and run from the app checkout:
