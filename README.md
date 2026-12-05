@@ -83,14 +83,11 @@ cd /data/openpilot && rm -f -- ./prebuilt && sudo reboot
 
 This removes the build-skip marker so the launcher performs its normal incremental build. Quickboot can recreate the marker after startup. A routine source update does not require `scons -c`.
 
-### Cruise analysis and branch integration
+### Logging and branch integration
 
-Cruise analysis summaries are **off by default**. Use the full `rlog` for offline analysis of
-raw CAN, FlexRay sources 4/5/6, steering state and commands, model output and IMU data.
-For an on-device diagnostic session, enable **Record cruise analysis summaries** in the Developer
-settings while offroad. **Cruise analysis raw display** controls the optional overlay separately.
-The enabled observer writes bounded summaries to its 2MiB service. When disabled it consumes no
-CAN or FlexRay messages and generates no summaries. Raw FlexRay capture uses **Record FlexRay Data**.
+Use the full `rlog` for offline analysis of raw CAN, FlexRay sources 4/5/6,
+steering state and commands, model output, and IMU data. Enable **Record
+FlexRay Data** in Toggles to collect FlexRay frames.
 
 `--recurse-submodules` checks out the exact submodule commits recorded by this branch.
 Do not use `git submodule update --remote` to prepare a matching device checkout.
