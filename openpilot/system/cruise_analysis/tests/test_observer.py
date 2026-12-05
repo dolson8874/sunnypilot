@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from openpilot.cereal import messaging
-from openpilot.system.cruise_analysis.analysisd import consume_raw, make_message
+from openpilot.system.cruise_analysis.archive import consume_raw, make_message
 from openpilot.system.cruise_analysis.observer import Observer
 
 

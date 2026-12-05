@@ -124,7 +124,7 @@ This path requires hardware bench validation with a CAN FD-capable harness befor
 
 ### CAN logging and branch integration
 
-This branch records physical CAN through pandad and loggerd. Enable **Record cruise analysis summaries** in Developer settings to collect optional CAN and radar summaries. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration.
+This branch records physical CAN through pandad and loggerd. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration.
 
 ### FlexRay logging on C3
 

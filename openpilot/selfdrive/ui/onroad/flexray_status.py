@@ -3,8 +3,9 @@ import time
 import pyray as rl
 
 from openpilot.cereal import log
+from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_HEIGHTS
-from openpilot.selfdrive.ui.onroad.cruise_analysis import indicator_rect
+from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.flexray_logd.status import display_state
@@ -33,6 +34,23 @@ COLORS = {
   'disabled': rl.Color(180, 180, 180, 255),
   'unavailable': rl.Color(255, 160, 100, 255),
 }
+
+
+def indicator_rect(rect, bottom_debug=False, right_debug=False, alert_height=0):
+  """Reserve the actual bottom debug bar, driver icon and right debug column."""
+  scale = 0.5 if rect.height < 700 else 1.0
+  margin = 24 * scale
+  right_space = 224 if right_debug else 0
+  width = min(440 * scale, rect.width - 2 * margin - right_space)
+  if width < 160 * scale:
+    return None
+  driver_space = UI_BORDER_SIZE + BTN_SIZE if scale == 1 else 0
+  bottom_space = max((61 if bottom_debug else 0) + driver_space, alert_height)
+  height = 112 * scale
+  y = rect.y + rect.height - bottom_space - 12 * scale - height
+  if y < rect.y + margin:
+    return None
+  return rl.Rectangle(rect.x + margin, y, width, height)
 
 
 class FlexrayStatusRenderer(Widget):
