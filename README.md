@@ -118,6 +118,8 @@ For a compatible Kia Carnival KA4 with Smart Cruise Control, select **Kia Carniv
 
 In this mode the Red Panda is the sole vehicle CAN interface and `pandad` uses the existing Hyundai CAN FD safety mode. The internal DOS Panda stays silent and handles the C3 fan and camera IR. If the external Panda is missing or does not match the H7 firmware and protocol, the app waits for a compatible board. A lost CAN Panda session requires an offroad restart. To return to the internal Panda, clear the KA4 selection and reboot offroad. External firmware is checked at startup. Firmware preparation for the external Red Panda is separate from connecting it.
 
+With ignition detected and onroad initialization complete, `pandad` applies Hyundai CAN FD safety automatically. The rlog reports `KA4 Red Panda: Hyundai CAN FD safety active` after the Panda reports the expected safety model and parameter. A safety write or verification failure ends the session and requires an offroad restart.
+
 This path requires hardware bench validation with a CAN FD-capable harness before use on a vehicle.
 
 ### CAN logging and branch integration

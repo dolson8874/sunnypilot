@@ -60,8 +60,8 @@ bool Panda::set_safety_model(cereal::CarParams::SafetyModel safety_model, uint16
   return handle->control_write(0xdc, (uint16_t)safety_model, safety_param) == 0;
 }
 
-void Panda::set_alternative_experience(uint16_t alternative_experience, uint16_t safety_param_sp) {
-  handle->control_write(0xdf, alternative_experience, safety_param_sp);
+bool Panda::set_alternative_experience(uint16_t alternative_experience, uint16_t safety_param_sp) {
+  return handle->control_write(0xdf, alternative_experience, safety_param_sp) == 0;
 }
 
 std::string Panda::serial_read(int port_number) {

@@ -277,11 +277,11 @@ void send_peripheral_state(Panda *panda, PubMaster *pm, Panda *peripherals) {
   pm->send("peripheralState", msg);
 }
 
-void process_panda_state(Panda *panda, PubMaster *pm, bool engaged, bool engaged_mads, bool is_onroad, bool spoofing_started, bool always_offroad) {
+bool process_panda_state(Panda *panda, PubMaster *pm, bool engaged, bool engaged_mads, bool is_onroad, bool spoofing_started, bool always_offroad) {
   auto ignition_opt = send_panda_states(pm, panda, is_onroad, spoofing_started, always_offroad);
   if (!ignition_opt) {
     LOGE("Failed to get ignition_opt");
-    return;
+    return false;
   }
 
   // check if we should have pandad reconnect
@@ -293,6 +293,7 @@ void process_panda_state(Panda *panda, PubMaster *pm, bool engaged, bool engaged
   }
 
   panda->send_heartbeat(engaged, engaged_mads);
+  return *ignition_opt;
 }
 
 void process_peripheral_state(Panda *panda, PubMaster *pm, bool no_fan_control, bool is_onroad) {
@@ -412,10 +413,13 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
       }
       engaged_mads = process_mads_heartbeat(&sm);
       always_offroad = panda_safety.getOffroadMode();
-      process_panda_state(panda, &pm, engaged, engaged_mads, is_onroad, spoofing_started, always_offroad);
+      const bool ignition_on = process_panda_state(panda, &pm, engaged, engaged_mads, is_onroad, spoofing_started, always_offroad);
       // The DOS stays in SILENT and only services the C3 fan and camera IR.
       if (dos_peripherals) dos_peripherals->send_heartbeat(false, false);
-      panda_safety.configureSafetyMode(is_onroad);
+      if (!panda_safety.configureSafetyMode(is_onroad, ignition_on)) {
+        do_exit = true;
+        break;
+      }
     }
 
     // Send out peripheralState at 2Hz

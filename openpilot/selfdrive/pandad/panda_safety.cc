@@ -2,24 +2,34 @@
 #include "openpilot/cereal/messaging/messaging.h"
 #include "common/swaglog.h"
 
-void PandaSafety::configureSafetyMode(bool is_onroad) {
-  if (is_onroad && !safety_configured_) {
-    if (!updateMultiplexingMode()) {
-      return;
-    }
-
-    auto car_params = fetchCarParams();
-    if (!car_params.empty()) {
-      LOGW("got %lu bytes CarParams", car_params[0].size());
-      LOGW("got %lu bytes CarParamsSP", car_params[1].size());
-      setSafetyMode(car_params);
-      safety_configured_ = true;
-    }
-  } else if (!is_onroad) {
+bool PandaSafety::configureSafetyMode(bool is_onroad, bool ignition_on) {
+  using Model = cereal::CarParams::SafetyModel;
+  if (!is_onroad) {
     initialized_ = false;
     safety_configured_ = false;
     log_once_ = false;
+    return true;
   }
+
+  const bool external_red = panda_->hw_type == cereal::PandaState::PandaType::RED_PANDA;
+  if (safety_configured_ || (external_red && !ignition_on) || !updateMultiplexingMode()) {
+    return true;
+  }
+
+  auto car_params = fetchCarParams();
+  if (car_params.empty()) {
+    return true;
+  }
+  LOGW("got %lu bytes CarParams", car_params[0].size());
+  LOGW("got %lu bytes CarParamsSP", car_params[1].size());
+  if (!setSafetyMode(car_params)) {
+    if (!panda_->set_safety_model(Model::NO_OUTPUT)) {
+      LOGE("KA4 Red Panda: could not restore NO_OUTPUT");
+    }
+    return false;
+  }
+  safety_configured_ = true;
+  return true;
 }
 
 bool PandaSafety::updateMultiplexingMode() {
@@ -56,7 +66,12 @@ std::vector<std::string> PandaSafety::fetchCarParams() {
   if (!params_.getBool("ControlsReady")) {
     return {};
   }
-  return {params_.get("CarParams"), params_.get("CarParamsSP")};
+  auto car_params = params_.get("CarParams");
+  auto car_params_sp = params_.get("CarParamsSP");
+  if (car_params.empty() || car_params_sp.empty()) {
+    return {};
+  }
+  return {car_params, car_params_sp};
 }
 
 std::pair<cereal::CarParams::SafetyModel, uint16_t> PandaSafety::getSafetyConfig(
@@ -83,7 +98,8 @@ std::pair<cereal::CarParams::SafetyModel, uint16_t> PandaSafety::getSafetyConfig
 }
 
 // TODO-SP: Use structs instead of vector
-void PandaSafety::setSafetyMode(const std::vector<std::string> &params_string) {
+bool PandaSafety::setSafetyMode(const std::vector<std::string> &params_string) {
+  using Model = cereal::CarParams::SafetyModel;
   AlignedBuffer aligned_buf;
   AlignedBuffer aligned_buf_sp;
 
@@ -98,9 +114,43 @@ void PandaSafety::setSafetyMode(const std::vector<std::string> &params_string) {
 
   auto [safety_model, safety_param] = getSafetyConfig(car_params, panda_->hw_type);
 
+  const bool external_red = panda_->hw_type == cereal::PandaState::PandaType::RED_PANDA;
+  if (external_red && safety_model == Model::NO_OUTPUT) {
+    LOGW("KA4 Red Panda: NO_OUTPUT for fingerprint=%s passive=%d safety_configs=%u",
+         car_params.getCarFingerprint().cStr(), car_params.getPassive(), car_params.getSafetyConfigs().size());
+    return panda_->set_safety_model(Model::NO_OUTPUT);
+  }
+
   LOGW("setting safety model: %d, param: %d, alternative experience: %d, param_sp: %d", (int)safety_model, safety_param, alternative_experience, safety_param_sp);
-  panda_->set_alternative_experience(alternative_experience, safety_param_sp);
-  panda_->set_safety_model(safety_model, safety_param);
+  const bool experience_written = panda_->set_alternative_experience(alternative_experience, safety_param_sp);
+  if (external_red && !experience_written) {
+    LOGE("KA4 Red Panda: alternative experience write failed");
+    return false;
+  }
+  const bool mode_written = panda_->set_safety_model(safety_model, safety_param);
+  if (!external_red) {
+    return true;
+  }
+  if (!mode_written) {
+    LOGE("KA4 Red Panda: safety mode write failed");
+    return false;
+  }
+  const auto health = panda_->get_state();
+  if (!health) {
+    LOGE("KA4 Red Panda: safety mode readback unavailable");
+    return false;
+  }
+  if (health->safety_mode_pkt != static_cast<uint8_t>(safety_model) || health->safety_param_pkt != safety_param) {
+    LOGE("KA4 Red Panda: safety readback mismatch, requested model=%d param=%u, reported model=%u param=%u",
+         static_cast<int>(safety_model), safety_param, health->safety_mode_pkt, health->safety_param_pkt);
+    return false;
+  }
+  if (!(health->flags_pkt & (HEALTH_FLAG_IGNITION_LINE | HEALTH_FLAG_IGNITION_CAN))) {
+    LOGE("KA4 Red Panda: ignition lost while applying safety mode");
+    return false;
+  }
+  LOGW("KA4 Red Panda: Hyundai CAN FD safety active, param=%u", safety_param);
+  return true;
 }
 
 bool PandaSafety::getOffroadMode() {

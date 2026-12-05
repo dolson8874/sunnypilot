@@ -20,7 +20,8 @@ static const std::vector<cereal::PandaState::PandaType> SUPPORTED_PANDA_TYPES = 
 class PandaSafety {
 public:
   PandaSafety(Panda *panda) : panda_(panda) {}
-  void configureSafetyMode(bool is_onroad);
+  // A false result requires ending the session and stopping the Panda heartbeat.
+  bool configureSafetyMode(bool is_onroad, bool ignition_on);
   static std::pair<cereal::CarParams::SafetyModel, uint16_t> getSafetyConfig(
       cereal::CarParams::Reader car_params, cereal::PandaState::PandaType panda_type = cereal::PandaState::PandaType::UNKNOWN);
   bool getOffroadMode();
@@ -28,7 +29,7 @@ public:
 private:
   bool updateMultiplexingMode();
   std::vector<std::string> fetchCarParams();
-  void setSafetyMode(const std::vector<std::string> &params_string);
+  bool setSafetyMode(const std::vector<std::string> &params_string);
 
   bool initialized_ = false;
   bool log_once_ = false;
