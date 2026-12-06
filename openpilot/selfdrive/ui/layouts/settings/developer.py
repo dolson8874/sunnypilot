@@ -94,13 +94,29 @@ class DeveloperLayout(Widget):
     )
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
+    self._record_flexray_toggle = toggle_item(
+      lambda: tr("Record FlexRay Data"),
+      description=lambda: tr("Record FlexRay data with the driving logs when the vehicle is on, including dashcam mode. " +
+                             "A connected FlexRay capture board is required. Changes take effect without restarting sunnypilot."),
+      initial_state=self._params.get_bool("FlexrayLoggingEnabled"),
+      callback=lambda enabled: self._params.put_bool("FlexrayLoggingEnabled", enabled, block=True),
+    )
+    self._show_flexray_status_toggle = toggle_item(
+      lambda: tr("Show FlexRay Receive Status"),
+      description=lambda: tr("Show FlexRay receive status and source 4/6 frame rates on the driving screen. " +
+                             "This only changes the display; data collection and logging are unchanged."),
+      initial_state=self._params.get_bool("FlexrayShowStatus"),
+      callback=lambda enabled: self._params.put_bool("FlexrayShowStatus", enabled, block=True),
+      enabled=self._record_flexray_toggle.action_item.get_state,
+    )
     self._skip_flexray_source5_toggle = toggle_item(
       lambda: tr("Skip FlexRay source 5 recording"),
       description=lambda: tr("Keep recording sources 4 and 6. Takes effect when capture next starts."),
       initial_state=self._params.get_bool("FlexraySkipSource5Recording"),
       callback=lambda enabled: self._params.put_bool("FlexraySkipSource5Recording", enabled, block=True),
-      enabled=ui_state.is_offroad,
+      enabled=lambda: ui_state.is_offroad() and self._record_flexray_toggle.action_item.get_state(),
     )
+
     self._scroller = Scroller([
       self._adb_toggle,
       self._ssh_toggle,
@@ -110,6 +126,8 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
       self._ui_debug_toggle,
+      self._record_flexray_toggle,
+      self._show_flexray_status_toggle,
       self._skip_flexray_source5_toggle,
     ], line_separator=True, spacing=0)
 
@@ -159,6 +177,8 @@ class DeveloperLayout(Widget):
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
+      ("FlexrayLoggingEnabled", self._record_flexray_toggle),
+      ("FlexrayShowStatus", self._show_flexray_status_toggle),
       ("FlexraySkipSource5Recording", self._skip_flexray_source5_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))

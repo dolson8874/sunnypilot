@@ -214,9 +214,9 @@ This branch records physical CAN through pandad and loggerd. The Defender uses C
 
 ### FlexRay logging on C3
 
-**Record FlexRay Data** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.
+In **Settings → Developer**, **Record FlexRay Data** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.
 
-**Show FlexRay Receive Status** defaults to off and can be enabled separately. It shows frames per second for sources 4 and 6. To omit source 5, set **Skip FlexRay source 5 recording** in Developer settings while offroad. The setting takes effect the next time capture starts. For the optional physical CAN `0x1FA` diagnostics, `FlexrayDiagnosticBus=-1` keeps observation disabled until a Panda bus is selected.
+Enable recording to adjust **Show FlexRay Receive Status** and **Skip FlexRay source 5 recording**. The receive indicator defaults to on and shows frames per second for sources 4 and 6. Skipping source 5 defaults to off and can be changed while offroad. It takes effect the next time capture starts. For the optional physical CAN `0x1FA` diagnostics, `FlexrayDiagnosticBus=-1` keeps observation disabled until a Panda bus is selected.
 
 Bench validation should confirm FTDI discovery, the configured clock, received frames, and the resulting rlog. Check joint USB operation separately when using both an FTDI logger and an external Panda.
 
