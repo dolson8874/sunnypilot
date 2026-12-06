@@ -117,6 +117,13 @@ class DeveloperLayout(Widget):
       enabled=lambda: ui_state.is_offroad() and self._record_flexray_toggle.action_item.get_state(),
     )
 
+    self._lead_markers_toggle = toggle_item(
+      lambda: tr("Defender Lead Markers"),
+      description=lambda: tr("Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."),
+      initial_state=self._params.get_bool("DefenderLeadMarkers"),
+      callback=lambda enabled: self._params.put_bool("DefenderLeadMarkers", enabled, block=True),
+    )
+
     self._scroller = Scroller([
       self._adb_toggle,
       self._ssh_toggle,
@@ -129,6 +136,7 @@ class DeveloperLayout(Widget):
       self._record_flexray_toggle,
       self._show_flexray_status_toggle,
       self._skip_flexray_source5_toggle,
+      self._lead_markers_toggle,
     ], line_separator=True, spacing=0)
 
     # Toggles should be not available to change in onroad state
@@ -180,6 +188,7 @@ class DeveloperLayout(Widget):
       ("FlexrayLoggingEnabled", self._record_flexray_toggle),
       ("FlexrayShowStatus", self._show_flexray_status_toggle),
       ("FlexraySkipSource5Recording", self._skip_flexray_source5_toggle),
+      ("DefenderLeadMarkers", self._lead_markers_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
 

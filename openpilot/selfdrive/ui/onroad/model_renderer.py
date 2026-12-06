@@ -305,6 +305,13 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     indices = np.where(pos_x_array <= path_distance)[0]
     return indices[-1] if indices.size > 0 else 0
 
+  def project_defender_lead(self, distance, lateral):
+    path = self._path.raw_points
+    if not len(path) or not path[0, 0] <= distance <= path[-1, 0]:
+      return None
+    height = np.interp(distance, path[:, 0], path[:, 2]) + self._path_offset_z
+    return self._map_to_screen(distance, -lateral, height)
+
   def _map_to_screen(self, in_x, in_y, in_z):
     """Project a point in car space to screen space"""
     input_pt = np.array([in_x, in_y, in_z])

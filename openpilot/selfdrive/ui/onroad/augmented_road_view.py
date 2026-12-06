@@ -1,6 +1,9 @@
 import numpy as np
 import pyray as rl
 from openpilot.cereal import log
+from openpilot.common.hardware import HARDWARE
+from opendbc.car.landrover.values import CAR
+from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMarkers
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
@@ -55,6 +58,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._content_rect = rl.Rectangle()
 
     self.model_renderer = ModelRenderer()
+    self._lead_markers = DefenderLeadMarkers() if HARDWARE.get_device_type() == "tici" else None
     self._hud_renderer = HudRenderer()
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self.alert_renderer = AlertRenderer()
@@ -64,6 +68,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
     if not ui_state.started:
+      if self._lead_markers is not None:
+        self._lead_markers.stop()
       return
 
     self._switch_stream_if_needed(ui_state.sm)
@@ -93,6 +99,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
+    self._render_defender_leads()
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     self._flexray_status_renderer.render(self._content_rect)
@@ -109,6 +116,25 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # Draw colored border based on driving state
     self._draw_border(rect)
+
+  def _render_defender_leads(self):
+    if self._lead_markers is None:
+      return
+    sm = ui_state.sm
+    cp = sm["carParams"]
+    if (not ui_state.defender_lead_markers or not sm.valid["carParams"] or sm.recv_frame["carParams"] < ui_state.started_frame
+        or cp.carFingerprint != CAR.LANDROVER_DEFENDER_2023):
+      self._lead_markers.stop()
+      return
+    calibration = sm["extrinsicsCalibration"]
+    if (not sm.valid["extrinsicsCalibration"] or calibration.calStatus != CALIBRATED or len(calibration.rpyCalib) != 3
+        or (self.stream_type == WIDE_CAM and len(calibration.wideFromDeviceEuler) != 3)
+        or sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame
+        or sm.recv_frame["modelV2"] < ui_state.started_frame
+        or sm["selfdriveState"].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full)
+        or (self._lane_preference is not None and self._lane_preference.is_open)):
+      return
+    self._lead_markers.draw(self._content_rect, self.model_renderer, sm)
 
   def _update_lane_preference(self, alert: Alert | None) -> None:
     trigger = None
@@ -247,6 +273,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.RESUME)
 
   def hide_event(self):
+    if self._lead_markers is not None:
+      self._lead_markers.stop()
     if gui_app.sunnypilot_ui():
       self._lane_preference.close()
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.PAUSE)

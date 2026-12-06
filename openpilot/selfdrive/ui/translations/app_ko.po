@@ -987,3 +987,15 @@ msgstr "적용 대기"
 
 msgid "Steering unavailable below {}"
 msgstr "{} 미만 조향 지원 불가"
+
+msgid "Defender Lead Markers"
+msgstr "디펜더 앞차 마커"
+
+msgid "Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."
+msgstr "콤마 모델 앞차와 CAN1 레이더 후보의 거리 및 상대속도를 표시합니다."
+
+msgid "Comma"
+msgstr "콤마"
+
+msgid "Radar candidate"
+msgstr "레이더 후보"
