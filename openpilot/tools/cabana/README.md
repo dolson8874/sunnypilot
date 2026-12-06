@@ -532,10 +532,10 @@ recorded without stopping capture. Native logs also record bcdDevice, USB speed
 code, detected FTDI type, endpoint packet size and the selected board profile.
 No separate user-run lsusb command is required before trying the update.
 
-In **Settings → Toggles**, **Show FlexRay Receive Status** is immediately below
-**Record FlexRay Data**. Its persistent default is enabled. The setting is also
-available in the C4 settings layout. Turning the indicator off affects only the
-screen; collection, CAN diagnostics and rlog recording continue unchanged.
+In **Settings → Developer**, **Show FlexRay Receive Status** is immediately below
+**Record FlexRay Data**. The indicator defaults to on and affects only the screen.
+Enable recording to adjust the indicator and **Skip FlexRay source 5 recording**.
+The source 5 option defaults to off and can be changed while offroad for the next capture.
 
 The driving-screen indicator shows:
 

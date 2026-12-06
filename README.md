@@ -112,8 +112,11 @@ they are not published clone targets on GitHub.
 
 ### FlexRay capture
 
-FlexRay logging is **enabled by default**. In **Settings → Toggles → Record FlexRay Data**, switch capture on or off.
+FlexRay logging is **enabled by default**. In **Settings → Developer → Record FlexRay Data**, switch capture on or off.
 The choice is saved across reboots and takes effect without restarting sunnypilot.
+Enable recording to adjust **Show FlexRay Receive Status** and **Skip FlexRay source 5 recording** in the same menu.
+Receive status defaults to on and skipping source 5 defaults to off. Change the source 5 option while offroad.
+It takes effect the next time capture starts.
 Capture runs with loggerd while the device is onroad, including dashcam mode; engagement is not required.
 A connected FTDI/FPGA capture board is required. If unavailable, capture retries every five seconds.
 

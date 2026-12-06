@@ -4,6 +4,7 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, BigParamControl, BigCircleParamControl, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.widgets.ssh_key import SshKeyFetcher
@@ -65,11 +66,28 @@ class DeveloperLayoutMici(NavScroller):
                                    description="Grant SSH access to all public keys in your GitHub settings. Only enter your own username.")
     self._ssh_keys_btn.set_click_callback(ssh_keys_callback)
 
-    self._skip_flexray_source5_toggle = BigParamControl(
-      "skip FlexRay source 5 recording", "FlexraySkipSource5Recording",
-      description="Keep recording sources 4 and 6. Takes effect when capture next starts.",
+    self._flexray_recording_enabled = ui_state.params.get_bool("FlexrayLoggingEnabled")
+    self._record_flexray_toggle = BigParamControl(
+      tr("Record FlexRay Data"), "FlexrayLoggingEnabled", toggle_callback=self._on_flexray_recording_changed,
+      description=tr("Record FlexRay data with the driving logs when the vehicle is on, including dashcam mode. " +
+                     "A connected FlexRay capture board is required. Changes take effect without restarting sunnypilot."),
     )
-    self._scroller.add_widgets([self._skip_flexray_source5_toggle])
+    self._show_flexray_status_toggle = BigParamControl(
+      tr("Show FlexRay Receive Status"), "FlexrayShowStatus",
+      description=tr("Show FlexRay receive status and source 4/6 frame rates on the driving screen. " +
+                     "This only changes the display; data collection and logging are unchanged."),
+    )
+    self._skip_flexray_source5_toggle = BigParamControl(
+      tr("Skip FlexRay source 5 recording"), "FlexraySkipSource5Recording",
+      description=tr("Keep recording sources 4 and 6. Takes effect when capture next starts."),
+    )
+    self._show_flexray_status_toggle.set_enabled(lambda: self._flexray_recording_enabled)
+    self._skip_flexray_source5_toggle.set_enabled(lambda: ui_state.is_offroad() and self._flexray_recording_enabled)
+    self._scroller.add_widgets([
+      self._record_flexray_toggle,
+      self._show_flexray_status_toggle,
+      self._skip_flexray_source5_toggle,
+    ])
 
     # adb, ssh, ssh keys, debug mode, joystick debug mode, longitudinal maneuver mode, ip address
     # ******** Main Scroller ********
@@ -117,9 +135,11 @@ class DeveloperLayoutMici(NavScroller):
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("ShowDebugInfo", self._debug_mode_toggle),
       ("NavigationEnabled", self._navigation_toggle),
+      ("FlexrayLoggingEnabled", self._record_flexray_toggle),
+      ("FlexrayShowStatus", self._show_flexray_status_toggle),
       ("FlexraySkipSource5Recording", self._skip_flexray_source5_toggle),
     )
-    onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle, self._skip_flexray_source5_toggle)
+    onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle)
     release_blocked_toggles = (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle, self._navigation_toggle)
     engaged_blocked_toggles = (self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle)
 
@@ -152,6 +172,7 @@ class DeveloperLayoutMici(NavScroller):
 
   def _update_toggles(self):
     ui_state.update_params()
+    self._flexray_recording_enabled = ui_state.flexray_logging_enabled
 
     # CP gating
     if ui_state.CP is not None:
@@ -173,6 +194,9 @@ class DeveloperLayoutMici(NavScroller):
     # Refresh toggles from params to mirror external changes
     for key, item in self._refresh_toggles:
       item.set_checked(ui_state.params.get_bool(key))
+
+  def _on_flexray_recording_changed(self, enabled: bool):
+    self._flexray_recording_enabled = enabled
 
   def _on_joystick_debug_mode(self, state: bool):
     ui_state.params.put_bool("JoystickDebugMode", state, block=True)
