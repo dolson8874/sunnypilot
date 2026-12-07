@@ -1,8 +1,12 @@
+import time
+
+from openpilot.common.hardware import HARDWARE
 from openpilot.common.params import Params
+from openpilot.selfdrive.pandad.pandad import TICI_RED_PANDA_UPDATE_WINDOW, tici_uses_external_red_panda
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import toggle_item
+from openpilot.system.ui.widgets.list_view import button_item, toggle_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
 from openpilot.system.ui.lib.application import gui_app
@@ -94,6 +98,14 @@ class DeveloperLayout(Widget):
     )
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
+    self._red_panda_update = button_item(
+      lambda: tr("Red Panda Firmware"),
+      lambda: tr("PREPARE"),
+      callback=self._prepare_red_panda_update,
+      enabled=ui_state.is_offroad,
+    )
+    self._red_panda_update.set_visible(False)
+
     self._scroller = Scroller([
       self._adb_toggle,
       self._ssh_toggle,
@@ -103,6 +115,7 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
       self._ui_debug_toggle,
+      self._red_panda_update,
     ], line_separator=True, spacing=0)
 
     # Toggles should be not available to change in onroad state
@@ -118,6 +131,7 @@ class DeveloperLayout(Widget):
 
   def _update_toggles(self):
     ui_state.update_params()
+    self._red_panda_update.set_visible(HARDWARE.get_device_type() == "tici" and tici_uses_external_red_panda(self._params))
 
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
@@ -153,6 +167,17 @@ class DeveloperLayout(Widget):
       ("ShowDebugInfo", self._ui_debug_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
+
+  def _prepare_red_panda_update(self):
+    def confirm(result: DialogResult):
+      if result == DialogResult.CONFIRM and ui_state.is_offroad() and tici_uses_external_red_panda(self._params):
+        self._params.put("TiciRedPandaUpdateUntil", int(time.monotonic()) + TICI_RED_PANDA_UPDATE_WINDOW, block=True)
+
+    gui_app.push_widget(ConfirmDialog(
+      tr("Disconnect the Red Panda from vehicle CAN. Keep USB connected or plug it in within five minutes."),
+      tr("Prepare Update"),
+      callback=confirm,
+    ))
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state, block=True)

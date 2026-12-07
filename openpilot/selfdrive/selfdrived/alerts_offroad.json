@@ -79,6 +79,10 @@
     "severity": 1,
     "_comment": "Set extra field to the current branch name."
   },
+  "Offroad_TiciRedPanda": {
+    "text": "Red Panda: %1",
+    "severity": 0
+  },
   "Offroad_Pairing": {
     "text": "Finish setup. Pair your device with comma connect to view recent drives and bookmarked routes.",
     "severity": -2,

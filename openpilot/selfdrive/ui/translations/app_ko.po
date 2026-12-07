@@ -919,3 +919,19 @@ msgstr "적용 대기"
 
 msgid "Steering unavailable below {}"
 msgstr "{} 미만 조향 지원 불가"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Red Panda Firmware"
+msgstr "레드 판다 펌웨어"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "PREPARE"
+msgstr "준비"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Prepare Update"
+msgstr "업데이트 준비"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Disconnect the Red Panda from vehicle CAN. Keep USB connected or plug it in within five minutes."
+msgstr "레드 판다에서 차량 CAN을 분리하세요. USB는 그대로 두거나 5분 이내에 연결하세요."
