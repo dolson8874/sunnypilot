@@ -21,6 +21,11 @@ from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 COMMA_COLOR = rl.Color(100, 185, 255, 255)
 RADAR_COLOR = rl.Color(255, 163, 63, 255)
 DISPLAY_INTERVAL = 0.2
+MARKER_HALF_WIDTH = 13
+MARKER_HALF_HEIGHT = 7
+MARKER_OUTLINE = 9.
+MARKER_STROKE = 5.
+MARKER_MARGIN = MARKER_HALF_WIDTH + MARKER_OUTLINE / 2 + 2
 
 
 class DefenderLeadMarkers:
@@ -88,8 +93,8 @@ class DefenderLeadMarkers:
       if target is None or not 0 <= now_ns - target.time_ns <= SCAN_TIMEOUT_NS:
         continue
       point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral)
-      if (point is not None and rect.x + 12 <= point[0] <= rect.x + rect.width - 12
-          and rect.y + 12 <= point[1] <= rect.y + rect.height - 12):
+      if (point is not None and rect.x + MARKER_MARGIN <= point[0] <= rect.x + rect.width - MARKER_MARGIN
+          and rect.y + MARKER_MARGIN <= point[1] <= rect.y + rect.height - MARKER_MARGIN):
         points.append((point, (color, f'{name}  {target.distance:.0f} m  {target.speed:+.1f} m/s')))
     if paired and len(points) == 2 and math.dist(points[0][0], points[1][0]) < 40.:
       self._draw_marker(rect, points[0][0], [points[0][1], points[1][1]])
@@ -100,14 +105,16 @@ class DefenderLeadMarkers:
   @staticmethod
   def _draw_marker(rect, point, labels, below=False):
     x, y = point
-    font = font_fallback(gui_app.font(FontWeight.MEDIUM))
+    font = font_fallback(gui_app.font(FontWeight.BOLD))
     size = 29
-    left, tip, right = rl.Vector2(x - 9, y - 5), rl.Vector2(x, y + 5), rl.Vector2(x + 9, y - 5)
-    rl.draw_line_ex(left, tip, 6., rl.BLACK)
-    rl.draw_line_ex(tip, right, 6., rl.BLACK)
-    rl.draw_line_ex(left, tip, 3., labels[0][0])
-    rl.draw_line_ex(tip, right, 3., labels[-1][0])
-    top = y + 12 if below else y - len(labels) * (size + 2) - 14
+    left = rl.Vector2(x - MARKER_HALF_WIDTH, y - MARKER_HALF_HEIGHT)
+    tip = rl.Vector2(x, y + MARKER_HALF_HEIGHT)
+    right = rl.Vector2(x + MARKER_HALF_WIDTH, y - MARKER_HALF_HEIGHT)
+    rl.draw_line_ex(left, tip, MARKER_OUTLINE, rl.BLACK)
+    rl.draw_line_ex(tip, right, MARKER_OUTLINE, rl.BLACK)
+    rl.draw_line_ex(left, tip, MARKER_STROKE, labels[0][0])
+    rl.draw_line_ex(tip, right, MARKER_STROKE, labels[-1][0])
+    top = y + MARKER_MARGIN if below else y - len(labels) * (size + 2) - MARKER_MARGIN
     top = min(max(top, rect.y + 4), rect.y + rect.height - len(labels) * (size + 2) - 4)
     for i, (label_color, label) in enumerate(labels):
       width = measure_text_cached(font, label, size).x
