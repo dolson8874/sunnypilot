@@ -1,6 +1,10 @@
 import math
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pyray as rl
+
+from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
 from openpilot.selfdrive.ui.onroad.defender_radar import RadarMarkerScans, Target, model_target, select_radar_target
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
@@ -87,3 +91,71 @@ def test_radar_candidates_require_consecutive_can1_scans():
   assert stable_targets()
   scans.update(stamp + 6 * PERIOD, frames(10))
   assert stable_targets() == ()  # A distance without a matching occupied slot index is ignored.
+
+
+def test_filled_marker_uses_projected_tip_and_split_colors(monkeypatch):
+  draw_triangle = Mock()
+  monkeypatch.setattr(rl, "draw_triangle", draw_triangle)
+
+  markers.DefenderLeadMarkers._draw_marker((100., 90.), markers.COMMA_COLOR, markers.RADAR_COLOR)
+
+  outline, left, right = [call.args for call in draw_triangle.call_args_list]
+  assert outline[1].x == 100. and outline[1].y == 90.
+  assert outline[3] == rl.BLACK
+  assert left[3] == markers.COMMA_COLOR
+  assert right[3] == markers.RADAR_COLOR
+  assert left[2].x == right[0].x == 100.
+
+
+def test_close_unpaired_leads_keep_both_projected_tips(monkeypatch):
+  widget = markers.DefenderLeadMarkers()
+  draw_marker = Mock()
+  monkeypatch.setattr(widget, "_draw_marker", draw_marker)
+
+  rect = rl.Rectangle(0., 0., 300., 240.)
+  points = ((100., 90.), (104., 93.))
+  occupied = widget._draw_leads(rect, *points, paired=False)
+  model, radar = draw_marker.call_args_list
+
+  assert len(occupied) == 2
+  assert model.args == (points[0], markers.COMMA_COLOR, markers.COMMA_COLOR)
+  assert radar.args == (points[1], markers.RADAR_COLOR, markers.RADAR_COLOR)
+  assert model.kwargs["top_offset"] < 0. < radar.kwargs["top_offset"]
+  assert all(rect.x <= bounds.x <= bounds.x + bounds.width <= rect.x + rect.width for bounds in occupied)
+
+
+def test_surrounding_marker_remains_when_numeric_label_does_not_fit(monkeypatch):
+  widget = markers.DefenderLeadMarkers()
+  widget._surrounding = (Target(START, 35., 3., -2., slot=7),)
+  draw_marker, draw_text = Mock(), Mock()
+  monkeypatch.setattr(widget, "_draw_marker", draw_marker)
+  monkeypatch.setattr(rl, "draw_text_ex", draw_text)
+  monkeypatch.setattr(markers.gui_app, "font", Mock())
+  monkeypatch.setattr(markers, "font_fallback", lambda font: font)
+  monkeypatch.setattr(markers, "measure_text_cached", lambda *args: rl.Vector2(500., 24.))
+  renderer = SimpleNamespace(project_defender_lead=lambda *args: (200., 200.))
+
+  widget._draw_surrounding(START, rl.Rectangle(0., 0., 420., 350.), renderer, [], None)
+
+  draw_marker.assert_called_once_with((200., 200.), markers.SURROUNDING_COLOR, markers.SURROUNDING_COLOR, markers.SURROUNDING_MARKER_SIZE)
+  draw_text.assert_not_called()
+
+
+def test_readout_prioritizes_large_numeric_values(monkeypatch):
+  widget = markers.DefenderLeadMarkers()
+  draw_text = Mock()
+  monkeypatch.setattr(rl, "draw_rectangle_rounded", Mock())
+  monkeypatch.setattr(rl, "draw_text_ex", draw_text)
+  monkeypatch.setattr(markers.gui_app, "font", Mock())
+  monkeypatch.setattr(markers, "font_fallback", lambda font: font)
+  monkeypatch.setattr(markers, "tr", lambda text: text)
+  monkeypatch.setattr(markers, "measure_text_cached", lambda font, text, size: rl.Vector2(.42 * len(text) * size, size))
+
+  bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
+  widget._draw_readout(bounds, Target(START, 100., 0., -8.4), Target(START, 19., 0., 1.2))
+
+  model_name, model_value, radar_name, radar_value = [call.args for call in draw_text.call_args_list]
+  assert model_value[1] == "100 m  -8.4 m/s"
+  assert radar_value[1] == "19 m  +1.2 m/s"
+  assert model_value[3] == radar_value[3] == markers.READOUT_VALUE_SIZE
+  assert model_name[3] < model_value[3] and radar_name[3] < radar_value[3]

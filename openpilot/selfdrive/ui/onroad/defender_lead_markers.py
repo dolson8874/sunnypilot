@@ -18,17 +18,15 @@ from opendbc.car.landrover.radar_dbc import RADAR_BUS
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
-COMMA_COLOR = rl.Color(100, 185, 255, 255)
+COMMA_COLOR = rl.Color(92, 235, 127, 255)
 RADAR_COLOR = rl.Color(255, 78, 78, 255)
 SURROUNDING_COLOR = rl.Color(255, 163, 63, 255)
 MAX_SURROUNDING_MARKERS = 4
 DISPLAY_INTERVAL = 0.2
-MARKER_HALF_WIDTH = 13
-MARKER_HALF_HEIGHT = 7
-MARKER_OUTLINE = 9.
-MARKER_STROKE = 5.
-MARKER_MARGIN = MARKER_HALF_WIDTH + MARKER_OUTLINE / 2 + 2
-MARKER_MIN_SEPARATION = 2 * MARKER_MARGIN
+LEAD_MARKER_SIZE = (42., 32.)
+SURROUNDING_MARKER_SIZE = (34., 26.)
+MARKER_OUTLINE = 3.
+READOUT_VALUE_SIZE = 38.
 
 
 class DefenderLeadMarkers:
@@ -98,7 +96,7 @@ class DefenderLeadMarkers:
     vision, radar, paired = self._markers
     vision_point = self._project(vision, now_ns, rect, renderer)
     radar_point = self._project(radar, now_ns, rect, renderer)
-    occupied = [point for point in (vision_point, radar_point) if point is not None]
+    occupied = self._draw_leads(rect, vision_point, radar_point, paired)
     readout_bounds = self._readout_bounds(rect) if occupied else None
 
     if show_surrounding:
@@ -108,14 +106,6 @@ class DefenderLeadMarkers:
     else:
       self._surrounding = ()
 
-    if paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.:
-      self._draw_marker(vision_point, COMMA_COLOR, RADAR_COLOR)
-    else:
-      if vision_point is not None:
-        self._draw_marker(vision_point, COMMA_COLOR, COMMA_COLOR)
-      if radar_point is not None:
-        self._draw_marker(radar_point, RADAR_COLOR, RADAR_COLOR)
-
     if readout_bounds is not None:
       self._draw_readout(readout_bounds, vision if vision_point is not None else None, radar if radar_point is not None else None)
 
@@ -123,61 +113,101 @@ class DefenderLeadMarkers:
   def _is_fresh(time_ns, now_ns):
     return 0 <= now_ns - time_ns <= SCAN_TIMEOUT_NS
 
+  @staticmethod
+  def _marker_bounds(point, size, top_offset=0.):
+    x, y = point
+    width, height = size
+    left = min(x, x + top_offset - width / 2)
+    right = max(x, x + top_offset + width / 2)
+    return rl.Rectangle(left, y - height, right - left, height)
+
   @classmethod
-  def _project(cls, target, now_ns, rect, renderer):
+  def _project(cls, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE):
     if target is None or not cls._is_fresh(target.time_ns, now_ns):
       return None
     point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral)
-    if (point is not None and rect.x + MARKER_MARGIN <= point[0] <= rect.x + rect.width - MARKER_MARGIN
-        and rect.y + MARKER_MARGIN <= point[1] <= rect.y + rect.height - MARKER_MARGIN):
+    if point is None:
+      return None
+    bounds = cls._marker_bounds(point, size)
+    if (rect.x + 2. <= bounds.x and bounds.x + bounds.width <= rect.x + rect.width - 2.
+        and rect.y + 2. <= bounds.y and bounds.y + bounds.height <= rect.y + rect.height - 2.):
       return point
     return None
+
+  def _draw_leads(self, rect, vision_point, radar_point, paired):
+    if paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.:
+      self._draw_marker(vision_point, COMMA_COLOR, RADAR_COLOR)
+      return [self._marker_bounds(vision_point, LEAD_MARKER_SIZE)]
+
+    leads = [(point, color) for point, color in ((vision_point, COMMA_COLOR), (radar_point, RADAR_COLOR)) if point is not None]
+    offsets = [0.] * len(leads)
+    if len(leads) == 2 and rl.check_collision_recs(*(self._marker_bounds(point, LEAD_MARKER_SIZE) for point, _ in leads)):
+      leads.sort(key=lambda lead: lead[0][0])
+      half_width = LEAD_MARKER_SIZE[0] / 2
+      # Place the two triangle bodies next to each other without moving either tip.
+      left_limit = rect.x + half_width + 2.
+      right_limit = rect.x + rect.width - half_width - 2.
+      left_x, right_x = leads[0][0][0], leads[1][0][0]
+      center = (left_x + right_x) / 2
+      left_center = max(left_limit, min(center - half_width - 2., right_limit - LEAD_MARKER_SIZE[0] - 4.))
+      right_center = left_center + LEAD_MARKER_SIZE[0] + 4.
+      offsets = [left_center - left_x, right_center - right_x]
+
+    occupied = []
+    for (point, color), offset in zip(leads, offsets, strict=True):
+      self._draw_marker(point, color, color, top_offset=offset)
+      occupied.append(self._marker_bounds(point, LEAD_MARKER_SIZE, offset))
+    return occupied
 
   @classmethod
   def _visible_surrounding(cls, targets, radar, occupied, now_ns, rect, renderer):
     available = (target for target in targets if target.stable and (radar is None or target.slot != radar.slot))
     visible = []
-    anchors = list(occupied)
+    reserved = list(occupied)
     for target in sorted(available, key=lambda t: t.distance):
-      point = cls._project(target, now_ns, rect, renderer)
-      if point is not None and all(math.dist(point, other) >= MARKER_MIN_SEPARATION for other in anchors):
+      point = cls._project(target, now_ns, rect, renderer, SURROUNDING_MARKER_SIZE)
+      if point is None:
+        continue
+      bounds = cls._marker_bounds(point, SURROUNDING_MARKER_SIZE)
+      if not any(rl.check_collision_recs(bounds, other) for other in reserved):
         visible.append(target)
-        anchors.append(point)
+        reserved.append(bounds)
         if len(visible) == MAX_SURROUNDING_MARKERS:
           break
     return tuple(visible)
 
   def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds):
+    reserved = list(occupied)
+    if readout_bounds is not None:
+      reserved.append(readout_bounds)
+
     markers = []
     for target in self._surrounding:
-      point = self._project(target, now_ns, rect, renderer)
-      if point is None or any(math.dist(point, other) < MARKER_MIN_SEPARATION for other in occupied):
+      point = self._project(target, now_ns, rect, renderer, SURROUNDING_MARKER_SIZE)
+      if point is None:
         continue
-      mark = rl.Rectangle(point[0] - MARKER_MARGIN, point[1] - MARKER_MARGIN, 2 * MARKER_MARGIN, 2 * MARKER_MARGIN)
-      if readout_bounds is not None and rl.check_collision_recs(mark, readout_bounds):
+      bounds = self._marker_bounds(point, SURROUNDING_MARKER_SIZE)
+      if any(rl.check_collision_recs(bounds, other) for other in reserved):
         continue
-      markers.append((target, point))
-      occupied.append(point)
+      self._draw_marker(point, SURROUNDING_COLOR, SURROUNDING_COLOR, SURROUNDING_MARKER_SIZE)
+      markers.append((target, bounds))
+      reserved.append(bounds)
 
     if not markers:
       return
-    reserved = [rl.Rectangle(x - MARKER_MARGIN, y - MARKER_MARGIN, 2 * MARKER_MARGIN, 2 * MARKER_MARGIN) for x, y in occupied]
-    if readout_bounds is not None:
-      reserved.append(readout_bounds)
     font = font_fallback(gui_app.font(FontWeight.BOLD))
     size = 24.
-    for target, (x, y) in markers:
+    for target, bounds in markers:
       label = self._format_target(target)
       text_size = measure_text_cached(font, label, size)
-      for left in (x + MARKER_MARGIN + 4., x - MARKER_MARGIN - 4. - text_size.x):
-        top = y - text_size.y / 2
+      top = bounds.y + (bounds.height - text_size.y) / 2
+      for left in (bounds.x + bounds.width + 6., bounds.x - 6. - text_size.x):
         if (left < rect.x + 4. or left + text_size.x > rect.x + rect.width - 4.
             or top < rect.y + 4. or top + text_size.y > rect.y + rect.height - 4.):
           continue
         text_bounds = rl.Rectangle(left - 2., top - 2., text_size.x + 4., text_size.y + 4.)
-        if any(rl.check_collision_recs(text_bounds, bounds) for bounds in reserved):
+        if any(rl.check_collision_recs(text_bounds, other) for other in reserved):
           continue
-        self._draw_marker((x, y), SURROUNDING_COLOR, SURROUNDING_COLOR)
         rl.draw_text_ex(font, label, rl.Vector2(left + 2., top + 2.), size, 0, rl.BLACK)
         rl.draw_text_ex(font, label, rl.Vector2(left, top), size, 0, SURROUNDING_COLOR)
         reserved.append(text_bounds)
@@ -188,34 +218,59 @@ class DefenderLeadMarkers:
     return '—' if target is None else f'{target.distance:.0f} m  {target.speed:+.1f} m/s'
 
   @staticmethod
-  def _draw_marker(point, left_color, right_color):
+  def _draw_marker(point, left_color, right_color, size=LEAD_MARKER_SIZE, top_offset=0.):
     x, y = point
-    left = rl.Vector2(x - MARKER_HALF_WIDTH, y - MARKER_HALF_HEIGHT)
-    tip = rl.Vector2(x, y + MARKER_HALF_HEIGHT)
-    right = rl.Vector2(x + MARKER_HALF_WIDTH, y - MARKER_HALF_HEIGHT)
-    rl.draw_line_ex(left, tip, MARKER_OUTLINE, rl.BLACK)
-    rl.draw_line_ex(tip, right, MARKER_OUTLINE, rl.BLACK)
-    rl.draw_line_ex(left, tip, MARKER_STROKE, left_color)
-    rl.draw_line_ex(tip, right, MARKER_STROKE, right_color)
+    width, height = size
+    top_x = x + top_offset
+    top_y = y - height
+    half_width = width / 2
+    left = rl.Vector2(top_x - half_width, top_y)
+    right = rl.Vector2(top_x + half_width, top_y)
+    rl.draw_triangle(left, rl.Vector2(x, y), right, rl.BLACK)
+
+    inset = MARKER_OUTLINE / height
+    inner_y = top_y + MARKER_OUTLINE
+    inner_left = rl.Vector2(left.x + (x - left.x) * inset + MARKER_OUTLINE, inner_y)
+    inner_right = rl.Vector2(right.x + (x - right.x) * inset - MARKER_OUTLINE, inner_y)
+    inner_tip = rl.Vector2(x + 1.7 * inset * top_offset, y - 1.7 * MARKER_OUTLINE)
+    if left_color == right_color:
+      rl.draw_triangle(inner_left, inner_tip, inner_right, left_color)
+    else:
+      middle = rl.Vector2((inner_left.x + inner_right.x) / 2, inner_y)
+      rl.draw_triangle(inner_left, inner_tip, middle, left_color)
+      rl.draw_triangle(middle, inner_tip, inner_right, right_color)
 
   @staticmethod
   def _readout_bounds(rect):
-    width, height = 376., 84.
-    # The cruise and next-speed signs occupy the upper left and the speedometer is centered.
+    width, height = 464., 112.
+    # Keep the readout below the speed signs and left of the current speed.
     x = max(rect.width * .24, 500.)
     y = max(rect.height * .30, 275.)
-    if x + width > rect.width * .47:
+    limit = rect.width * .47
+    if limit - x < 400.:
       x, y = 60., max(rect.height * .40, 435.)
-    if x + width > rect.width * .47 or y + height > rect.height * .62:
+    width = min(width, limit - x)
+    if width < 376. or y + height > rect.height * .62:
       return None
     return rl.Rectangle(rect.x + x, rect.y + y, width, height)
 
   @classmethod
   def _draw_readout(cls, bounds, vision, radar):
     font = font_fallback(gui_app.font(FontWeight.BOLD))
-    rl.draw_rectangle_rounded(bounds, .24, 8, rl.Color(0, 0, 0, 150))
+    rl.draw_rectangle_rounded(bounds, .24, 8, rl.Color(0, 0, 0, 174))
+    padding = 14.
+    name_width = .32 * bounds.width
+    value_left = bounds.x + padding + name_width + 10.
+    value_width = bounds.x + bounds.width - padding - value_left
     for i, (name, target, color) in enumerate(((tr('Comma'), vision, COMMA_COLOR), (tr('Radar candidate'), radar, RADAR_COLOR))):
-      label = f'{name}  {cls._format_target(target)}'
-      width = measure_text_cached(font, label, 29.).x
-      size = min(29., 29. * (bounds.width - 28.) / max(width, 1.))
-      rl.draw_text_ex(font, label, rl.Vector2(bounds.x + 14., bounds.y + 10. + i * 35.), size, 0, color)
+      value = cls._format_target(target)
+      center_y = bounds.y + bounds.height * (.25 + i * .5)
+      for text, x, max_width, size, right_aligned in (
+        (name, bounds.x + padding, name_width, 26., False),
+        (value, value_left, value_width, READOUT_VALUE_SIZE, True),
+      ):
+        text_width = measure_text_cached(font, text, size).x
+        size *= min(1., max_width / max(text_width, 1.))
+        text_size = measure_text_cached(font, text, size)
+        left = x + max_width - text_size.x if right_aligned else x
+        rl.draw_text_ex(font, text, rl.Vector2(left, center_y - text_size.y / 2), size, 0, color)
