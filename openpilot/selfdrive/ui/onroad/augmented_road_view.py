@@ -134,7 +134,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         or sm["selfdriveState"].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full)
         or (self._lane_preference is not None and self._lane_preference.is_open)):
       return
-    self._lead_markers.draw(self._content_rect, self.model_renderer, sm)
+    self._lead_markers.draw(self._content_rect, self.model_renderer, sm, ui_state.defender_surrounding_radar_markers)
 
   def _update_lane_preference(self, alert: Alert | None) -> None:
     trigger = None

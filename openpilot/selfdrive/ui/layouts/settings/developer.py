@@ -124,6 +124,14 @@ class DeveloperLayout(Widget):
       callback=lambda enabled: self._params.put_bool("DefenderLeadMarkers", enabled, block=True),
     )
 
+    self._surrounding_markers_toggle = toggle_item(
+      lambda: tr("Defender Surrounding Radar Markers"),
+      description=lambda: tr("Show up to four other radar candidates in orange on the driving screen."),
+      initial_state=self._params.get_bool("DefenderSurroundingRadarMarkers"),
+      callback=lambda enabled: self._params.put_bool("DefenderSurroundingRadarMarkers", enabled, block=True),
+      enabled=self._lead_markers_toggle.action_item.get_state,
+    )
+
     self._scroller = Scroller([
       self._adb_toggle,
       self._ssh_toggle,
@@ -137,6 +145,7 @@ class DeveloperLayout(Widget):
       self._show_flexray_status_toggle,
       self._skip_flexray_source5_toggle,
       self._lead_markers_toggle,
+      self._surrounding_markers_toggle,
     ], line_separator=True, spacing=0)
 
     # Toggles should be not available to change in onroad state
@@ -189,6 +198,7 @@ class DeveloperLayout(Widget):
       ("FlexrayShowStatus", self._show_flexray_status_toggle),
       ("FlexraySkipSource5Recording", self._skip_flexray_source5_toggle),
       ("DefenderLeadMarkers", self._lead_markers_toggle),
+      ("DefenderSurroundingRadarMarkers", self._surrounding_markers_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
 

@@ -999,3 +999,9 @@ msgstr "콤마"
 
 msgid "Radar candidate"
 msgstr "레이더 후보"
+
+msgid "Defender Surrounding Radar Markers"
+msgstr "디펜더 주변 레이더 마커"
+
+msgid "Show up to four other radar candidates in orange on the driving screen."
+msgstr "주행 화면에 다른 레이더 후보를 주황색으로 최대 네 개 표시합니다."

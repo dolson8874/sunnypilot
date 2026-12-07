@@ -65,14 +65,14 @@ def test_radar_candidates_require_consecutive_can1_scans():
   scans.update(START + PERIOD, frames(15))
   assert stable_targets() == ()
   scans.update(START + 2 * PERIOD, frames(0, distance=45))
-  assert stable_targets() == (Target(START + PERIOD, 30., 1., -2.),)
+  assert stable_targets() == (Target(START + PERIOD, 30., 1., -2., slot=4),)
   scans.update(START + 3 * PERIOD, frames(1, source=0))
   scans.update(START + 4 * PERIOD, frames(1))
   assert stable_targets() == ()  # The slot jumped from 30 to 45 meters.
   scans.update(START + 5 * PERIOD, frames(2))
   assert stable_targets() == ()  # 45 to 30 meters also starts a new observation.
   scans.update(START + 6 * PERIOD, frames(3))
-  assert stable_targets() == (Target(START + 5 * PERIOD, 30., 1., -2.),)
+  assert stable_targets() == (Target(START + 5 * PERIOD, 30., 1., -2., slot=4),)
   scans.update(START + 6 * PERIOD + SCAN_TIMEOUT_NS + 1, frames(4))
   assert stable_targets() == ()
   stamp = START + 6 * PERIOD + SCAN_TIMEOUT_NS + 1

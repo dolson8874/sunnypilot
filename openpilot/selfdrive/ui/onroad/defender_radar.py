@@ -18,6 +18,7 @@ class Target(NamedTuple):
   lateral: float  # Left positive
   speed: float
   stable: bool = True
+  slot: int | None = None
 
 
 def model_target(model, time_ns):
@@ -109,7 +110,7 @@ class RadarMarkerScans:
       classification, restarted = slot_state
       signal = self.decoder.layout.messages[address].sigs['LATERAL_EST_M']
       lateral = estimate.lateral_raw * signal.factor + signal.offset
-      target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps)
+      target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps, slot=slot)
       targets[slot] = (target, None if restarted else classification)
 
     observations = []

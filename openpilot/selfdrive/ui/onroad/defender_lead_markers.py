@@ -19,13 +19,16 @@ from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
 COMMA_COLOR = rl.Color(100, 185, 255, 255)
-RADAR_COLOR = rl.Color(255, 163, 63, 255)
+RADAR_COLOR = rl.Color(255, 78, 78, 255)
+SURROUNDING_COLOR = rl.Color(255, 163, 63, 255)
+MAX_SURROUNDING_MARKERS = 4
 DISPLAY_INTERVAL = 0.2
 MARKER_HALF_WIDTH = 13
 MARKER_HALF_HEIGHT = 7
 MARKER_OUTLINE = 9.
 MARKER_STROKE = 5.
 MARKER_MARGIN = MARKER_HALF_WIDTH + MARKER_OUTLINE / 2 + 2
+MARKER_MIN_SEPARATION = 2 * MARKER_MARGIN
 
 
 class DefenderLeadMarkers:
@@ -36,11 +39,13 @@ class DefenderLeadMarkers:
     self._enabled = False
     self._next_update = 0.
     self._markers = ()
+    self._surrounding = ()
 
   def stop(self):
     self._enabled = False
     self._stop.set()
     self._markers = ()
+    self._surrounding = ()
     self._next_update = 0.
 
   def _run(self):
@@ -69,56 +74,115 @@ class DefenderLeadMarkers:
     self._thread = threading.Thread(target=self._run, name='defender_radar_markers', daemon=True)
     self._thread.start()
 
-  def draw(self, rect, renderer, sm):
+  def draw(self, rect, renderer, sm, show_surrounding=False):
     self._start()
     now_ns = time.monotonic_ns()
     now = now_ns / 1e9
     model = sm['modelV2']
     model_time = model.timestampEof or sm.logMonoTime['modelV2']
-    if not sm.valid['modelV2'] or not 0 <= now_ns - model_time <= SCAN_TIMEOUT_NS:
+    if not sm.valid['modelV2'] or not self._is_fresh(model_time, now_ns):
       self._markers = ()
+      self._surrounding = ()
       self._next_update = 0.
       return
-    expired = any(target is not None and now_ns - target.time_ns > SCAN_TIMEOUT_NS for target in self._markers[:2])
-    if now >= self._next_update or expired:
+
+    expired = any(target is not None and not self._is_fresh(target.time_ns, now_ns) for target in self._markers[:2])
+    refresh = now >= self._next_update or expired
+    if refresh:
+      targets = self._targets
       vision = model_target(model, model_time)
-      radar, paired = select_radar_target(self._targets, vision, model.position.x, model.position.y, now_ns)
+      radar, paired = select_radar_target(targets, vision, model.position.x, model.position.y, now_ns)
       self._markers = (vision, radar, paired)
       self._next_update = now + DISPLAY_INTERVAL
-    if not self._markers:
-      return
+
     vision, radar, paired = self._markers
-    points = []
-    for target, color, name in ((vision, COMMA_COLOR, tr('Comma')), (radar, RADAR_COLOR, tr('Radar candidate'))):
-      if target is None or not 0 <= now_ns - target.time_ns <= SCAN_TIMEOUT_NS:
-        continue
-      point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral)
-      if (point is not None and rect.x + MARKER_MARGIN <= point[0] <= rect.x + rect.width - MARKER_MARGIN
-          and rect.y + MARKER_MARGIN <= point[1] <= rect.y + rect.height - MARKER_MARGIN):
-        points.append((point, (color, f'{name}  {target.distance:.0f} m  {target.speed:+.1f} m/s')))
-    if paired and len(points) == 2 and math.dist(points[0][0], points[1][0]) < 40.:
-      self._draw_marker(rect, points[0][0], [points[0][1], points[1][1]])
+    vision_point = self._project(vision, now_ns, rect, renderer)
+    radar_point = self._project(radar, now_ns, rect, renderer)
+    occupied = [point for point in (vision_point, radar_point) if point is not None]
+
+    if show_surrounding:
+      if refresh:
+        self._surrounding = self._visible_surrounding(targets, radar, occupied, now_ns, rect, renderer)
+      for target in self._surrounding:
+        point = self._project(target, now_ns, rect, renderer)
+        if point is not None and all(math.dist(point, other) >= MARKER_MIN_SEPARATION for other in occupied):
+          self._draw_marker(point, SURROUNDING_COLOR, SURROUNDING_COLOR)
+          occupied.append(point)
     else:
-      for index, (point, label) in enumerate(points):
-        self._draw_marker(rect, point, [label], below=index == 1 and math.dist(point, points[0][0]) < 180.)
+      self._surrounding = ()
+
+    if paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.:
+      self._draw_marker(vision_point, COMMA_COLOR, RADAR_COLOR)
+    else:
+      if vision_point is not None:
+        self._draw_marker(vision_point, COMMA_COLOR, COMMA_COLOR)
+      if radar_point is not None:
+        self._draw_marker(radar_point, RADAR_COLOR, RADAR_COLOR)
+
+    if vision_point is not None or radar_point is not None:
+      self._draw_readout(rect, vision if vision_point is not None else None, radar if radar_point is not None else None)
 
   @staticmethod
-  def _draw_marker(rect, point, labels, below=False):
+  def _is_fresh(time_ns, now_ns):
+    return 0 <= now_ns - time_ns <= SCAN_TIMEOUT_NS
+
+  @classmethod
+  def _project(cls, target, now_ns, rect, renderer):
+    if target is None or not cls._is_fresh(target.time_ns, now_ns):
+      return None
+    point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral)
+    if (point is not None and rect.x + MARKER_MARGIN <= point[0] <= rect.x + rect.width - MARKER_MARGIN
+        and rect.y + MARKER_MARGIN <= point[1] <= rect.y + rect.height - MARKER_MARGIN):
+      return point
+    return None
+
+  @classmethod
+  def _visible_surrounding(cls, targets, radar, occupied, now_ns, rect, renderer):
+    available = (target for target in targets if target.stable and (radar is None or target.slot != radar.slot))
+    visible = []
+    anchors = list(occupied)
+    for target in sorted(available, key=lambda t: t.distance):
+      point = cls._project(target, now_ns, rect, renderer)
+      if point is not None and all(math.dist(point, other) >= MARKER_MIN_SEPARATION for other in anchors):
+        visible.append(target)
+        anchors.append(point)
+        if len(visible) == MAX_SURROUNDING_MARKERS:
+          break
+    return tuple(visible)
+
+  @staticmethod
+  def _draw_marker(point, left_color, right_color):
     x, y = point
-    font = font_fallback(gui_app.font(FontWeight.BOLD))
-    size = 29
     left = rl.Vector2(x - MARKER_HALF_WIDTH, y - MARKER_HALF_HEIGHT)
     tip = rl.Vector2(x, y + MARKER_HALF_HEIGHT)
     right = rl.Vector2(x + MARKER_HALF_WIDTH, y - MARKER_HALF_HEIGHT)
     rl.draw_line_ex(left, tip, MARKER_OUTLINE, rl.BLACK)
     rl.draw_line_ex(tip, right, MARKER_OUTLINE, rl.BLACK)
-    rl.draw_line_ex(left, tip, MARKER_STROKE, labels[0][0])
-    rl.draw_line_ex(tip, right, MARKER_STROKE, labels[-1][0])
-    top = y + MARKER_MARGIN if below else y - len(labels) * (size + 2) - MARKER_MARGIN
-    top = min(max(top, rect.y + 4), rect.y + rect.height - len(labels) * (size + 2) - 4)
-    for i, (label_color, label) in enumerate(labels):
-      width = measure_text_cached(font, label, size).x
-      left_x = min(max(x - width / 2, rect.x + 6), rect.x + rect.width - width - 6)
-      text_y = top + i * (size + 2)
-      rl.draw_text_ex(font, label, rl.Vector2(left_x + 2, text_y + 2), size, 0, rl.BLACK)
-      rl.draw_text_ex(font, label, rl.Vector2(left_x, text_y), size, 0, label_color)
+    rl.draw_line_ex(left, tip, MARKER_STROKE, left_color)
+    rl.draw_line_ex(tip, right, MARKER_STROKE, right_color)
+
+  @staticmethod
+  def _readout_bounds(rect):
+    width, height = 376., 84.
+    # The cruise and next-speed signs occupy the upper left and the speedometer is centered.
+    x = max(rect.width * .24, 500.)
+    y = max(rect.height * .30, 275.)
+    if x + width > rect.width * .47:
+      x, y = 60., max(rect.height * .40, 435.)
+    if x + width > rect.width * .47 or y + height > rect.height * .62:
+      return None
+    return rl.Rectangle(rect.x + x, rect.y + y, width, height)
+
+  @classmethod
+  def _draw_readout(cls, rect, vision, radar):
+    bounds = cls._readout_bounds(rect)
+    if bounds is None:
+      return
+    font = font_fallback(gui_app.font(FontWeight.BOLD))
+    rl.draw_rectangle_rounded(bounds, .24, 8, rl.Color(0, 0, 0, 150))
+    for i, (name, target, color) in enumerate(((tr('Comma'), vision, COMMA_COLOR), (tr('Radar candidate'), radar, RADAR_COLOR))):
+      value = '—' if target is None else f'{target.distance:.0f} m  {target.speed:+.1f} m/s'
+      label = f'{name}  {value}'
+      width = measure_text_cached(font, label, 29.).x
+      size = min(29., 29. * (bounds.width - 28.) / max(width, 1.))
+      rl.draw_text_ex(font, label, rl.Vector2(bounds.x + 14., bounds.y + 10. + i * 35.), size, 0, color)
