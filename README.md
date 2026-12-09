@@ -158,11 +158,15 @@ Your continuous love and support are greatly appreciated! Enjoy 🥰
 
 ## Defender LKAS engagement
 
-In **Land Rover**, **Independent LKAS** defaults to **Off**. With MADS and
+In **Land Rover**, **Independent LKAS** defaults to **Off**, including existing installations
+where this new setting has not been saved. Existing UEM On therefore enables the
+new ACC link after restart; turn Independent LKAS On to retain button-only operation. With MADS and
 **Unified Engagement Mode (UEM)** enabled, steering follows a valid stock ACC
 activation. Braking disengages steering; releasing the brake alone does not
 restart it. SET/RES must actually reactivate stock ACC. Explicit LKAS Off,
 communication faults and the existing steering restrictions continue to apply.
+A fresh LKAS Off→On permission is still required after startup or input loss.
+With UEM Off, ACC activation alone cannot start steering.
 
 Turn **Independent LKAS On** to retain LKAS-button-only engagement. This preserves
 your stored UEM and brake settings. When ACC linking is selected, the effective
