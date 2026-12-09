@@ -223,3 +223,12 @@ def test_repeated_button_event_does_not_extend_a_pending_request():
   deadline = policy.pending_until_ns
   step(policy, stream, state(True), now=1_100_000_000, request=True)
   assert policy.pending_until_ns == deadline
+
+
+def test_legacy_recorded_cp_keeps_independent_policy_but_upgrade_uses_default_off():
+  legacy_cp = CarInterface.get_non_essential_params(CAR.LANDROVER_DEFENDER_2023)
+  legacy_policy = LandroverMadsPolicy(legacy_cp)
+  assert legacy_policy.lkas_button_only and not legacy_policy.acc_linked
+  # The user explicitly selected the same default for existing installations.
+  upgraded_cp = config(Settings(MadsUnifiedEngagementMode=True))
+  assert defender_acc_linked(upgraded_cp)
