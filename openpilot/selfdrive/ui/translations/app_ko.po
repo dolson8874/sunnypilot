@@ -1005,3 +1005,45 @@ msgstr "디펜더 주변 레이더 마커"
 
 msgid "Show up to four other radar candidates in orange on the driving screen."
 msgstr "주행 화면에 다른 레이더 후보를 주황색으로 최대 네 개 표시합니다."
+
+msgid "UI Screen Recording"
+msgstr "UI 화면 녹화"
+
+msgid "Save the UI, including markers, locally. The mode persists across reboots. Marker auto records Defender driving with lead markers enabled. Off overrides automatic recording."
+msgstr "마커를 포함한 UI 화면을 기기에 저장합니다. 녹화 모드는 재부팅 후에도 유지됩니다. 마커 자동은 앞차 마커가 켜진 디펜더 주행을 기록하며, 끔을 선택하면 자동 녹화하지 않습니다."
+
+msgid "Off"
+msgstr "끔"
+
+msgid "On"
+msgstr "켬"
+
+msgid "Marker auto"
+msgstr "마커 자동"
+
+msgid "Recording status"
+msgstr "녹화 상태"
+
+msgid "Retry"
+msgstr "재시도"
+
+msgid "Legacy RECORD environment"
+msgstr "RECORD 환경변수 사용 중"
+
+msgid "Waiting for markers"
+msgstr "마커 주행 대기"
+
+msgid "Preparing"
+msgstr "준비 중"
+
+msgid "Recording"
+msgstr "녹화 중"
+
+msgid "Saving"
+msgstr "저장 중"
+
+msgid "Recording error"
+msgstr "녹화 오류"
+
+msgid "Dropped recording frames: {}"
+msgstr "누락된 녹화 프레임: {}"

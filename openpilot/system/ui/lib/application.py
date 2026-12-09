@@ -23,6 +23,7 @@ from openpilot.system.ui.lib.multilang import FONT_FALLBACK_LANGUAGES, TRANSLATI
 from openpilot.common.realtime import Ratekeeper
 
 from openpilot.system.ui.sunnypilot.lib.application import GuiApplicationExt
+from openpilot.system.ui.sunnypilot.lib.screen_recorder import ScreenRecorder, RecordingState
 
 _DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
 FPS_LOG_INTERVAL = 5  # Seconds between logging FPS drops
@@ -242,6 +243,12 @@ class GuiApplication(GuiApplicationExt):
     self._ffmpeg_queue: queue.Queue | None = None
     self._ffmpeg_thread: threading.Thread | None = None
     self._ffmpeg_stop_event: threading.Event | None = None
+    self._live_recorder: ScreenRecorder | None = None
+    self._live_recording_requested = False
+    self._recording_indicator_allowed = True
+    self._live_capture_texture = None
+    self._live_owns_render_texture = False
+    self._slow_captures = 0
     self._textures: dict[str, rl.Texture] = {}
     self._target_fps: int = _DEFAULT_FPS
     self._last_fps_log_time: float = time.monotonic()
@@ -288,6 +295,88 @@ class GuiApplication(GuiApplicationExt):
 
   def request_close(self):
     self._window_close_requested = True
+
+  @property
+  def legacy_recording(self):
+    return RECORD
+
+  @property
+  def screen_recorder(self):
+    return self._live_recorder
+
+  def set_screen_recording(self, enabled, *, show_indicator=True, retry=False):
+    # Called by UI policy/menu code; GL allocation happens at a render boundary.
+    if RECORD:
+      return
+    self._live_recording_requested = bool(enabled)
+    self._recording_indicator_allowed = show_indicator
+    if self._live_recorder is not None:
+      self._live_recorder.request(enabled and self._should_render, retry=retry)
+
+  def _update_screen_recorder(self):
+    if RECORD or (self._live_recorder is None and not self._live_recording_requested):
+      return
+    if self._live_recorder is None:
+      self._live_recorder = ScreenRecorder()
+    recorder = self._live_recorder
+    recorder.request(self._live_recording_requested and self._should_render)
+    recorder.update(self._scaled_width, self._scaled_height)
+    if recorder.accepting_frames:
+      if self._render_texture is None:
+        self._render_texture = rl.load_render_texture(self._scaled_width, self._scaled_height)
+        self._live_owns_render_texture = True
+      if self._live_capture_texture is None:
+        self._live_capture_texture = rl.load_render_texture(recorder.width, recorder.height)
+      if not self._render_texture.id or not self._live_capture_texture.id:
+        recorder.fail('Unable to allocate UI recording texture')
+    else:
+      if self._live_capture_texture is not None:
+        rl.unload_render_texture(self._live_capture_texture)
+        self._live_capture_texture = None
+      if self._live_owns_render_texture:
+        rl.unload_render_texture(self._render_texture)
+        self._render_texture = None
+        self._live_owns_render_texture = False
+
+  def _capture_screen_recording(self):
+    recorder = self._live_recorder
+    if recorder is None or self._live_capture_texture is None:
+      return
+    timestamp = time.monotonic_ns()
+    if not recorder.capture_due(timestamp):
+      return
+    start = time.monotonic()
+    try:
+      rl.begin_texture_mode(self._live_capture_texture)
+      rl.clear_background(rl.BLACK)
+      source = rl.Rectangle(0, 0, self._scaled_width, -self._scaled_height)
+      destination = rl.Rectangle(0, 0, recorder.width, recorder.height)
+      rl.draw_texture_pro(self._render_texture.texture, source, destination, rl.Vector2(0, 0), 0, rl.WHITE)
+      rl.end_texture_mode()
+      image = rl.load_image_from_texture(self._live_capture_texture.texture)
+      try:
+        if not image.data:
+          raise RuntimeError('Unable to read UI recording texture')
+        data = bytes(rl.ffi.buffer(image.data, recorder.width * recorder.height * 4))
+        recorder.submit(timestamp, data)
+      finally:
+        rl.unload_image(image)
+      self._slow_captures = self._slow_captures + 1 if time.monotonic() - start > 1 / self._target_fps else 0
+      if self._slow_captures >= 3:
+        recorder.fail('UI recording capture exceeded the rendering budget')
+    except (OSError, RuntimeError, ValueError):
+      recorder.fail('UI recording capture failed')
+      cloudlog.exception('UI recording capture failed')
+
+  def _draw_recording_indicator(self):
+    recorder = self._live_recorder
+    if recorder is None or not self._recording_indicator_allowed or recorder.status == RecordingState.OFF:
+      return
+    text = 'REC!' if recorder.status == RecordingState.ERROR else 'REC' if recorder.status == RecordingState.RECORDING else 'REC...'
+    left, top = self._width - 170., self._height - 60.
+    rl.draw_rectangle_rounded(rl.Rectangle(left, top, 144., 34.), .3, 8, rl.Color(0, 0, 0, 180))
+    rl.draw_circle(int(left + 16), int(top + 17), 6., rl.RED)
+    rl.draw_text_ex(self.font(FontWeight.BOLD), text, rl.Vector2(left + 30., top + 2.), 24., 0, rl.WHITE)
 
   def init_window(self, title: str, fps: int = _DEFAULT_FPS):
     with self._startup_profile_context():
@@ -586,6 +675,12 @@ class GuiApplication(GuiApplicationExt):
       rl.unload_render_texture(self._render_texture)
       self._render_texture = None
 
+    if self._live_capture_texture is not None:
+      rl.unload_render_texture(self._live_capture_texture)
+      self._live_capture_texture = None
+    if self._live_recorder is not None:
+      self._live_recorder.close()
+
     if self._burn_in_shader:
       rl.unload_shader(self._burn_in_shader)
       self._burn_in_shader = None
@@ -625,6 +720,8 @@ class GuiApplication(GuiApplicationExt):
         if len(self._mouse_events) > 0:
           self._last_mouse_event = self._mouse_events[-1]
 
+        self._update_screen_recorder()
+
         # Skip rendering when screen is off
         if not self._should_render:
           if PC:
@@ -655,6 +752,8 @@ class GuiApplication(GuiApplicationExt):
         frame_time = rl.get_frame_time()
         cpu_time = time.monotonic() - frame_start
         yield True, frame_time, cpu_time
+
+        self._draw_recording_indicator()
 
         if self._scale != 1.0:
           rl.rl_pop_matrix()
@@ -687,6 +786,8 @@ class GuiApplication(GuiApplicationExt):
           self._draw_grid()
 
         rl.end_drawing()
+
+        self._capture_screen_recording()
 
         if RECORD:
           image = rl.load_image_from_texture(self._render_texture.texture)

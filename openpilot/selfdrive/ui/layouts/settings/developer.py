@@ -2,15 +2,20 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import toggle_item
+from openpilot.system.ui.widgets.list_view import toggle_item, multiple_button_item, button_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import DialogResult
+from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode, RecordingState, RECORDING_DIRECTORY
 
 if gui_app.sunnypilot_ui():
   from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp as toggle_item
+  from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp as multiple_button_item
+  from openpilot.system.ui.sunnypilot.widgets.list_view import button_item_sp as button_item
+
+RECORDING_MODES = (RecordingMode.OFF, RecordingMode.ON, RecordingMode.MARKERS)
 
 # Description constants
 DESCRIPTIONS = {
@@ -94,6 +99,23 @@ class DeveloperLayout(Widget):
     )
     self._on_enable_ui_debug(self._params.get_bool("ShowDebugInfo"))
 
+    self._screen_recording_mode = multiple_button_item(
+      lambda: tr('UI Screen Recording'),
+      lambda: tr('Save the UI, including markers, locally. The mode persists across reboots. ' +
+                 'Marker auto records Defender driving with lead markers enabled. Off overrides automatic recording.'),
+      buttons=[lambda: tr('Off'), lambda: tr('On'), lambda: tr('Marker auto')],
+      selected_index=RECORDING_MODES.index(ui_state.ui_recording_mode), button_width=200,
+      callback=lambda index: ui_state.set_ui_recording_mode(RECORDING_MODES[index]),
+    )
+    self._screen_recording_mode.action_item.set_enabled(lambda: not gui_app.legacy_recording)
+    self._screen_recording_status = button_item(
+      lambda: tr('Recording status') + ': ' + self._recording_status_text(), lambda: tr('Retry'),
+      description=self._recording_details, callback=lambda: ui_state.update_screen_recording(retry=True),
+      enabled=lambda: gui_app.screen_recorder is not None and gui_app.screen_recorder.status == RecordingState.ERROR,
+    )
+    for item in (self._screen_recording_mode, self._screen_recording_status):
+      item.set_visible(ui_state.screen_recording_supported)
+
     self._record_flexray_toggle = toggle_item(
       lambda: tr("Record FlexRay Data"),
       description=lambda: tr("Record FlexRay data with the driving logs when the vehicle is on, including dashcam mode. " +
@@ -121,7 +143,7 @@ class DeveloperLayout(Widget):
       lambda: tr("Defender Lead Markers"),
       description=lambda: tr("Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."),
       initial_state=self._params.get_bool("DefenderLeadMarkers"),
-      callback=lambda enabled: self._params.put_bool("DefenderLeadMarkers", enabled, block=True),
+      callback=self._on_lead_markers,
     )
 
     self._surrounding_markers_toggle = toggle_item(
@@ -141,6 +163,8 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
       self._ui_debug_toggle,
+      self._screen_recording_mode,
+      self._screen_recording_status,
       self._record_flexray_toggle,
       self._show_flexray_status_toggle,
       self._skip_flexray_source5_toggle,
@@ -161,6 +185,7 @@ class DeveloperLayout(Widget):
 
   def _update_toggles(self):
     ui_state.update_params()
+    self._screen_recording_mode.action_item.set_selected_button(RECORDING_MODES.index(ui_state.ui_recording_mode))
 
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
@@ -207,6 +232,32 @@ class DeveloperLayout(Widget):
     gui_app.set_show_touches(state)
     gui_app.set_show_fps(state)
     gui_app.set_show_mouse_coords(state)
+
+  def _on_lead_markers(self, enabled):
+    self._params.put_bool('DefenderLeadMarkers', enabled, block=True)
+    ui_state.defender_lead_markers = enabled
+    ui_state.update_screen_recording()
+
+  def _recording_status_text(self):
+    if gui_app.legacy_recording:
+      return tr('Legacy RECORD environment')
+    recorder = gui_app.screen_recorder
+    state = recorder.status if recorder is not None else RecordingState.OFF
+    if state == RecordingState.OFF and ui_state.ui_recording_mode == RecordingMode.MARKERS:
+      return tr('Waiting for markers')
+    return {RecordingState.OFF: tr('Off'), RecordingState.STARTING: tr('Preparing'),
+            RecordingState.RECORDING: tr('Recording'), RecordingState.SAVING: tr('Saving'),
+            RecordingState.ERROR: tr('Recording error')}[state]
+
+  def _recording_details(self):
+    recorder = gui_app.screen_recorder
+    details = str(RECORDING_DIRECTORY)
+    if recorder is not None:
+      details += '\n' + recorder.path
+      if recorder.error:
+        details += '\n' + recorder.error
+      details += '\n' + tr('Dropped recording frames: {}').format(recorder.dropped)
+    return details
 
   def _on_enable_adb(self, state: bool):
     self._params.put_bool("AdbEnabled", state, block=True)

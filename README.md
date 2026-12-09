@@ -222,6 +222,14 @@ On C3, enable **Defender Lead Markers** in **Settings → Developer** to see a f
 
 Radar markers follow each newly verified scan. A vacant or reinitialized slot removes its old marker, and a reused slot needs fresh consecutive observations. Incomplete scans wait for a valid update instead of implying that the target disappeared. Receive loss is monitored separately using three times the largest of the last 16 consecutive scan intervals, capped at 500 ms after scan publication and 500 ms from each target's original CAN receipt. These are display watchdog limits, not a vehicle specification. Model freshness and the original decoder's scan validation remain unchanged. Distance and speed are the last observed values; the display does not enable radar control or change the standard lead outputs.
 
+### Local UI screen recording on C3
+
+In **Settings → Developer → UI Screen Recording**, select **Off**, **On**, or **Marker auto**. The selected mode persists across reboots and changes without restarting the UI. **On** records whenever the screen is rendering, including offroad menus. **Marker auto** is the default and records Defender onroad sessions with **Defender Lead Markers** enabled, including dashcam mode. It does not depend on engagement or whether a lead is currently detected. **Off** overrides automatic recording. The recording status shows preparation, recording, saving or an error; **Retry** retries a failed recording without changing the stored mode.
+
+Recordings include the rendered markers, values and menus and remain local under `/data/media/0/ui_recordings/`. The recorder uses unique files, approximately 1280-pixel width with the original aspect ratio, 15 fps and 2 Mbps H.264. It splits files every 60 seconds, stops at a 2 GiB recording-directory limit or less than 1 GiB free space, and never deletes existing recordings automatically. A `.partial.mp4` file is being written or was interrupted; successful finalization removes `.partial` from its name. Fragmented MP4 limits damage from interruption but does not guarantee recovery after power loss.
+
+The UI does not wait for the recording queue or encoder shutdown. Repeated queue drops, capture overruns, encoder failures or storage errors stop recording and show the reason. The selected mode remains stored. Actual C3 ffmpeg/libx264 support, UI load and simultaneous FlexRay capture must be checked on the device. This feature does not change standard lead outputs or vehicle control. The existing `RECORD=1` development/Clip path keeps its original behavior and disables the menu controls for that run.
+
 Bench validation should confirm FTDI discovery, the configured clock, received frames, and the resulting rlog. Check joint USB operation separately when using both an FTDI logger and an external Panda.
 
 `git submodule update --init --recursive` checks out the exact submodule commits recorded by this branch.
