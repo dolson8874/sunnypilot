@@ -1,6 +1,8 @@
 """Land Rover checks at the host-to-Panda control boundary."""
 
 from opendbc.car import structs
+from opendbc.car.landrover.values import defender_acc_linked
+from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 
 def rr2017_steering_ready(cp, sm, now_ns):
@@ -14,3 +16,10 @@ def rr2017_steering_ready(cp, sm, now_ns):
           panda.safetyParam == config.safetyParam and
           panda.alternativeExperience == cp.alternativeExperience and not panda.safetyRxChecksInvalid and
           not panda.heartbeatLost and panda.controlsAllowedLateral)
+
+
+def defender_steering_ready(cp, sm, now_ns):
+  expected = ALTERNATIVE_EXPERIENCE.ENABLE_MADS | ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE
+  if not defender_acc_linked(cp) or cp.alternativeExperience != expected:
+    return False
+  return rr2017_steering_ready(cp, sm, now_ns)

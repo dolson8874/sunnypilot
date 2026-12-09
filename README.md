@@ -155,3 +155,22 @@ By becoming a sponsor, you will gain access to exclusive content, early access t
 Your continuous love and support are greatly appreciated! Enjoy 🥰
 
 <span>-</span> Jason, Founder of sunnypilot
+
+## Defender LKAS engagement
+
+In **Land Rover**, **Independent LKAS** defaults to **Off**. With MADS and
+**Unified Engagement Mode (UEM)** enabled, steering follows a valid stock ACC
+activation. Braking disengages steering; releasing the brake alone does not
+restart it. SET/RES must actually reactivate stock ACC. Explicit LKAS Off,
+communication faults and the existing steering restrictions continue to apply.
+
+Turn **Independent LKAS On** to retain LKAS-button-only engagement. This preserves
+your stored UEM and brake settings. When ACC linking is selected, the effective
+brake behavior is **Disengage**; the stored independent brake setting is retained.
+Change the selector/UEM offroad and restart sunnypilot. C3/C3X MADS settings are
+under **Steering → Customize MADS**; the compact C4 Land Rover page also exposes
+the existing MADS/UEM/brake settings. This does not enable longitudinal control.
+
+The host, opendbc safety rules and Panda firmware must match the branch's recorded
+submodule commits. The FPGA CAN/SPI formats are unchanged. This mode has synthetic
+host/native regression coverage; validation on a physical vehicle is still pending.

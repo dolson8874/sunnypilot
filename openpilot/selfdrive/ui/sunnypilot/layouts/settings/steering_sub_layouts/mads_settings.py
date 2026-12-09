@@ -10,6 +10,7 @@ import pyray as rl
 from opendbc.car.landrover.values import CAR as LANDROVER
 from opendbc.sunnypilot.car.tesla.values import MadsScreenButtonType, TeslaFlagsSP
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.landrover.steering import defender_link_selected
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
@@ -129,7 +130,15 @@ class MadsSettingsLayout(Widget):
       return
 
     self._update_steering_mode_description(self._steering_mode.action_item.get_selected_button())
-    if self._mads_limited_settings():
+    if defender_link_selected():
+      self._main_cruise_toggle.action_item.set_enabled(False)
+      self._main_cruise_toggle.set_description(tr("Defender ACC linking uses UEM and valid ACC activation, not the cruise main switch."))
+      self._unified_engagement_toggle.action_item.set_enabled(ui_state.is_offroad)
+      self._unified_engagement_toggle.set_description(tr("Defender follows UEM when Independent LKAS is off. Restart after changing UEM."))
+      self._steering_mode.set_description(tr("Defender ACC linking uses Disengage. Your saved brake setting is retained for independent LKAS."))
+      self._steering_mode.action_item.set_selected_button(MadsSteeringModeOnBrake.DISENGAGE)
+      self._steering_mode.action_item.set_enabled_buttons({MadsSteeringModeOnBrake.DISENGAGE})
+    elif self._mads_limited_settings():
       ui_state.params.remove("MadsMainCruiseAllowed")
       ui_state.params.put_bool("MadsUnifiedEngagementMode", True)
       ui_state.params.put("MadsSteeringMode", MadsSteeringModeOnBrake.DISENGAGE)
@@ -154,3 +163,4 @@ class MadsSettingsLayout(Widget):
 
       self._steering_mode.action_item.set_enabled(True)
       self._steering_mode.action_item.set_enabled_buttons(None)
+      self._steering_mode.action_item.set_selected_button(ui_state.params.get("MadsSteeringMode", return_default=True))
