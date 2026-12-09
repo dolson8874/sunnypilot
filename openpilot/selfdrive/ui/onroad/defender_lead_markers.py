@@ -1,4 +1,5 @@
 import math
+from collections import Counter
 import threading
 import time
 
@@ -9,7 +10,7 @@ from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
-from openpilot.selfdrive.ui.onroad.defender_radar import RadarMarkerScans, model_target, select_radar_target, target_is_current
+from openpilot.selfdrive.ui.onroad.defender_radar import MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -38,6 +39,16 @@ class DefenderLeadMarkers:
     self._last_model_time = 0
     self._markers = ()
     self._surrounding = ()
+    self._snapshot = None
+    self._pending_audit = None
+    self._diagnostics = MarkerDiagnostics()
+    self._reported_display_sequence = 0
+    self._display_history_gap_total = 0
+    self._diagnostic_signature = None
+    self._observed_signature = None
+    self._diagnostic_at = 0
+    self._diagnostic_poll_at = 0
+    self._coalesced_changes = 0
 
   def stop(self):
     self._enabled = False
@@ -46,6 +57,58 @@ class DefenderLeadMarkers:
     self._surrounding = ()
     self._last_targets = None
     self._last_model_time = 0
+    self._snapshot = None
+    self._pending_audit = None
+
+  def _publish_receiver_state(self, decoder):
+    snapshot = decoder.snapshot()
+    self._snapshot = snapshot
+    self._targets = snapshot[0]
+    now = time.monotonic_ns()
+    if now - self._diagnostic_poll_at < 100_000_000:
+      return
+    self._diagnostic_poll_at = now
+    pending = self._pending_audit or {}
+    decision = pending.get('decision') or {}
+    sample = pending.get('sample')
+    trace = pending.get('trace') or {}
+    sample_rows = sample.get('candidates', ()) if sample is not None else ()
+    result = snapshot[4]
+    signature = (result.state if result is not None else None, result.reason if result is not None else None,
+                 result.slot if result is not None else None, decision.get('selected_slot'), decision.get('selection_reason'),
+                 decision.get('pairing_reason'), trace.get('transition_sequence', 0),
+                 tuple((r['slot'], r['reason'], r['stable'], r['rank']) for r in sample_rows))
+    if signature != self._observed_signature:
+      self._coalesced_changes += 1
+      self._observed_signature = signature
+    if now - self._diagnostic_at < 1_000_000_000:
+      return
+    if signature == self._diagnostic_signature and now - self._diagnostic_at < 10_000_000_000:
+      return
+    # Detailed rows are independently sampled in draw. Logging/IPC stays here.
+    previous_slot = (trace.get('last_selection_change') or {}).get('from_slot')
+    rows = sorted(sample_rows, key=lambda row: (not row['selected'], row['slot'] != previous_slot,
+                                               row['rank'] if row['rank'] is not None else 100, row['distance_m']))[:8]
+    sampled = None
+    if sample is not None:
+      sampled = {key: value for key, value in sample.items() if key != 'candidates'}
+      sampled.update(candidates=rows, candidate_rows_total=len(sample_rows))
+    history = pending.get('display_transitions', ())
+    events = tuple(event for event in history if event['seq'] > self._reported_display_sequence)
+    gap = max(0, events[0]['seq'] - self._reported_display_sequence - 1) if events else 0
+    self._display_history_gap_total += gap
+    cloudlog.event('defender_radar_display_diagnostic', diagnostic_version=2,
+                   decision=decision, sampled_audit=sampled, trace=trace, display_transitions=events,
+                   transition_history_gap=gap, transition_history_gap_total=self._display_history_gap_total,
+                   sample_matches_current_decision=sample is not None and sample['audit_ns'] == decision.get('decision_ns'),
+                   sample_age_ms=(now - sample['audit_ns']) / 1e6 if sample is not None else None,
+                   coalesced_changes=self._coalesced_changes,
+                   last_scan_result=result._asdict() if result is not None else None, decode_counts=dict(snapshot[5]),
+                   accepted_publication=snapshot[3]._asdict() if snapshot[3] is not None else None,
+                   last_accepted_slot_state_counts=dict(Counter(state for state, reason in snapshot[2])))
+    # This is a reporting attempt, not acknowledgement from loggerd.
+    self._reported_display_sequence = trace.get('transition_sequence', self._reported_display_sequence)
+    self._diagnostic_at, self._diagnostic_signature, self._coalesced_changes = now, signature, 0
 
   def _run(self):
     try:
@@ -56,17 +119,18 @@ class DefenderLeadMarkers:
         msg = messaging.recv_one(sock)
         if msg is None or not msg.valid:
           decoder.expire(time.monotonic_ns())
-          self._targets = decoder.targets
+          self._publish_receiver_state(decoder)
           continue
         frames = [CanData(m.address, m.dat, m.src) for m in msg.can if m.src == RADAR_BUS and m.address in decoder.decoder.layout.messages]
         if frames:
           decoder.update(msg.logMonoTime, frames)
         else:
           decoder.expire(time.monotonic_ns())
-        self._targets = decoder.targets
+        self._publish_receiver_state(decoder)
     except (OSError, RuntimeError, KeyError, AttributeError, KjException):
       cloudlog.exception('Defender radar marker receiver stopped')
       self._targets = ()
+      self._snapshot = None
 
   def _start(self):
     if self._enabled or (self._thread is not None and self._thread.is_alive()):
@@ -74,6 +138,16 @@ class DefenderLeadMarkers:
     self._enabled = True
     self._stop.clear()
     self._targets = ()
+    self._snapshot = None
+    self._pending_audit = None
+    self._diagnostics = MarkerDiagnostics()
+    self._reported_display_sequence = 0
+    self._display_history_gap_total = 0
+    self._diagnostic_signature = None
+    self._observed_signature = None
+    self._diagnostic_at = 0
+    self._diagnostic_poll_at = 0
+    self._coalesced_changes = 0
     self._thread = threading.Thread(target=self._run, name='defender_radar_markers', daemon=True)
     self._thread.start()
 
@@ -86,14 +160,25 @@ class DefenderLeadMarkers:
       self._markers = ()
       self._surrounding = ()
       self._last_targets = None
+      self._diagnostics.record_model_stale(now_ns, model_time)
+      self._pending_audit = self._diagnostics.snapshot()
       return
 
-    targets = self._targets
+    snapshot = self._snapshot
+    targets = snapshot[0] if snapshot is not None else self._targets
+    receipts = snapshot[1] if snapshot is not None else {}
     expired = any(target is not None and not target_is_current(target, now_ns) for target in self._markers[:2])
     refresh = targets is not self._last_targets or model_time != self._last_model_time or expired
     if refresh:
       vision = model_target(model, model_time)
-      radar, paired = select_radar_target(targets, vision, model.position.x, model.position.y, now_ns)
+      publication = snapshot[3]._asdict() if snapshot is not None and snapshot[3] is not None else None
+      decision = {'decision_ns': now_ns, 'model_ns': model_time, 'publication': publication}
+      audit = {'audit_ns': now_ns, 'model_ns': model_time, 'selection_audit_publication': publication} if self._diagnostics.audit_due(now_ns) else None
+      radar, paired = select_radar_target(targets, vision, model.position.x, model.position.y, now_ns,
+                                           audit=audit, receipts=receipts, decision=decision)
+      if audit is not None:
+        self._diagnostics.record_sample(audit)
+      self._diagnostics.record_selection(decision, snapshot[2] if snapshot is not None else ())
       self._markers = (vision, radar, paired)
       self._last_targets = targets
       self._last_model_time = model_time
@@ -101,6 +186,9 @@ class DefenderLeadMarkers:
     vision, radar, paired = self._markers
     vision_point = self._project(vision, now_ns, rect, renderer)
     radar_point = self._project(radar, now_ns, rect, renderer)
+    state = 'NO_RADAR_CANDIDATE' if radar is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE'
+    self._diagnostics.record_display(state, radar.slot if radar is not None else None, now_ns)
+    self._pending_audit = self._diagnostics.snapshot()
     occupied = self._draw_leads(rect, vision_point, radar_point, paired)
     readout_bounds = self._readout_bounds(rect) if occupied else None
 

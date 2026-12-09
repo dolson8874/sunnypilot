@@ -198,6 +198,49 @@ cd /data/openpilot
 
 The command skips the internal DOS Panda and reports external USB candidates by port, hardware type, and compatibility status. An empty list means no external Panda was enumerated. The probe reads device metadata. The Red Panda firmware signature comparison requires the `panda/board/obj/panda_h7.bin.signed` build target from this checkout.
 
+### Defender FPGA direct JTAG maintenance (C3 WIP)
+
+This implementation is prepared only in `test/lrmaster-SP-tici-flexraylog-v2-wip`.
+Open **Settings → Land Rover → FPGA Firmware Update**. Connect a **Micro USB
+(5-pin) data cable** from the FPGA board to the comma **USB2** port using a
+**USB-C to USB-A adapter**. A charge-only cable is insufficient. Select the
+specific connected FPGA device; reconnecting requires selecting it again.
+
+The explicitly confirmed operation follows **Program → Verify → full flash readback → FPGA
+reboot → fresh expected firmware identity → Complete**. The verify-only option
+does not write the image but also loads a helper and reboots the FPGA, interrupting
+normal operation. Same-version reinstall is supported. Tool percentages apply
+to individual stages; 100% alone does not mean the entire operation succeeded.
+
+Keep manual **Offroad**, **Park**, stationary wheels and stable power throughout
+maintenance. Vehicle control and FlexRay capture must be stopped and Panda
+control permission disabled. Interface **A/JTAG** programs the flash; interface
+**B/SPI** is released by the logger and is not an update transport. CAN1 update
+traffic, new FPGA protocols and control firmware changes are not added.
+
+The assets and pure verifier live in `opendbc_repo/opendbc/car/landrover/`;
+the host worker lives in `openpilot/selfdrive/car/landrover/fpga/`. A SHA-256-pinned
+schema-2 BIN bundle and host-configured board/tool/helper profile are
+required. No release signature or public key is required. The host pins the
+expected image hash, version/build, source identifier, size, part and erase region
+from the shared release independently of the neighboring manifest. This verifies
+file integrity, not publisher authentication. The current 2.0.0/build0 image is
+bundled with its manifest and C3 Linux/ARM programmer/helper configuration.
+Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
+linked and ships with its sources/licenses; no Windows or target-side build is
+needed. Its initial A/JTAG clock is 1 MHz; B/SPI logging remains 7.5 MHz.
+The reported board product is flexrayGateway; PCB revision remains unknown.
+
+Target: **xa7s50csga324-1Q / MT25QL128 (16 MiB), SPIx4 boot**, image offset zero.
+The present backend candidate uses x1 flash writes, separately from SPIx4 boot.
+Only the host-pinned/profile-configured erase region is allowed. Single-image writes
+have no A/B rollback or resume guarantee. Interruption may require JTAG
+reprogramming from the beginning. A durable maintenance marker prevents an
+automatic return to onroad until verification and a fresh expected boot response
+succeed. Local bounded status/last-result records are kept under
+`/data/fpga_updates/defender/`. Manual Offroad remains selected after completion.
+Hardware validation, full application and ARM builds remain pending.
+
 ### KA4 CAN FD bench setup on C3
 
 For a compatible Kia Carnival KA4 with Smart Cruise Control, select **Kia Carnival 2022-24** in Vehicle settings, connect a compatible external Red Panda, and reboot offroad. Use the connector specified for your market and variant. The catalog lists Hyundai A for 2022–24 and Hyundai K for the 2023 China-only entry. Confirm the exact model and harness before connecting vehicle CAN. The menu entry uses the `KIA_CARNIVAL_4TH_GEN` platform. Newer or facelift/HEV variants need separate identification.
@@ -223,6 +266,34 @@ On C3, enable **Defender Lead Markers** in **Settings → Land Rover** to see a 
 Radar markers follow each newly verified scan. A vacant or reinitialized slot removes its old marker, and a reused slot needs fresh consecutive observations. Incomplete scans wait for a valid update instead of implying that the target disappeared. Receive loss is monitored separately using three times the largest of the last 16 consecutive scan intervals, capped at 500 ms after scan publication and 500 ms from each target's original CAN receipt. These are display watchdog limits, not a vehicle specification. Model freshness and the original decoder's scan validation remain unchanged. Distance and speed are the last observed values; the display does not enable radar control or change the standard lead outputs.
 
 The CAN1 radar DBC provides `RadarHeader_192.X16_RAW`, `X17_ALT_RAW` and `X25_ALT_RAW` as overlapping raw views, plus `RadarHeader_191.BIT61_UNKNOWN_RAW`. These fields require further validation and can be inspected with the radar DBC in Cabana. They do not change distance, speed, target selection or vehicle control.
+
+Radar publications now check the observed internal header/slot CRC16, publication
+counter echoes, nonzero slot-index count and sequence continuity before they can
+refresh the display. Separate M2/M3 host receipt times, all-member completion and
+next-header close times are retained. `last_scan_result.closed_ns` is null when
+there is no usable closing header, including a timeout or invalid header DLC.
+`observed_ns` and `time_kind` distinguish a received next-header boundary from a
+timeout or invalid-header observation. These are host timestamps, not sensor
+measurement timestamps. CRC failure or an incomplete scan cannot be treated as
+an observed empty slot or refresh the last accepted snapshot's deadline.
+
+The existing path/history selector and display watchdog remain in use; no new
+200 ms candidate filter or model-based radar ranking is added. Lightweight
+`defender_radar_display_diagnostic` log events distinguish decode failures,
+observed-empty/occupied/stale states, candidate rank/rejection, selection changes,
+numeric model comparison and the final paired flag. Detailed candidate audits
+are sampled at most every 100 ms, independently of selector and display refresh.
+Version 2 diagnostic events separate the current `decision` from `sampled_audit`,
+retaining the sample's own model/publication times and its age. Model-stale hiding
+and same-slot display recovery have separate timestamped transitions; they do not
+imply physical disappearance or a new radar track. The last valid selected slot
+is retained separately. Summaries run in the receive worker, at most once per
+second when state changes and once per ten seconds when steady, with at most
+eight candidate details and sixteen recent display transitions. History eviction
+and reporting gaps are explicit; reporting attempts are not logging acknowledgements. Original
+CAN permits full offline reconstruction. This does not populate standard radar
+tracks, replace the vision lead, or enable longitudinal control. Local regression
+and UI checks passed; actual device-load and vehicle checks remain pending.
 
 ### Local UI screen recording on C3
 
@@ -331,7 +402,7 @@ Your continuous love and support are greatly appreciated! Enjoy 🥰
 
 ### Land Rover settings (C3 TICI FlexRay WIP)
 
-Open **Settings → Land Rover** for lane position preference, the RR2017-specific MADS option, Defender radar markers, FlexRay recording and screen recording. Existing values and driving-state restrictions are preserved. Vehicle selection remains in **Vehicle**; Blendful and model selection remain in **Models**. The driving-screen lane-position shortcut is unchanged. FPGA bundle status appears only in development trees that provide it; it does not perform programming.
+Open **Settings → Land Rover** for lane position preference, the RR2017-specific MADS option, Defender radar markers, FlexRay recording and screen recording. Existing values and driving-state restrictions are preserved. Vehicle selection remains in **Vehicle**; Blendful and model selection remain in **Models**. The driving-screen lane-position shortcut is unchanged. The C3 FPGA page shows USB connection and the manual JTAG workflow; it requires the matching hash-pinned bundle and configured tool profile before programming is enabled.
 
 Enable **Settings → Land Rover → Defender Gear Candidate** to compare the CAN0 `0x18D` raw gear candidate with the `0x108` selector display on a C3 Defender. The option defaults to off, persists across restarts and applies immediately. The upper-right panel shows, for example, **Gear candidate: 4** and **Selector display: S5**; these values may differ. Neither value is a confirmed mechanically engaged gear. Candidate reception older than 0.5 seconds is shown as **Stale**; missing selector data is shown as `--`. The display works independently of radar markers and LKAS engagement, yields to major alerts and the lane-position editor, and never changes steering, cruise control or driving-gear validation. Original CAN data remains in the normal driving logs. If a screen recording is needed with radar markers off, select **UI Screen Recording → On** separately.
 
@@ -376,8 +447,8 @@ Vehicle selection, model selection and standard sunnypilot settings stay in plac
 - Radar/gear display and live screen recording appear only in the C3 TICI
   FlexRay WIP where those features are integrated.
 - Data recording contains the three FlexRay options only in FlexRay branches.
-- FPGA information appears only when existing preparation code supplies details;
-  opening it does not program the FPGA.
+- FPGA maintenance appears for the selected Defender on this C3 WIP. Opening the
+  page is read-only; hardware operations require explicit confirmation and all prerequisites.
 
 Existing saved values are retained. The lane editor is shared with the driving
 screen; moving the menu does not change lane offsets, steering or logging formats.

@@ -5,8 +5,9 @@ import pyray as rl
 import pytest
 
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
-from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS, RadarMarkerScans, select_radar_target, target_is_current
+from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS, RadarMarkerScans, Target, select_radar_target, target_is_current
 from opendbc.car.can_definitions import CanData
+from opendbc.car.landrover.tests.radar_test_messages import seal_frames
 
 
 START = 2_000_000_000
@@ -19,8 +20,9 @@ def scan_frames(scans, counter, *, occupied=True, restart=False, speed_raw=2048,
   payloads = {m0: (0x1fdfc50 << 36) if restart else 0,
               m2: 300 << 28 | speed_raw << 39 | 1032 << 51,
               m4: ((SLOT + 1) if occupied else 0) << 20 | 7 << 16}
-  return [CanData(address, (counter | payloads.get(address, 0)).to_bytes(message.size, 'little'), source)
-          for address, message in sorted(scans.decoder.layout.messages.items())]
+  frames = [CanData(address, ((counter & 15) | payloads.get(address, 0)).to_bytes(message.size, 'little'), source)
+            for address, message in sorted(scans.decoder.layout.messages.items())]
+  return [CanData(*frame) for frame in seal_frames(frames, counter)]
 
 
 def tracked_scan():
@@ -47,7 +49,7 @@ def test_f_zero_does_not_remove_an_occupied_slot_when_q_and_r_change():
         elif address == members[4]:
           word = (word & ~(1 << 26)) | (f << 26)
         frames.append(CanData(address, word.to_bytes(len(data), 'little'), source))
-      scans.update(START + i * PERIOD, frames)
+      scans.update(START + i * PERIOD, [CanData(*frame) for frame in seal_frames(frames, i)])
     assert len(scans.targets) == 1 and scans.targets[0].stable
     outputs.append(scans.targets)
   assert outputs[0] == outputs[1]
@@ -149,7 +151,7 @@ def test_unknown_scan_then_recovery_requires_consecutive_new_observations():
 
 def test_counter_wrap_and_zero_relative_speed_preserve_occupied_track():
   scans = RadarMarkerScans()
-  for i, counter in enumerate((14, 15, 0, 1)):
+  for i, counter in enumerate((254, 255, 0, 1)):
     scans.update(START + i * PERIOD, scan_frames(scans, counter))
   assert scans.targets[0].stable
   assert scans.targets[0].speed == 0.
@@ -213,3 +215,95 @@ def test_receiver_expires_on_socket_timeout_without_any_new_can(monkeypatch):
   monkeypatch.setattr(markers.messaging, 'recv_one', empty)
   widget._run()
   assert widget._targets == ()
+
+
+def display_fixture(monkeypatch):
+  widget = markers.DefenderLeadMarkers()
+  monkeypatch.setattr(widget, '_start', lambda: None)
+  monkeypatch.setattr(widget, '_draw_leads', Mock(return_value=[]))
+  widget._targets = (Target(START, 30., 1., -1., slot=SLOT, valid_until_ns=START + 1_000_000_000),)
+  model = SimpleNamespace(timestampEof=START, leadsV3=[], velocity=SimpleNamespace(x=[10.]),
+                          position=SimpleNamespace(x=[0., 100.], y=[-1., -1.]))
+
+  class State:
+    valid = {'modelV2': True}
+    logMonoTime = {'modelV2': START}
+
+    def __getitem__(self, key):
+      assert key == 'modelV2'
+      return model
+
+  return widget, model, State(), rl.Rectangle(0., 0., 2160., 1080.), SimpleNamespace(project_defender_lead=lambda *args: (100., 100.))
+
+
+def test_fast_display_refresh_samples_only_detailed_audit(monkeypatch):
+  widget, model, sm, rect, renderer = display_fixture(monkeypatch)
+  selector = Mock(wraps=markers.select_radar_target)
+  monkeypatch.setattr(markers, 'select_radar_target', selector)
+  now = START
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: now)
+  for offset in range(0, 300_000_000, 10_000_000):
+    now = model.timestampEof = START + offset
+    widget.draw(rect, renderer, sm)
+    assert widget._markers[1] is widget._targets[0] and not widget._markers[2]
+    assert widget._pending_audit['decision']['decision_ns'] == now
+  assert selector.call_count == 30
+  samples = [call.kwargs['audit']['audit_ns'] for call in selector.call_args_list if call.kwargs['audit'] is not None]
+  assert samples == [START, START + 100_000_000, START + 200_000_000]
+  assert widget._pending_audit['sample']['audit_ns'] == START + 200_000_000
+
+
+def test_model_stale_and_same_slot_recovery_have_separate_display_transitions(monkeypatch):
+  widget, model, sm, rect, renderer = display_fixture(monkeypatch)
+  now = START
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: now)
+  widget.draw(rect, renderer, sm)
+  selected_change = widget._pending_audit['trace']['last_selection_change']
+  sm.valid['modelV2'] = False
+  now += 10_000_000
+  widget.draw(rect, renderer, sm)
+  trace = widget._pending_audit['trace']
+  assert widget._markers == () and trace['display_state'] == 'MODEL_STALE'
+  assert trace['last_selector_slot'] == trace['last_valid_radar_slot'] == SLOT
+  assert trace['last_selection_change'] is selected_change
+  # Repeated stale draws must not grow history; recovery does not invent a new radar track.
+  now += 10_000_000
+  widget.draw(rect, renderer, sm)
+  sm.valid['modelV2'] = True
+  now += 10_000_000
+  model.timestampEof = now
+  widget.draw(rect, renderer, sm)
+  trace = widget._pending_audit['trace']
+  assert trace['last_selection_change'] is selected_change
+  assert trace['last_selector_slot'] == trace['last_valid_radar_slot'] == SLOT
+  assert widget._markers[1] is widget._targets[0]
+  events = widget._pending_audit['display_transitions']
+  assert [(e['to_state'], e['to_slot'], e['time_ns']) for e in events] == [
+    ('RADAR_VISIBLE', SLOT, START), ('MODEL_STALE', None, START + 10_000_000), ('RADAR_VISIBLE', SLOT, START + 30_000_000),
+  ]
+  assert events[-1]['previous_since_ns'] == START + 10_000_000
+
+
+def test_bad_crc_retains_last_complete_observation_without_refreshing_it():
+  scans = tracked_scan()
+  packets = scan_frames(scans, 3)
+  address = scans.decoder.layout.slots[SLOT][2]
+  packets = [CanData(a, bytes([data[0]]) + bytes([data[1] ^ 0x10]) + data[2:] if a == address else data, bus)
+             for a, data, bus in packets]
+  scans.update(START + 3 * PERIOD, packets)
+  previous_receipts = scans.receipts
+  previous_deadline = scans.deadline_ns
+  scans.update(START + 4 * PERIOD, scan_frames(scans, 4))
+  assert scans.decoder.last_result.reason == 'SLOT_CRC'
+  assert scans.receipts is previous_receipts and scans.deadline_ns == previous_deadline
+  assert scans.slot_states[SLOT][0] == 'occupied'  # Last accepted scan, not the rejected input.
+  scans.expire(previous_deadline + 1)
+  assert scans.targets == () and scans.slot_states[SLOT][0] == 'stale'
+
+
+def test_received_empty_is_distinct_from_missing_or_invalid_input():
+  scans = tracked_scan()
+  scans.update(START + 3 * PERIOD, scan_frames(scans, 3, occupied=False))
+  scans.update(START + 4 * PERIOD, scan_frames(scans, 4))
+  assert scans.slot_states[SLOT] == ('observed-empty', 'ZERO_SLOT_INDEX')
+  assert scans.targets == ()

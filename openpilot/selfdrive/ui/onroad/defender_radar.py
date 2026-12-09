@@ -1,5 +1,5 @@
 import math
-from collections import deque
+from collections import Counter, deque
 from typing import NamedTuple
 
 import numpy as np
@@ -16,6 +16,8 @@ MAX_DISTANCE = 100.0
 MAX_RECEIVE_GAP_NS = 500_000_000
 MISSED_SCAN_PERIODS = 3
 SCAN_PERIOD_WINDOW = 16
+AUDIT_SAMPLE_PERIOD_NS = 100_000_000
+DISPLAY_TRANSITION_HISTORY = 16
 
 
 class Target(NamedTuple):
@@ -49,36 +51,139 @@ def model_target(model, time_ns):
   return None
 
 
-def select_radar_target(targets, vision, path_x, path_y, now_ns):
-  if len(path_x) < 2 or len(path_x) != len(path_y):
-    return None, False
-  path_x, path_y = np.asarray(path_x), np.asarray(path_y)
-  fresh_targets = [target for target in targets if target_is_current(target, now_ns)]
+def select_radar_target(targets, vision, path_x, path_y, now_ns, *, audit=None, receipts=None, decision=None):
+  # Diagnostics describe the existing selector; they do not add an age gate or
+  # promote a farther candidate when a nearer observation becomes invalid.
+  rows = []
   candidates = []
-  for target in fresh_targets:
+  def finish(radar, paired, reason, pairing):
+    if decision is not None:
+      decision.update(selected_slot=radar.slot if radar is not None else None, selection_reason=reason,
+                      pairing_reason=pairing, paired=paired)
+    if audit is not None:
+      audit.update(selected_slot=radar.slot if radar is not None else None, selection_reason=reason, pairing_reason=pairing,
+                   paired=paired, ranked_slots=[target.slot for target in candidates], candidates=rows,
+                   reason_counts=dict(Counter(row['reason'] for row in rows)))
+      for rank, candidate in enumerate(candidates):
+        row = next(row for row in rows if row['slot'] == candidate.slot and row['distance_m'] == candidate.distance)
+        row['rank'] = rank
+        row['selected'] = candidate is radar
+    return radar, paired
+  if len(path_x) < 2 or len(path_x) != len(path_y):
+    return finish(None, False, 'INVALID_PATH', 'NO_RADAR')
+  path_x, path_y = np.asarray(path_x), np.asarray(path_y)
+  fresh_targets = []
+  for target in targets:
+    current = target_is_current(target, now_ns)
     x = target.distance + RADAR_TO_CAMERA
-    if path_x[0] <= x <= path_x[-1] and abs(target.lateral + np.interp(x, path_x, path_y)) <= 1.15:
+    in_path = path_x[0] <= x <= path_x[-1]
+    residual = float(target.lateral + np.interp(x, path_x, path_y)) if in_path else None
+    reason = ('FUTURE_RECEIPT' if now_ns < target.time_ns else 'EXPIRED' if not current else
+              'OUTSIDE_PATH_RANGE' if not in_path else 'OUTSIDE_CORRIDOR' if not abs(residual) <= 1.15 else 'ELIGIBLE')
+    if current:
+      fresh_targets.append(target)
+    if reason == 'ELIGIBLE':
       candidates.append(target)
+    if audit is not None:
+      receipt = (receipts or {}).get(target.slot)
+      row = {'slot': target.slot, 'distance_m': target.distance, 'stable': target.stable,
+             'reason': reason, 'path_residual_m': residual if residual is not None and math.isfinite(residual) else None,
+             'm2_age_ms': (now_ns - target.time_ns) / 1e6,
+             'm3_age_ms': (now_ns - receipt.member3_ns) / 1e6 if receipt is not None else None,
+             'rank': None, 'selected': False}
+      if vision is not None:
+        dt = (vision.time_ns - target.time_ns) / 1e9
+        row['model_numeric'] = {
+          'dt_s': dt, 'range_residual_m': target.distance + target.speed * dt - vision.distance,
+          'speed_residual_mps': target.speed - vision.speed, 'lateral_residual_m': target.lateral - vision.lateral,
+        }
+      rows.append(row)
   candidates.sort(key=lambda target: target.distance)
-  if (not candidates or not candidates[0].stable
-      or (len(candidates) > 1 and candidates[1].distance - candidates[0].distance <= 3.)):
-    return None, False
+  if not candidates:
+    return finish(None, False, 'NO_CORRIDOR_CANDIDATE', 'NO_RADAR')
+  if not candidates[0].stable:
+    return finish(None, False, 'NEAREST_UNSTABLE', 'NO_RADAR')
+  if len(candidates) > 1 and candidates[1].distance - candidates[0].distance <= 3.:
+    return finish(None, False, 'NEAR_RANGE_AMBIGUITY', 'NO_RADAR')
 
-  # Select the radar lead from its own position and history before comparing the camera lead.
+  # Select by radar position/history first; model comparison never ranks candidates.
   radar = candidates[0]
-  if len(candidates) != 1 or vision is None:
-    return radar, False
+  if len(candidates) != 1:
+    return finish(radar, False, 'NEAREST_STABLE', 'MULTIPLE_CANDIDATES')
+  if vision is None:
+    return finish(radar, False, 'NEAREST_STABLE', 'NO_MODEL_LEAD')
   occluded = any(other.distance < radar.distance and abs(other.lateral - radar.lateral * other.distance / radar.distance) <= 1.
                  for other in fresh_targets)
   if occluded:
-    return radar, False
+    return finish(radar, False, 'NEAREST_STABLE', 'OCCLUDED')
 
   dt = (vision.time_ns - radar.time_ns) / 1e9
   paired = (abs(dt) <= SCAN_TIMEOUT_NS / 1e9
             and abs(radar.distance + radar.speed * dt - vision.distance) <= max(5., vision.distance * .20)
             and abs(radar.speed - vision.speed) <= 2.
             and abs(radar.lateral - vision.lateral) <= 1.25)
-  return radar, paired
+  return finish(radar, paired, 'NEAREST_STABLE', 'PAIRED' if paired else 'MODEL_NUMERIC_MISMATCH')
+
+
+class MarkerDiagnostics:
+  """Bounded diagnostics only; never changes selector or tracking state."""
+  def __init__(self):
+    self.sample = None
+    self.sample_ns = None
+    self.decision = None
+    self.last_selector_slot = None
+    self.last_valid_radar_slot = None
+    self.last_selection_change = None
+    self.display_state = 'UNOBSERVED'
+    self.display_slot = None
+    self.display_since_ns = None
+    self.transitions = ()
+    self.transition_sequence = 0
+    self.history_evictions = 0
+
+  def audit_due(self, now_ns):
+    return self.sample_ns is None or now_ns < self.sample_ns or now_ns - self.sample_ns >= AUDIT_SAMPLE_PERIOD_NS
+
+  def record_sample(self, sample):
+    self.sample = sample
+    self.sample_ns = sample['audit_ns']
+
+  def record_selection(self, decision, slot_states):
+    slot = decision['selected_slot']
+    if slot != self.last_selector_slot:
+      previous = self.last_selector_slot
+      old_state = slot_states[previous] if previous is not None and 0 <= previous < len(slot_states) else None
+      self.last_selection_change = {'time_ns': decision['decision_ns'], 'from_slot': previous, 'to_slot': slot,
+                                    'previous_slot_state': old_state, 'reason': decision['selection_reason']}
+      self.last_selector_slot = slot
+    if slot is not None:
+      self.last_valid_radar_slot = slot
+    self.decision = decision
+
+  def record_model_stale(self, now_ns, model_ns):
+    # Preserve the last valid evaluation/history; this is display invalidation.
+    self.decision = {'decision_ns': now_ns, 'model_ns': model_ns, 'selected_slot': None,
+                     'selection_reason': 'MODEL_STALE', 'pairing_reason': 'MODEL_STALE', 'paired': False}
+    self.record_display('MODEL_STALE', None, now_ns)
+
+  def record_display(self, state, slot, now_ns):
+    if (state, slot) == (self.display_state, self.display_slot):
+      return
+    self.transition_sequence += 1
+    event = {'seq': self.transition_sequence, 'time_ns': now_ns, 'from_state': self.display_state,
+             'to_state': state, 'from_slot': self.display_slot, 'to_slot': slot, 'previous_since_ns': self.display_since_ns}
+    if len(self.transitions) == DISPLAY_TRANSITION_HISTORY:
+      self.history_evictions += 1
+    self.transitions = (*self.transitions, event)[-DISPLAY_TRANSITION_HISTORY:]
+    self.display_state, self.display_slot, self.display_since_ns = state, slot, now_ns
+
+  def snapshot(self):
+    return {'decision': self.decision, 'sample': self.sample,
+            'trace': {'last_selector_slot': self.last_selector_slot, 'last_valid_radar_slot': self.last_valid_radar_slot,
+                      'last_selection_change': self.last_selection_change, 'display_state': self.display_state,
+                      'display_slot': self.display_slot, 'display_since_ns': self.display_since_ns,
+                      'transition_sequence': self.transition_sequence, 'history_evictions_total': self.history_evictions},
+            'display_transitions': self.transitions}
 
 
 def slot_class(scan, members, slot):
@@ -102,6 +207,9 @@ class RadarMarkerScans:
     self.received_ns = 0
     self.deadline_ns = 0
     self._periods = deque(maxlen=SCAN_PERIOD_WINDOW)
+    self.receipts = {}
+    self.slot_states = tuple(('incomplete', 'NO_PUBLICATION') for _ in range(40))
+    self.publication = None
 
   def expire(self, time_ns):
     self.decoder.expire(time_ns)
@@ -111,6 +219,13 @@ class RadarMarkerScans:
       self.targets = ()
       self.deadline_ns = 0
       self._periods.clear()
+      self.receipts = {}
+      self.slot_states = tuple(('stale', 'RECEIVE_TIMEOUT') for _ in range(40))
+
+  def snapshot(self):
+    # Published objects are replaced atomically by the receiver, never edited by UI.
+    return (self.targets, self.receipts, self.slot_states, self.publication, self.decoder.last_result,
+            tuple(sorted(self.decoder.result_counts.items())))
 
   def update(self, time_ns, frames):
     if time_ns < self.decoder.last_ns:
@@ -138,14 +253,26 @@ class RadarMarkerScans:
     self.received_ns = time_ns
     self.deadline_ns = time_ns + receive_gap
     targets = {}
+    receipts = {}
+    states = []
+    self.publication = self.decoder.last_result
     for slot, address in enumerate(self.decoder.slot_member2):
       estimate = self.decoder.slot_estimate(slot)
-      if not 1.5 <= estimate.range_est_m <= MAX_DISTANCE:
+      receipts[slot] = self.decoder.slot_receipt(slot)
+      members = self.decoder.layout.slots[slot]
+      index = (int.from_bytes(scan.slot_metadata[members[4]], 'little') >> 20) & 63
+      if index == 0:
+        states.append(('observed-empty', 'ZERO_SLOT_INDEX'))
         continue
       slot_state = slot_class(scan, self.decoder.layout.slots[slot], slot)
       if slot_state is None:
+        states.append(('invalid', 'SLOT_INDEX_MISMATCH'))
         continue
       classification, restarted = slot_state
+      if not 1.5 <= estimate.range_est_m <= MAX_DISTANCE:
+        states.append(('occupied', 'RANGE_FILTER'))
+        continue
+      states.append(('incomplete', 'REINITIALIZED') if restarted else ('occupied', None))
       signal = self.decoder.layout.messages[address].sigs['LATERAL_EST_M']
       lateral = estimate.lateral_raw * signal.factor + signal.offset
       target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps,
@@ -166,3 +293,5 @@ class RadarMarkerScans:
     self.previous_scan = scan
     self.previous_targets = targets
     self.targets = tuple(observations)
+    self.receipts = receipts
+    self.slot_states = tuple(states)
