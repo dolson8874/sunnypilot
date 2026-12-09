@@ -221,7 +221,9 @@ def test_job_program_verify_boot_are_one_complete_flow(job_setup):
   job.run('program', '1-2', p.Device('1-2', 'test', 1, 3).token)
   assert [v for v in events if v != 'guard'] == ['probe', 'program', 'verify', 'reboot']
   assert not m.blocked(job.directory)
-  assert m.read_status(job.directory)['phase'] == 'complete'
+  status = m.read_status(job.directory)
+  assert status['phase'] == 'complete'
+  assert status['image_verified'] and status['boot_verified'] and status['diagnostic_bus'] == 1
 
 
 def test_verify_only_never_programs(job_setup):

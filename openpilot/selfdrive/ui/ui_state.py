@@ -7,6 +7,7 @@ from openpilot.cereal import messaging, log
 from opendbc.car.structs import car
 from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.selfdrive.ui.lib.screen_recording import recording_requested
+from openpilot.selfdrive.car.landrover.fpga.monitor import FirmwareMonitor
 from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
@@ -110,6 +111,7 @@ class UIState(UIStateSP):
     self.usb_unknown: bool = False
     self.chestnut_state = ChestnutState.DISCONNECTED
     self.started: bool = False
+    self.defender_fpga = FirmwareMonitor(self.params, supported=HARDWARE.get_device_type() == 'tici')
     self.screen_recording_supported = HARDWARE.get_device_type() == 'tici'
     self.ui_recording_mode = RecordingMode.parse(self.params.get('UIRecordingMode', return_default=True))
     self.ignition: bool = False
@@ -165,6 +167,9 @@ class UIState(UIStateSP):
     self.update_screen_recording()
     device.update()
     UIStateSP.update(self)
+    current_vehicle = (self.sm['carParams'].carFingerprint
+                       if self.sm.valid['carParams'] and self.sm.recv_frame['carParams'] >= self.started_frame else None)
+    self.defender_fpga.update(self.started, current_vehicle)
 
   def _params_refresh_worker(self):
     drop_realtime()

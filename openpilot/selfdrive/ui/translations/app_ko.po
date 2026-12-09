@@ -1281,3 +1281,95 @@ msgstr "동봉된 C3 JTAG 도구·헬퍼·보드 설정이 필요합니다."
 
 msgid "Bundled files are prepared; C3 hardware validation is pending. Run the local preflight. Manual Offroad, Park and stable power are required."
 msgstr "동봉 파일이 준비됐으며 C3 실기 검증은 대기 중입니다. 파일 및 준비 상태를 확인하세요. 수동 오프로드 모드와 P단, 안정적인 전원이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Update FPGA firmware from the Land Rover menu."
+msgstr "Land Rover 메뉴에서 FPGA 업데이트를 진행하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware check disabled: select the connected CAN bus."
+msgstr "버전 확인 꺼짐: 연결된 CAN 버스를 선택하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Waiting for FPGA firmware identity."
+msgstr "FPGA 펌웨어 식별 정보 수신 대기 중입니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "The reported firmware identity matches the bundled release."
+msgstr "수신한 펌웨어 식별값이 포함된 버전과 일치합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware update available."
+msgstr "FPGA 펌웨어 업데이트 안내"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Identity reception expired; the last observation is retained."
+msgstr "식별 정보 수신이 만료되었습니다. 마지막 확인값은 유지됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Conflicting firmware identities: check the board and CAN bus."
+msgstr "펌웨어 식별값이 충돌합니다. 보드와 CAN 버스를 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "A newer firmware version is reported; no downgrade is recommended."
+msgstr "더 높은 펌웨어 버전이 수신되었습니다. 이전 버전으로 변경하지 마세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Different firmware build: compatibility needs confirmation."
+msgstr "다른 펌웨어 빌드입니다. 호환성 확인이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware status unavailable. Check the installed files and retry."
+msgstr "펌웨어 상태를 확인할 수 없습니다. 설치 파일을 확인한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Last drive observation"
+msgstr "마지막 주행 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Received firmware"
+msgstr "수신한 펌웨어"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Previous session"
+msgstr "이전 세션"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "{} s ago"
+msgstr "{}초 전"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Bundled firmware: {}"
+msgstr "포함된 펌웨어: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "CAN bus: {}"
+msgstr "CAN 버스: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Update completion has not been confirmed."
+msgstr "업데이트 완료가 확인되지 않았습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware identity"
+msgstr "FPGA 펌웨어 식별 정보"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA identity CAN bus"
+msgstr "FPGA 식별 정보 CAN 버스"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Select the physical CAN bus. The Defender board was observed on CAN1. Disabled stops version notices."
+msgstr "실제 연결된 CAN 버스를 선택하세요. 디펜더 보드는 CAN1에서 확인되었습니다. 끄면 버전 안내가 중지됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Later"
+msgstr "나중에"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "View"
+msgstr "보기"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Disabled"
+msgstr "끔"

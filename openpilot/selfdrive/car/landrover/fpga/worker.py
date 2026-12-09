@@ -221,7 +221,7 @@ class Job:
             check()
             (self.directory / 'maintenance.json').unlink()
             sync_dir(self.directory)
-            self.report('complete', operation=operation,
+            self.report('complete', operation=operation, image_verified=True, boot_verified=True, diagnostic_bus=profile.diagnostic_bus,
                         note='Manual Offroad remains selected; capture resumes on the next allowed onroad transition.')
             return
           time.sleep(.05)

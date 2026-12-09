@@ -206,6 +206,27 @@ Open **Settings → Land Rover → FPGA Firmware Update**. Connect a **Micro USB
 **USB-C to USB-A adapter**. A charge-only cable is insufficient. Select the
 specific connected FPGA device; reconnecting requires selecting it again.
 
+Firmware notices are enabled only for the selected **Defender on this C3 WIP**.
+In this page, explicitly select **FPGA identity CAN bus** for the physical
+connection (the observed Defender board uses CAN1). The default **Disabled**
+(`FlexrayDiagnosticBus=-1`) does not observe versions or show update notices.
+The read-only CAN observer operates onroad independently of FlexRay recording.
+Two fresh, consistent firmware identities are required before comparison.
+Known predecessor releases 1.0.0/build1 and 1.1.0/build6 receive an eight-second
+onroad information notice directing you to the **Land Rover** menu; driving
+warnings take priority. Unknown builds need compatibility confirmation and are
+not automatically recommended for replacement.
+
+After the actual offroad transition, an unfinished recommendation has a separate
+**View / Later** reminder, even if the onroad notice was already shown. It labels
+the saved value as a last-drive observation, not a live offroad confirmation.
+**View** opens the manual update page without starting programming. A fresh
+matching identity or a matching successful Verify-and-boot receipt clears the
+reminder. Reception expires after three seconds; cached identities are never
+treated as fresh after restart. This checks reported identity, not cryptographic
+proof of the running image. Other vehicles do not start this observer or receive
+these notices. Actual C3 notification behavior and resource use remain unverified.
+
 The explicitly confirmed operation follows **Program → Verify → full flash readback → FPGA
 reboot → fresh expected firmware identity → Complete**. The verify-only option
 does not write the image but also loads a helper and reboots the FPGA, interrupting

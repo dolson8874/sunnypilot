@@ -1,0 +1,162 @@
+"""Read-only identity and reminder policy; no vehicle/control or USB actions."""
+from dataclasses import dataclass
+import math
+
+from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
+
+FRESH_SECONDS = 3.
+# Explicitly identified predecessor releases, not an ordering of arbitrary build IDs.
+UPGRADE_SOURCES = frozenset(((1, 0, 0, 1), (1, 1, 0, 6)))
+TARGET_RELEASE = (2, 0, 0, 0)
+
+
+def identity_key(identity):
+  return (identity.major, identity.minor, identity.patch, identity.build_id)
+
+
+def parse_identity(value):
+  if (not isinstance(value, list) or len(value) != 4
+      or any(type(v) is not int or not 0 <= v <= (255 if i < 3 else 0xffffffff) for i, v in enumerate(value))):
+    return None
+  return FirmwareIdentity(*value)
+
+
+def classify(identity, target):
+  key, expected = identity_key(identity), identity_key(target)
+  if key == expected:
+    return 'matching'
+  if expected == TARGET_RELEASE and key in UPGRADE_SOURCES:
+    return 'recommended'
+  return 'newer' if key[:3] > expected[:3] else 'different'
+
+
+@dataclass(frozen=True)
+class Observation:
+  identity: FirmwareIdentity
+  stamp: float
+  boot: str
+
+  def as_dict(self):
+    return {'identity': list(identity_key(self.identity)), 'stamp': self.stamp, 'boot': self.boot}
+
+
+def restore_observation(value):
+  if not isinstance(value, dict):
+    return None
+  identity = parse_identity(value.get('identity'))
+  stamp, boot = value.get('stamp'), value.get('boot')
+  if identity is None or type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0 or not isinstance(boot, str):
+    return None
+  return Observation(identity, stamp, boot)
+
+
+class UpdatePolicy:
+  def __init__(self, target, bus, boot, saved=None):
+    self.target, self.bus, self.boot = target, bus, boot
+    self.record = self.pending = None
+    self.onroad = False
+    self.cycle = 0
+    self.onroad_shown = self.offroad_dismissed = False
+    self.candidate = None
+    self.candidate_stamp = -1.
+    self.candidate_count = 0
+    self.conflict_until = 0.
+    self.conflicting = False
+    self.completed_at = -1.
+    self.started_at = 0.
+    self.revision = 0
+    if (isinstance(saved, dict) and saved.get('schema') == 1 and type(saved.get('bus')) is int
+        and saved['bus'] == bus and parse_identity(saved.get('target')) == target):
+      self.record = restore_observation(saved.get('record'))
+      pending = restore_observation(saved.get('pending'))
+      self.pending = pending if pending is not None and classify(pending.identity, target) == 'recommended' else None
+      if saved.get('boot') == boot:
+        self.onroad = saved.get('onroad') is True
+        self.cycle = saved.get('cycle', 0) if type(saved.get('cycle')) is int and saved['cycle'] >= 0 else 0
+        self.onroad_shown = saved.get('onroad_shown') is True
+        self.offroad_dismissed = saved.get('offroad_dismissed') is True
+
+  def transition(self, onroad, now=0.):
+    if onroad == self.onroad:
+      return
+    self.onroad = onroad
+    if onroad:
+      self.cycle += 1
+      self.started_at = now
+      self.onroad_shown = self.offroad_dismissed = False
+      self.candidate = None
+      self.candidate_count = 0
+      self.candidate_stamp = -1.
+      self.conflicting = False
+      self.conflict_until = 0.
+    self.revision += 1
+
+  def accept(self, identity, stamp, now):
+    if (not self.onroad or not math.isfinite(stamp) or not math.isfinite(now)
+        or not 0 <= now-stamp < FRESH_SECONDS or stamp < self.started_at or stamp <= max(self.candidate_stamp, self.completed_at)):
+      return False
+    if identity != self.candidate:
+      if self.candidate is not None and stamp-self.candidate_stamp < FRESH_SECONDS:
+        self.conflict_until = stamp + FRESH_SECONDS
+        self.conflicting = True
+      self.candidate, self.candidate_count = identity, 1
+    elif stamp-self.candidate_stamp >= FRESH_SECONDS:
+      self.candidate_count = 1
+    else:
+      self.candidate_count += 1
+    self.candidate_stamp = stamp
+    if self.candidate_count < 2 or now < self.conflict_until:
+      return False
+    previous = self.record.identity if self.record else None
+    self.record = Observation(identity, stamp, self.boot)
+    self.conflicting = False
+    self.pending = self.record if classify(identity, self.target) == 'recommended' else None
+    if identity != previous:
+      self.onroad_shown = self.offroad_dismissed = False
+      self.revision += 1
+    return True
+
+  def completed(self, stamp):
+    if stamp <= self.completed_at:
+      return
+    self.completed_at = stamp
+    self.pending = None
+    self.candidate = None
+    self.candidate_count = 0
+    self.conflicting = False
+    self.revision += 1
+
+  def live_state(self, now):
+    if self.bus not in range(4):
+      return 'disabled'
+    if self.conflicting:
+      return 'conflicting'
+    if self.record is None or self.record.boot != self.boot or self.record.stamp <= self.completed_at:
+      return 'waiting'
+    if not 0 <= now-self.record.stamp < FRESH_SECONDS:
+      return 'stale'
+    # A cached observation is never live evidence after restarting the observer.
+    if self.candidate_count < 2 or self.candidate != self.record.identity:
+      return 'waiting'
+    return classify(self.record.identity, self.target)
+
+  def onroad_due(self, now):
+    return self.onroad and not self.onroad_shown and self.live_state(now) == 'recommended'
+
+  def offroad_due(self):
+    return not self.onroad and self.pending is not None and not self.conflicting and not self.offroad_dismissed
+
+  def acknowledge(self, stage):
+    if stage == 'onroad':
+      self.onroad_shown = True
+    elif stage == 'offroad':
+      self.offroad_dismissed = True
+    else:
+      raise ValueError('Unknown notification stage')
+    self.revision += 1
+
+  def as_dict(self):
+    return {'schema': 1, 'bus': self.bus, 'target': list(identity_key(self.target)), 'boot': self.boot,
+            'onroad': self.onroad, 'cycle': self.cycle, 'onroad_shown': self.onroad_shown,
+            'offroad_dismissed': self.offroad_dismissed,
+            'record': self.record.as_dict() if self.record else None, 'pending': self.pending.as_dict() if self.pending else None}

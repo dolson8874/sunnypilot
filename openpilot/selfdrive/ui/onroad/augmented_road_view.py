@@ -5,6 +5,7 @@ from openpilot.common.hardware import HARDWARE
 from opendbc.car.landrover.values import CAR
 from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMarkers
 from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
+from openpilot.selfdrive.ui.landrover.fpga_notice import OnroadFpgaNotice
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
@@ -62,6 +63,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.model_renderer = ModelRenderer()
     self._lead_markers = DefenderLeadMarkers() if HARDWARE.get_device_type() == "tici" else None
     self._gear_readout = DefenderGearReadout() if HARDWARE.get_device_type() == "tici" else None
+    self._fpga_notice = OnroadFpgaNotice()
     self._hud_renderer = HudRenderer()
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self.alert_renderer = AlertRenderer()
@@ -113,6 +115,12 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.driver_state_renderer.render(self._content_rect)
     if self._lane_preference is not None:
       self._render_lane_preference()
+
+    alert = self.alert_renderer.get_alert(ui_state.sm)
+    right_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH)
+    self._fpga_notice.render(self._content_rect, getattr(ui_state, 'defender_fpga', None),
+                             allowed=(alert is None or (gui_app.sunnypilot_ui() and is_low_speed_notice(alert.alert_type, alert.size)))
+                                     and not right_debug and not (self._lane_preference and self._lane_preference.is_open))
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
