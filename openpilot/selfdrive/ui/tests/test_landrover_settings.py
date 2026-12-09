@@ -179,5 +179,5 @@ def test_only_c3_settings_registers_panel_and_original_controls_are_not_duplicat
     assert key not in dev
   assert 'ShowDebugInfo' in dev and 'AlphaLongitudinalEnabled' in dev
   models = (root / 'sunnypilot/layouts/settings/models.py').read_text()
-  assert 'PREFERENCE_PARAM' not in models and '"Blendful"' in models and '"CameraOffset"' in models
+  assert 'not landrover_selected()' in models and '"Blendful"' in models and '"CameraOffset"' in models
   assert 'LandRoverLayout' not in (root / 'sunnypilot/mici/layouts/settings.py').read_text()
