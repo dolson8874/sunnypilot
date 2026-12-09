@@ -1052,3 +1052,15 @@ msgstr "기존 펌웨어 준비 상태와 재설치 안내를 확인합니다. F
 
 msgid "RR2017 MADS settings are in Land Rover."
 msgstr "RR2017 MADS 설정은 랜드로버 메뉴에 있습니다."
+
+msgid "Set MADS in sunnylink."
+msgstr "MADS는 sunnylink에서 설정하세요."
+
+msgid "Set MADS, UEM and brake behavior in sunnylink."
+msgstr "MADS, UEM 및 브레이크 동작은 sunnylink에서 설정하세요."
+
+msgid "Set MADS under Settings > {steering}."
+msgstr "MADS는 설정 → {steering}에서 설정하세요."
+
+msgid "Set MADS under Settings > {steering}. Set UEM and brake behavior under Settings > {steering} > {customize}."
+msgstr "MADS는 설정 → {steering}에서, UEM과 브레이크 동작은 설정 → {steering} → {customize}에서 설정하세요."
