@@ -139,6 +139,11 @@ def test_rr2017_mads_page_retains_general_policy_without_parameter_normalization
 def test_fpga_status_is_optional_and_never_programs(setup_panel, monkeypatch):
   panel, state = setup_panel
   refresh(panel)
+  if not module.FEATURES.fpga_info:
+    assert not hasattr(panel, "_fpga_reinstall_button")
+    assert panel._fpga_support is None
+    state.update_screen_recording.assert_not_called()
+    return
   assert not panel._fpga_reinstall_button.is_visible
   support = SimpleNamespace(fpga_reinstall_details=Mock(return_value='Programming support required.'))
   panel._fpga_support = support
