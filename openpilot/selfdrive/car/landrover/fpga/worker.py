@@ -32,8 +32,10 @@ OPERATIONS = ('preflight', 'program', 'verify', 'reboot')
 
 def defender_selected(params) -> bool:
   selection = params.get('CarPlatformBundle')
-  if not isinstance(selection, dict) or selection.get('platform') != CAR.LANDROVER_DEFENDER_2023:
+  if selection is not None and (not isinstance(selection, dict) or selection.get('platform') != CAR.LANDROVER_DEFENDER_2023):
     return False
+  platform = selection.get('platform') if isinstance(selection, dict) else None
+  identified = False
   try:
     previous = params.get('CarParamsPersistent')
     if previous:
@@ -41,10 +43,11 @@ def defender_selected(params) -> bool:
       with car.CarParams.from_bytes(previous) as cp:
         if cp.carFingerprint and cp.carFingerprint not in ('MOCK', CAR.LANDROVER_DEFENDER_2023):
           return False
+        identified = cp.carFingerprint == CAR.LANDROVER_DEFENDER_2023
   except Exception:
     # Corrupt persistent parameters must disable maintenance, not crash settings.
     return False
-  return True
+  return platform == CAR.LANDROVER_DEFENDER_2023 or identified
 
 
 def load_release(directory=BUNDLE_DIR, trusted=None, profiles=None):

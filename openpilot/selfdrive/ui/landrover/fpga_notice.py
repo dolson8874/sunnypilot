@@ -33,10 +33,18 @@ def firmware_details(view):
   if view is None or not view.enabled:
     return tr('Waiting for FPGA firmware identity.')
   current = version_text(view.current)
-  origin = tr('Last drive observation') if view.historical else tr('Received firmware')
+  origin = (tr('Drive-start observation') if view.onroad and view.check_state == 'complete' else
+            tr('Last drive observation') if view.historical else tr('Received firmware'))
   age = tr('Previous session') if view.age is None else tr('{} s ago').format(int(view.age))
-  return '\n'.join((f'{origin}: {current} ({age})', tr('Bundled firmware: {}').format(version_text(view.target)),
-                    tr('CAN bus: {}').format(view.bus), tr(STATE_LABELS[view.state])))
+  check = {'complete': 'Drive-start check complete; CAN observation stopped.',
+           'expired': 'Drive-start check timed out; retry on the next drive.',
+           'checking': 'Checking firmware at drive start (up to 10 seconds).',
+           'interrupted': 'Drive-start check was interrupted; retry on the next drive.'}.get(view.check_state)
+  lines = [f'{origin}: {current} ({age})', tr('Bundled firmware: {}').format(version_text(view.target)),
+           tr('CAN bus: {}').format(view.bus), tr(STATE_LABELS[view.state])]
+  if check is not None:
+    lines.append(tr(check))
+  return '\n'.join(lines)
 
 
 class OnroadFpgaNotice:
@@ -62,7 +70,7 @@ class OnroadFpgaNotice:
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 12., bounds.width - 40., 48.),
               tr('FPGA firmware update available.'), 36, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 59., bounds.width - 40., 40.),
-              f'{view.current.version} #{view.current.build_id} → {view.target.version} #{view.target.build_id}', 30)
+              tr('Drive-start check') + ': ' + f'{view.current.version} #{view.current.build_id} -> {view.target.version} #{view.target.build_id}', 30)
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 103., bounds.width - 40., 40.), tr(UPDATE_GUIDANCE), 30)
 
 

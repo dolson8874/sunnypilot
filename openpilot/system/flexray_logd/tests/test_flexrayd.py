@@ -4,6 +4,7 @@ import signal
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -213,35 +214,24 @@ def test_manager_restarts_only_exited_publisher(monkeypatch):
   assert started[-1] is None
 
 
-@pytest.mark.parametrize('failure', ['startup', 'poll'])
-def test_diagnostic_failure_does_not_stop_spi_publisher(monkeypatch, failure):
+@pytest.mark.parametrize('legacy_bus', (-1, 1, 2))
+def test_legacy_diagnostic_bus_does_not_start_a_can_subscriber(monkeypatch, legacy_bus):
   from openpilot.system.flexray_logd import flexrayd
-
-  handlers = {}
-  captures = []
-
-  class BrokenReceiver:
-    def __init__(self, bus):
-      assert bus == 1
-      if failure == 'startup':
-        raise OSError('diagnostic CAN socket unavailable')
-
-    def poll(self, now):
-      raise RuntimeError('diagnostic observer failed')
-
+  handlers, captures = {}, []
   def capture(pm, path, stop, **kwargs):
     kwargs['observe']()
     captures.append(not stop())
     handlers[signal.SIGTERM](signal.SIGTERM, None)
-
-  monkeypatch.setattr(flexrayd, 'Params', lambda: SimpleNamespace(get=lambda *args, **kwargs: 1, get_bool=lambda key: False))
-  monkeypatch.setattr(flexrayd, 'DiagnosticReceiver', BrokenReceiver)
+  monkeypatch.setattr(flexrayd, 'Params', lambda: SimpleNamespace(get=lambda *args, **kwargs: legacy_bus, get_bool=lambda key: False))
+  subscriber = Mock(side_effect=AssertionError('Capture must not subscribe to CAN diagnostics'))
+  monkeypatch.setattr(flexrayd.messaging, 'sub_sock', subscriber)
   monkeypatch.setattr(flexrayd, 'start_usb_inventory', lambda: None)
   monkeypatch.setattr(flexrayd.messaging, 'PubMaster', lambda services: SimpleNamespace(send=lambda *args: None))
   monkeypatch.setattr(flexrayd.signal, 'signal', lambda sig, handler: handlers.__setitem__(sig, handler))
   monkeypatch.setattr(flexrayd, 'run_capture', capture)
   flexrayd.main()
   assert captures == [True]
+  subscriber.assert_not_called()
 
 
 def test_native_stderr_exit_and_flood(tmp_path, monkeypatch):
@@ -386,32 +376,22 @@ def test_native_failure_reaches_rlog_via_cloudlog(tmp_path, monkeypatch):
   assert any('FlexRay USB descriptor' in record and 'saved-to-rlog' in record for record in records)
 
 
-def test_can_monitor_continues_during_native_retry(monkeypatch):
+def test_status_observation_continues_during_native_retry(monkeypatch):
   from openpilot.system.flexray_logd import flexrayd
-
   handlers, observed = {}, []
-
-  class Receiver:
-    def __init__(self, bus):
-      assert bus == 1
-
-    def poll(self, now):
-      observed.append(now)
-      if len(observed) == 3:
-        handlers[signal.SIGTERM](signal.SIGTERM, None)
-      return {'bus': 1, 'complete_fresh': True}
-
+  def report():
+    observed.append(time.monotonic())
+    if len(observed) == 3:
+      handlers[signal.SIGTERM](signal.SIGTERM, None)
   def failed_capture(*args, **kwargs):
     raise RuntimeError('native stage=usb_claim failed status 1')
-
   monkeypatch.setattr(flexrayd, 'Params', lambda: SimpleNamespace(get=lambda *args, **kwargs: 1, get_bool=lambda key: False))
-  monkeypatch.setattr(flexrayd, 'DiagnosticReceiver', Receiver)
-  monkeypatch.setattr(flexrayd, 'start_usb_inventory', lambda: None)
+  monkeypatch.setattr(flexrayd, 'start_usb_inventory', lambda: SimpleNamespace(report=report))
   monkeypatch.setattr(flexrayd, 'run_capture', failed_capture)
   monkeypatch.setattr(flexrayd.signal, 'signal', lambda sig, handler: handlers.__setitem__(sig, handler))
   monkeypatch.setattr(flexrayd.messaging, 'PubMaster', lambda services: SimpleNamespace(send=lambda *args: None))
   flexrayd.main()
-  assert len(observed) == 3
+  assert len(observed) >= 3  # A final USB inventory report is allowed during cleanup.
 
 
 def test_success_errno_and_statistics_are_not_native_errors():

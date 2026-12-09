@@ -14,12 +14,16 @@ from opendbc.car.landrover.values import CAR
 START = 1_000_000_000
 
 
-def test_readout_keeps_candidate_and_selector_distinct_and_hides_stale_values():
-  observation = GearObservation(4, START, 'S5', START + 100)
-  assert gear.readout_lines(observation, START + 100) == ('Gear candidate: 4', 'Selector display: S5')
-  assert gear.readout_lines(observation, START + DISPLAY_TIMEOUT_NS) == ('Gear candidate: Stale', 'Selector display: S5')
-  assert gear.readout_lines(GearObservation(), START) == ('Gear candidate: Waiting', 'Selector display: --')
-  assert gear.readout_lines(observation, START - 1) == ('Gear candidate: Stale', 'Selector display: --')
+@pytest.mark.parametrize('selector,compact', [('D', 'D'), ('S Auto', 'SA'), ('P', 'P'), ('R', 'R'), ('N', 'N')]
+                              + [(f'S{i}', str(i)) for i in range(1, 9)])
+def test_one_line_readout_preserves_selector_and_candidate(selector, compact):
+  observation = GearObservation(4, START, selector, START + 100)
+  assert gear.readout_text(observation, START + 100) == f'{compact} / 4'
+  assert gear.readout_text(observation, START + DISPLAY_TIMEOUT_NS) == f'{compact} / --'
+  assert gear.readout_text(GearObservation(), START) == '-- / --'
+  assert gear.readout_text(observation, START - 1) == '-- / --'
+  # Values outside 1..8 are evidence, not an invitation to invent an engaged gear.
+  assert gear.readout_text(GearObservation(12, START, selector, START), START) == f'{compact} / 12'
 
 
 def test_can_reader_uses_actual_can_fields_and_drops_invalid_events(monkeypatch):
@@ -86,10 +90,12 @@ def test_panel_uses_large_text_and_stays_inside_c3_bounds(monkeypatch, right_deb
   rect = rl.Rectangle(30, 30, 2100, 1020)
   widget.draw(rect, right_debug=right_debug)
   bounds = panel.call_args.args[0]
-  assert bounds.x >= rect.x + rect.width / 2
+  assert bounds.x < rect.x + rect.width / 2
+  status = gear.indicator_rect(rect, right_debug=right_debug)
+  assert bounds.y + bounds.height + 12 <= status.y
   assert bounds.x + bounds.width <= rect.x + rect.width - (224 if right_debug else 0)
   assert bounds.y + bounds.height < rect.y + rect.height
-  assert [c.args[1] for c in text.call_args_list] == ['Gear candidate: 4', 'Selector display: S5']
+  assert [c.args[1] for c in text.call_args_list] == ['5 / 4']
   assert all(c.args[3] == gear.FONT_SIZE for c in text.call_args_list)
 
 
@@ -117,3 +123,23 @@ def test_hiding_onroad_view_stops_optional_receivers(monkeypatch):
   road.AugmentedRoadView.hide_event(view)
   view._gear_readout.stop.assert_called_once()
   view._lead_markers.stop.assert_called_once()
+
+
+@pytest.mark.parametrize('width', (1530., 1800., 2100.))
+@pytest.mark.parametrize('bottom_debug', (False, True))
+@pytest.mark.parametrize('alert_height', (0., 271.))
+def test_readout_reserves_icon_status_debug_alert_and_radar_areas(width, bottom_debug, alert_height):
+  rect = rl.Rectangle(30, 30, width, 1020)
+  radar = road.DefenderLeadMarkers._readout_bounds(rect)
+  bounds = gear.readout_rect(rect, 280., bottom_debug=bottom_debug, alert_height=alert_height, avoid=radar)
+  assert bounds is not None
+  status = gear.indicator_rect(rect, bottom_debug=bottom_debug, alert_height=alert_height)
+  assert not rl.check_collision_recs(bounds, status)
+  assert bounds.y+ bounds.height < status.y
+  assert bounds.y >= rect.y+24
+  assert radar is None or not rl.check_collision_recs(bounds, radar)
+  assert bounds.y+bounds.height < rect.y+rect.height-alert_height
+
+
+def test_too_small_layout_is_hidden_instead_of_clipping():
+  assert gear.readout_rect(rl.Rectangle(0,0,180,150),300) is None

@@ -1373,3 +1373,27 @@ msgstr "보기"
 #: openpilot/selfdrive/ui/landrover/fpga_notice.py
 msgid "Disabled"
 msgstr "끔"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start observation"
+msgstr "주행 시작 시 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check"
+msgstr "주행 시작 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check complete; CAN observation stopped."
+msgstr "주행 시작 확인 완료: CAN 수신을 종료했습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check timed out; retry on the next drive."
+msgstr "주행 시작 확인 시간이 초과되었습니다. 다음 주행에서 다시 확인합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Checking firmware at drive start (up to 10 seconds)."
+msgstr "주행 시작 시 펌웨어를 확인하고 있습니다(최대 10초)."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check was interrupted; retry on the next drive."
+msgstr "주행 시작 확인이 중단되었습니다. 다음 주행에서 다시 확인합니다."

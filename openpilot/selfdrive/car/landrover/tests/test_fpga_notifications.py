@@ -151,7 +151,7 @@ class FakeReceiver:
 
 def setup_monitor(tmp_path, monkeypatch, platform='LANDROVER_DEFENDER_2023', supported=True):
   values = {'CarPlatformBundle': {'platform': platform}, 'FlexrayDiagnosticBus': 1, 'FlexrayLoggingEnabled': False}
-  params = SimpleNamespace(get=lambda key, **kwargs: values[key])
+  params = SimpleNamespace(get=lambda key, **kwargs: values.get(key))
   clock = [10.]
   monkeypatch.setattr(module, 'boot_id', lambda: BOOT)
   factory = Mock(side_effect=FakeReceiver)
@@ -191,26 +191,21 @@ def test_recording_disabled_still_observes_and_settings_pages_do_not_change_driv
   factory.assert_called_once()
 
 
-def test_vehicle_bus_disable_switch_and_observer_failure_cannot_leak_an_old_notice(tmp_path, monkeypatch):
+def test_legacy_diagnostic_bus_values_do_not_redirect_the_initial_check_and_other_cars_stop_it(tmp_path, monkeypatch):
   m, values, clock, factory = setup_monitor(tmp_path, monkeypatch)
+  values['FlexrayDiagnosticBus'] = -1
   m.update(True)
   first = m.receiver
-  first.events.extend([(OLD, 10.), (OLD, 11.)])
-  clock[0] = 11.
-  m.update(True)
-  assert m.view.onroad_due
-  values['FlexrayDiagnosticBus'] = -1
-  m.update(True, force=True)
-  assert first.stopped and m.view.state == 'disabled' and not m.view.onroad_due
+  assert first.bus == 1
   values['FlexrayDiagnosticBus'] = 2
   m.update(True, force=True)
-  assert m.receiver.bus == 2 and m.policy.pending is None
-  m.receiver.error = 'test subscriber error'
+  assert m.receiver is first and factory.call_count == 1
+  first.error = 'test subscriber error'
   m.update(True, force=True)
   assert m.view.state == 'unavailable' and not m.view.onroad_due
   m.update(True, vehicle='RANGEROVER_VOGUE_2017', force=True)
   assert not m.view.enabled and m.receiver is None
-  assert factory.call_count == 2
+  assert factory.call_count == 1
 
 
 def test_verified_job_completion_clears_the_separate_offroad_reminder(tmp_path, monkeypatch):
@@ -272,3 +267,80 @@ def test_bad_bundle_stops_notification_observation_without_crashing_ui(tmp_path,
   receiver.thread.join(1)
   assert receiver.ready and 'pinned image mismatch' in receiver.error
   assert receiver.drain() == ()
+
+
+
+def test_initial_check_closes_after_confirmation_and_rearms_only_on_the_next_drive(tmp_path, monkeypatch):
+  m, values, clock, factory = setup_monitor(tmp_path, monkeypatch)
+  values['FlexrayDiagnosticBus'] = -1
+  values['CarPlatformBundle'] = None  # Automatic vehicle recognition, as in route 0016.
+  m.update(True, vehicle='LANDROVER_DEFENDER_2023')
+  receiver = m.receiver
+  assert receiver.active and receiver.until == 20.
+  receiver.events.extend([(OLD, 10.), (OLD, 11.)])
+  clock[0] = 11.
+  m.update(True, vehicle='LANDROVER_DEFENDER_2023')
+  assert m.view.onroad_due and m.view.check_state == 'complete' and not receiver.active
+  clock[0] = 30.
+  m.update(True, vehicle='LANDROVER_DEFENDER_2023')
+  assert not receiver.active and m.view.historical and m.view.age == 19.
+  assert m.view.onroad_due  # Driving alerts may defer the information notice.
+  m.acknowledge('onroad')
+  assert not m.view.onroad_due
+  m.update(False, vehicle='LANDROVER_DEFENDER_2023', force=True)
+  assert m.view.offroad_due
+  clock[0] = 40.
+  m.update(True, vehicle='LANDROVER_DEFENDER_2023')
+  assert receiver.active and receiver.until == 50. and m.view.check_state == 'checking'
+  assert factory.call_count == 1
+
+
+def test_initial_check_timeout_stops_can_and_does_not_reuse_a_cached_version(tmp_path, monkeypatch):
+  m, _, clock, _ = setup_monitor(tmp_path, monkeypatch)
+  m.update(True)
+  receiver = m.receiver
+  receiver.events.append((OLD, 10.))
+  m.update(True, force=True)
+  clock[0] = 20.
+  receiver.events.append((OLD, 20.1))
+  m.update(True)
+  assert m.view.check_state == 'expired' and not receiver.active
+  assert m.view.current is None and not m.view.onroad_due
+  clock[0] = 100.
+  m.update(True)
+  assert not receiver.active and m.view.check_state == 'expired'
+
+
+def test_receiver_deadline_does_not_depend_on_ui_polling(tmp_path, monkeypatch):
+  import time
+  from openpilot.cereal import messaging
+  monkeypatch.setattr(module, 'load_release', Mock(return_value=((b'manifest', b'image'), {}, None)))
+  subscribe = Mock(return_value=object())
+  monkeypatch.setattr(messaging, 'sub_sock', subscribe)
+  receiver = module.IdentityReceiver(1, tmp_path)
+  receiver.until = time.monotonic()-.1
+  receiver.active = True
+  time.sleep(.05)
+  receiver.stop()
+  receiver.thread.join(1)
+  subscribe.assert_not_called()
+  assert not receiver.thread.is_alive()
+
+
+@pytest.mark.parametrize('persistent,selected', [('LANDROVER_DEFENDER_2023', True), ('RANGEROVER_VOGUE_2017', False), ('MOCK', False)])
+def test_automatic_vehicle_selection_is_preserved_offroad_without_a_manual_bundle(persistent, selected):
+  from opendbc.car.structs import car
+  from openpilot.selfdrive.car.landrover.fpga.worker import defender_selected, BOARD_PROFILES
+  raw = car.CarParams.new_message(carFingerprint=persistent).to_bytes()
+  params = SimpleNamespace(get=lambda key: raw if key == 'CarParamsPersistent' else None)
+  assert defender_selected(params) == selected
+  assert module.FIRMWARE_BUS == BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-v1'].diagnostic_bus == 1
+
+
+@pytest.mark.parametrize('selection', ({}, {'platform': None}, 'invalid'))
+def test_invalid_manual_selection_cannot_enable_automatic_maintenance(selection):
+  from opendbc.car.structs import car
+  from openpilot.selfdrive.car.landrover.fpga.worker import defender_selected
+  raw = car.CarParams.new_message(carFingerprint='LANDROVER_DEFENDER_2023').to_bytes()
+  params = SimpleNamespace(get=lambda key: selection if key == 'CarPlatformBundle' else raw)
+  assert not defender_selected(params)

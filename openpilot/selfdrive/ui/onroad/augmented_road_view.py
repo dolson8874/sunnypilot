@@ -10,7 +10,7 @@ from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import device, ui_state, UIStatus
-from openpilot.selfdrive.ui.onroad.alert_renderer import Alert, AlertRenderer
+from openpilot.selfdrive.ui.onroad.alert_renderer import Alert, AlertRenderer, ALERT_HEIGHTS
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
@@ -163,7 +163,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         or (self._lane_preference is not None and self._lane_preference.is_open)):
       return
     right_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH)
-    self._gear_readout.draw(self._content_rect, right_debug=right_debug)
+    bottom_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.BOTTOM, DeveloperUiState.BOTH)
+    radar_bounds = (DefenderLeadMarkers._readout_bounds(self._content_rect)
+                    if getattr(ui_state, 'defender_lead_markers', False) else None)
+    self._gear_readout.draw(self._content_rect, bottom_debug=bottom_debug, right_debug=right_debug,
+                            alert_height=ALERT_HEIGHTS.get(sm['selfdriveState'].alertSize, 0), avoid=radar_bounds)
 
   def _update_lane_preference(self, alert: Alert | None) -> None:
     trigger = None

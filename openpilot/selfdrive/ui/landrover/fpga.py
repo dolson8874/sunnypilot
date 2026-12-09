@@ -57,8 +57,6 @@ class FpgaUpdatePanel(Widget):
     )
     self._connection.set_enabled(False)
     self.items = [self._firmware,
-      button_item_sp(lambda: tr('FPGA identity CAN bus'), self._bus_label, callback=self.choose_bus, enabled=self.available,
-                     description=lambda: tr('Select the physical CAN bus. The Defender board was observed on CAN1. Disabled stops version notices.')),
       self._connection, self._status,
       button_item_sp(lambda: tr('Select FPGA device'), lambda: self.port or tr('Select'), callback=self.choose_device),
       button_item_sp(lambda: tr('Local preflight'), lambda: tr('Check'), callback=lambda: self.start('preflight'), enabled=self.available),
@@ -95,25 +93,6 @@ class FpgaUpdatePanel(Widget):
     if failed in PHASES:
       error = f'{tr("Failed stage")}: {tr(PHASES[failed])}\n{error}'
     return f'{tr(self.usb_message)}\n{phase}\n{tr("Elapsed")}: {elapsed:.0f} s\n{tr(readiness(self.params))}\n{error}'
-
-  def _bus_label(self):
-    bus = self.params.get('FlexrayDiagnosticBus', return_default=True)
-    return f'CAN{bus}' if type(bus) is int and bus in range(4) else tr('Disabled')
-
-  def choose_bus(self):
-    if not self.available():
-      return
-    choices = [tr('Disabled')] + [f'CAN{bus}' for bus in range(4)]
-    bus = self.params.get('FlexrayDiagnosticBus', return_default=True)
-    current = choices[bus+1] if type(bus) is int and bus in range(4) else choices[0]
-    def choose(result):
-      if result == DialogResult.CONFIRM and self.available() and self.dialog.selection in choices:
-        self.params.put('FlexrayDiagnosticBus', choices.index(self.dialog.selection)-1, block=True)
-        monitor = getattr(ui_state, 'defender_fpga', None)
-        if monitor is not None:
-          monitor.update(not ui_state.is_offroad(), force=True)
-    self.dialog = MultiOptionDialog(tr('FPGA identity CAN bus'), choices, current, callback=choose)
-    gui_app.push_widget(self.dialog)
 
   def choose_device(self):
     found = devices()

@@ -1,6 +1,6 @@
 """Bounded, read-only onroad CAN observation and deferred reminder storage."""
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
@@ -10,12 +10,14 @@ import time
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, boot_id, read_status, write_json
-from openpilot.selfdrive.car.landrover.fpga.update_policy import UpdatePolicy, FRESH_SECONDS
-from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, TRUSTED_IMAGE_SHA256, load_release
+from openpilot.selfdrive.car.landrover.fpga.update_policy import UpdatePolicy, FRESH_SECONDS, classify
+from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, TRUSTED_IMAGE_SHA256, load_release, defender_selected
 from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity, decode_firmware
-from opendbc.car.landrover.values import CAR
+from opendbc.car.landrover.values import CAR, CanBus
 
 TARGET = FirmwareIdentity(*(int(v) for v in EXPECTED_RELEASE['firmware_version'].split('.')), EXPECTED_RELEASE['build_id'])
+CHECK_SECONDS = 10.
+FIRMWARE_BUS = CanBus.CAN2FLEXRAY
 
 
 @dataclass(frozen=True)
@@ -33,12 +35,14 @@ class NoticeView:
   offroad_due: bool = False
   cycle: int = 0
   error: str = ''
+  check_state: str = 'idle'
 
 
 class IdentityReceiver:
   def __init__(self, bus, directory=STATE_DIR):
     self.bus, self.directory = bus, Path(directory)
     self.active = False
+    self.until = None
     self.stop_event = threading.Event()
     self.lock = threading.Lock()
     self.events = deque(maxlen=16)
@@ -93,7 +97,8 @@ class IdentityReceiver:
       self.ready = True
       last_io = -math.inf
       while not self.stop_event.is_set():
-        if self.active:
+        observing = self.active and (self.until is None or time.monotonic() < self.until)
+        if observing:
           if sock is None:
             sock = messaging.sub_sock('can', conflate=False)
           start = time.monotonic()
@@ -120,7 +125,7 @@ class IdentityReceiver:
           self.receipt = read_status(self.directory)
           self._flush()
           last_io = now
-        self.stop_event.wait(.05)
+        self.stop_event.wait(.05 if observing else 1.)
     except Exception as error:
       self.error = str(error)[:256]
       self.ready = True
@@ -155,6 +160,8 @@ class FirmwareMonitor:
     self.restored = False
     self.retry_at = 0.
     self.retry_delay = 1.
+    self.check_until = None
+    self.check_state = 'idle'
 
   def stop(self):
     if self.receiver is not None:
@@ -168,23 +175,31 @@ class FirmwareMonitor:
     self.next_poll = now + 1.
     try:
       selection = self.params.get('CarPlatformBundle') if self.supported else None
-      selected = isinstance(selection, dict) and selection.get('platform') == CAR.LANDROVER_DEFENDER_2023
-      selected = selected and vehicle in (None, CAR.LANDROVER_DEFENDER_2023)
-      bus = self.params.get('FlexrayDiagnosticBus', return_default=True) if selected else -1
-      bus = bus if type(bus) is int and bus in range(4) else -1
+      platform = selection.get('platform') if isinstance(selection, dict) else None
+      selected = self.supported and platform in (None, CAR.LANDROVER_DEFENDER_2023)
+      selected = selected and (vehicle == CAR.LANDROVER_DEFENDER_2023 or
+                               (vehicle is None and (not onroad or platform == CAR.LANDROVER_DEFENDER_2023)
+                                and defender_selected(self.params)))
+      # This Defender harness uses CAN1. Legacy optional logging statistics do
+      # not enable, disable or redirect the short firmware identification check.
+      bus = FIRMWARE_BUS if selected else -1
       context = (selected, bus)
       if context != self.context:
         self.stop()
         self.context, self.policy = context, UpdatePolicy(TARGET, bus, self.boot)
         self.restored, self.saved_revision = False, -1
         self.retry_at, self.retry_delay = 0., 1.
+        self.check_until, self.check_state = None, 'idle'
       if not selected:
         self.view = NoticeView(onroad=onroad)
         return
-      if bus < 0:
-        self.view = NoticeView(enabled=True, onroad=onroad)
-        return
-      if self.receiver is None and now >= self.retry_at:
+      if not onroad:
+        self.check_until = None
+        if self.check_state == 'checking':
+          self.check_state = 'interrupted'
+      elif self.check_until is None:
+        self.check_until, self.check_state = now + CHECK_SECONDS, 'checking'
+      if self.receiver is None and now >= self.retry_at and (not onroad or self.check_state == 'checking'):
         self.receiver = self.receiver_factory(bus, self.directory)
       worker = self.receiver
       if worker is not None and worker.ready and not self.restored:
@@ -193,13 +208,23 @@ class FirmwareMonitor:
       self.policy.transition(onroad, now)
       error = worker.error if worker is not None else ''
       if worker is not None:
-        worker.active = onroad and not bool(error)
+        worker.until = self.check_until
+        worker.active = onroad and not error and self.check_state == 'checking' and now < self.check_until
         for identity, stamp in worker.drain():
-          self.policy.accept(identity, stamp, now)
+          if (onroad and self.check_state == 'checking' and stamp <= self.check_until
+              and self.policy.accept(identity, stamp, now)):
+            self.check_state = 'complete'
+            worker.active = False
+            cloudlog.info(f'Defender FPGA drive-start check: bus={bus} firmware={identity.version} '
+                          + f'build={identity.build_id} result={classify(identity, TARGET)}')
+            break
         if worker.ready and not error:
           completed = verified_completion(worker.receipt, worker.manifest_hash, bus, self.boot, now)
           if completed is not None:
             self.policy.completed(completed)
+      if onroad and self.check_state == 'checking' and now >= self.check_until:
+        self.check_state = 'expired'
+        cloudlog.info('Defender FPGA drive-start check timed out; firmware not confirmed')
       if error:
         self.stop()
         self.retry_at = now + self.retry_delay
@@ -207,12 +232,15 @@ class FirmwareMonitor:
       record = self.policy.record
       age = now-record.stamp if record is not None and record.boot == self.boot and now >= record.stamp else None
       ready = worker is not None and worker.ready and not error
+      checked = bool(ready and self.check_state == 'complete' and record is not None and record.stamp > self.policy.completed_at)
+      state = 'unavailable' if error else classify(record.identity, TARGET) if checked else self.policy.live_state(now) if ready else 'waiting'
       self.view = NoticeView(
-        enabled=True, state='unavailable' if error else self.policy.live_state(now) if ready else 'waiting', bus=bus,
+        enabled=True, state=state, bus=bus,
         current=record.identity if record else None, pending=self.policy.pending.identity if self.policy.pending else None,
-        age=age, historical=not onroad or record is None or record.boot != self.boot,
-        onroad=onroad, onroad_due=bool(ready and self.policy.onroad_due(now)),
+        age=age, historical=True,
+        onroad=onroad, onroad_due=bool(checked and onroad and self.policy.pending is not None and not self.policy.onroad_shown),
         offroad_due=bool(ready and self.policy.offroad_due()), cycle=self.policy.cycle, error=error,
+        check_state=self.check_state,
       )
       self._save()
     except Exception:
@@ -230,4 +258,4 @@ class FirmwareMonitor:
     if self.policy is not None:
       self.policy.acknowledge(stage)
       self._save()
-      self.update(self.view.onroad, force=True)
+      self.view = replace(self.view, **{f'{stage}_due': False})

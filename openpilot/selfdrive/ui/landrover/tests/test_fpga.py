@@ -126,31 +126,10 @@ def test_connected_without_readable_identity_offers_retry(panel, monkeypatch):
   popen.assert_not_called()
 
 
-def test_identity_bus_is_explicit_offroad_only_and_never_starts_programming(panel, monkeypatch):
-  view, state, popen, params = panel
-  assert view._bus_label() == 'Disabled'
-  callback = {}
-  def dialog(title, options, current, **kwargs):
-    assert options == ['Disabled', 'CAN0', 'CAN1', 'CAN2', 'CAN3']
-    assert current == 'Disabled'
-    callback.update(kwargs)
-    return SimpleNamespace(selection='CAN1')
-  push = Mock()
-  monkeypatch.setattr(fpga, 'MultiOptionDialog', dialog)
-  monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
-  view.choose_bus()
-  state.is_offroad = lambda: False
-  callback['callback'](DialogResult.CONFIRM)
-  assert params.get('FlexrayDiagnosticBus', return_default=True) == -1
-  state.is_offroad = lambda: True
-  callback['callback'](DialogResult.CONFIRM)
-  assert params.get('FlexrayDiagnosticBus') == 1 and view._bus_label() == 'CAN1'
-  state.is_offroad = lambda: False
-  view.choose_bus()
-  push.assert_called_once()
-  params.put('CarPlatformBundle', {'platform': 'RANGEROVER_VOGUE_2017'}, block=True)
-  state.is_offroad = lambda: True
-  assert not view.available()
-  view.choose_bus()
-  push.assert_called_once()
+def test_diagnostic_bus_selector_is_removed_without_changing_saved_values(panel):
+  view, _, popen, params = panel
+  params.put('FlexrayDiagnosticBus', -1, block=True)
+  assert not hasattr(view, 'choose_bus') and not hasattr(view, '_bus_label')
+  view.show_event()
+  assert params.get('FlexrayDiagnosticBus') == -1
   popen.assert_not_called()

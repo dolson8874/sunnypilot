@@ -7,24 +7,38 @@ import pyray as rl
 from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.onroad.flexray_status import indicator_rect
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
-from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.gear_candidate import GearCandidateDecoder, GearObservation
 from opendbc.car.landrover.values import CanBus
 
 
-FONT_SIZE = 40.
+FONT_SIZE = 72.
+SELECTOR_LABELS = {'S Auto': 'SA', **{f'S{i}': str(i) for i in range(1, 9)}}
 
 
-def readout_lines(observation, now_ns):
-  if observation.candidate_current(now_ns):
-    candidate = str(observation.candidate_raw)
-  else:
-    candidate = tr('Waiting') if observation.candidate_raw is None else tr('Stale')
+def readout_text(observation, now_ns):
   selector = observation.selector if observation.selector_current(now_ns) else '--'
-  return tr('Gear candidate') + ': ' + candidate, tr('Selector display') + ': ' + selector
+  selector = SELECTOR_LABELS.get(selector, selector)
+  candidate = str(observation.candidate_raw) if observation.candidate_current(now_ns) else '--'
+  return f'{selector} / {candidate}'
+
+
+def readout_rect(rect, width, *, bottom_debug=False, right_debug=False, alert_height=0, avoid=None):
+  # Always reserve the status/icon stack so toggling FlexRay status does not move the gear.
+  anchor = indicator_rect(rect, bottom_debug, right_debug, alert_height)
+  if anchor is None:
+    return None
+  scale = .5 if rect.height < 700 else 1.
+  height, gap = 100. * scale, 12. * scale
+  bounds = rl.Rectangle(anchor.x, anchor.y - gap - height, width, height)
+  if avoid is not None and rl.check_collision_recs(bounds, avoid):
+    bounds.y = avoid.y - gap - height
+  if width > min(anchor.width, rect.width * .4) or bounds.y < rect.y + 24. * scale:
+    return None
+  return bounds
 
 
 class DefenderGearReadout:
@@ -66,19 +80,15 @@ class DefenderGearReadout:
     self._thread = threading.Thread(target=self._run, name='defender_gear_display', daemon=True)
     self._thread.start()
 
-  def draw(self, rect, *, right_debug=False):
+  def draw(self, rect, *, bottom_debug=False, right_debug=False, alert_height=0, avoid=None):
     self._start()
-    lines = readout_lines(self._observation, time.monotonic_ns())
-    if self._failed:
-      lines = (tr('Gear candidate') + ': ' + tr('Unavailable'), lines[1])
-    font = font_fallback(gui_app.font(FontWeight.SEMI_BOLD))
-    sizes = [measure_text_cached(font, text, FONT_SIZE) for text in lines]
-    width, height = max(size.x for size in sizes) + 32., FONT_SIZE * 2 + 30.
-    # Upper right, away from center speed/lane controls and upper-left radar values.
-    right_space = 224. if right_debug else 0.
-    bounds = rl.Rectangle(rect.x + rect.width - right_space - width - 24., rect.y + 180., width, height)
-    if width > rect.width * .40 or bounds.y + height > rect.y + rect.height:
+    text = readout_text(self._observation, time.monotonic_ns())
+    font = font_fallback(gui_app.font(FontWeight.BOLD))
+    scale = .5 if rect.height < 700 else 1.
+    size = FONT_SIZE * scale
+    width = measure_text_cached(font, text, size).x + 32. * scale
+    bounds = readout_rect(rect, width, bottom_debug=bottom_debug, right_debug=right_debug, alert_height=alert_height, avoid=avoid)
+    if bounds is None:
       return
     rl.draw_rectangle_rounded(bounds, .12, 8, rl.Color(0, 0, 0, 190))
-    for i, text in enumerate(lines):
-      rl.draw_text_ex(font, text, rl.Vector2(bounds.x + 16., bounds.y + 10. + i * (FONT_SIZE + 10.)), FONT_SIZE, 0., rl.WHITE)
+    rl.draw_text_ex(font, text, rl.Vector2(bounds.x + 16. * scale, bounds.y + 10. * scale), size, 0., rl.WHITE)

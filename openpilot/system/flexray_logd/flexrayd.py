@@ -19,7 +19,6 @@ from openpilot.selfdrive.car.landrover.fpga.maintenance import blocked, lease
 from openpilot.cereal import messaging
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
-from openpilot.system.flexray_logd.diagnostics import DiagnosticReceiver
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.flexray_logd.native_capture import NativeCaptureLog
 from openpilot.system.flexray_logd.status import CaptureStatus
@@ -197,32 +196,12 @@ def main() -> None:
   startup = LoggerStartup(pm, params, telemetry, record_source5=record_source5)
   startup.poll()
   inventory = start_usb_inventory()
-  receiver = None
-  bus = params.get('FlexrayDiagnosticBus', return_default=True)
-  if bus in range(4):
-    try:
-      receiver = DiagnosticReceiver(bus)
-    except Exception:
-      cloudlog.exception('FlexRay diagnostic subscriber unavailable; SPI capture continues')
-  elif bus == -1:
-    cloudlog.info('FlexrayDiagnosticBus=-1: FPGA CAN diagnostics disabled; observed vehicle uses bus 1, configure explicitly')
-  elif bus != -1:
-    cloudlog.error(f'Invalid FlexrayDiagnosticBus={bus}; select -1 (disabled) or 0..3')
 
   def observe():
-    nonlocal receiver
     startup.poll()
     telemetry.publish()
     if inventory is not None:
       inventory.report()
-    if receiver is not None:
-      try:
-        status = receiver.poll(time.monotonic())
-        if status is not None:
-          cloudlog.info('FPGA logging diagnostic: ' + json.dumps(status, sort_keys=True))
-      except Exception:
-        cloudlog.exception('FlexRay diagnostic subscriber failed; SPI capture continues')
-        receiver = None
 
   try:
     retries = 0

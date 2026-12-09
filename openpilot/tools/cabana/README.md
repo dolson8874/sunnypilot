@@ -290,17 +290,14 @@ python3 -m openpilot.system.flexray_logd.diagnostics --bus 0
 python3 -m openpilot.system.flexray_logd.diagnostics --bus 0 --rlog /path/to/rlog.zst
 ```
 
-For automatic read-only monitoring alongside the managed FlexRay publisher, set
-`FlexrayDiagnosticBus` after building the updated Params library:
-
-```bash
-python3 -c 'from openpilot.common.params import Params; Params().put("FlexrayDiagnosticBus", 0, block=True)'
-```
-
-The default is **-1** (disabled); set -1 to disable again. Bus configuration takes
-effect on the next FlexRay publisher start (offroad/onroad or its menu toggle).
-Normal loggerd conditions still apply. The monitor only subscribes to CAN; pandad
-retains ownership. Its report continues during SPI reconnect retries.
+This C3 Defender WIP no longer starts continuous CAN statistics decoding in the
+managed capture process or exposes a diagnostic-bus selector. Raw CAN records
+remain in rlog for the offline command above; the live CLI is still an explicitly
+started diagnostic tool. The legacy `FlexrayDiagnosticBus` value is ignored by
+the capture process and by firmware identification. Defender firmware identity
+is checked separately on its known CAN1 harness at drive start, using two fresh
+consistent records within ten seconds, then its CAN observer closes. The retained
+result is labeled as a drive-start observation rather than a live measurement.
 
 Each 8-byte diagnostic frame has byte0 **0x20..0x27** (version 2 plus page),
 byte1 an 8-bit snapshot sequence, and **six packed snapshot bytes in bytes2..7**.
@@ -489,15 +486,10 @@ command writes and deadline expiry fail visibly. This fixes a code weakness; it
 does **not** establish the cause of the previously observed C3X failure.
 
 In the investigated vehicle, FPGA firmware 1.0.0/build 1 was observed on **Panda
-CAN bus 1**. Configure it explicitly on that vehicle:
-
-```bash
-python3 -c 'from openpilot.common.params import Params; Params().put("FlexrayDiagnosticBus", 1, block=True)'
-```
-
-Restart the FlexRay publisher to load the setting. Default **-1 disables CAN
-monitoring**; do not assume bus 1 on other installations. CAN monitoring continues
-while native capture retries. Two consecutive valid measurement intervals with
+CAN bus 1**. Decode that recorded bus with the offline CLI above (`--bus 1`);
+other installations require their actual physical bus. No Params bus setting or
+capture restart enables automatic statistics decoding in this C3 WIP.
+Two consecutive valid measurement intervals with
 positive input demand, a full FIFO and zero SPI-completed-byte growth report
 `SPI 읽기 미진행` (SPI read not progressing). Zero service is not evidence that
 7.5 MHz bandwidth is insufficient. Missing/stale/ambiguous snapshots remain

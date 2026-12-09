@@ -206,26 +206,33 @@ Open **Settings → Land Rover → FPGA Firmware Update**. Connect a **Micro USB
 **USB-C to USB-A adapter**. A charge-only cable is insufficient. Select the
 specific connected FPGA device; reconnecting requires selecting it again.
 
-Firmware notices are enabled only for the selected **Defender on this C3 WIP**.
-In this page, explicitly select **FPGA identity CAN bus** for the physical
-connection (the observed Defender board uses CAN1). The default **Disabled**
-(`FlexrayDiagnosticBus=-1`) does not observe versions or show update notices.
-The read-only CAN observer operates onroad independently of FlexRay recording.
-Two fresh, consistent firmware identities are required before comparison.
+Firmware notices are enabled only for a selected or currently recognized **Defender
+on this C3 WIP**. At each actual onroad transition the read-only observer checks
+firmware identity on the Defender harness **CAN1**, independently of FlexRay
+recording and the legacy `FlexrayDiagnosticBus` value. Two fresh, consistent
+identities are required. Observation stops after confirmation or a **10-second**
+deadline; it does not keep decoding CAN throughout the drive. No identity is
+inferred when reception fails, and the next drive starts a new check.
+
 Known predecessor releases 1.0.0/build1 and 1.1.0/build6 receive an eight-second
 onroad information notice directing you to the **Land Rover** menu; driving
-warnings take priority. Unknown builds need compatibility confirmation and are
-not automatically recommended for replacement.
-
+warnings take priority. The result is labeled as a drive-start observation with
+its age, rather than continuous live version confirmation. Unknown builds need
+compatibility confirmation and are not automatically recommended for replacement.
 After the actual offroad transition, an unfinished recommendation has a separate
-**View / Later** reminder, even if the onroad notice was already shown. It labels
-the saved value as a last-drive observation, not a live offroad confirmation.
-**View** opens the manual update page without starting programming. A fresh
-matching identity or a matching successful Verify-and-boot receipt clears the
-reminder. Reception expires after three seconds; cached identities are never
-treated as fresh after restart. This checks reported identity, not cryptographic
-proof of the running image. Other vehicles do not start this observer or receive
-these notices. Actual C3 notification behavior and resource use remain unverified.
+**View / Later** reminder. **View** opens the manual update page without programming.
+A newly checked matching identity or a successful Verify-and-boot receipt clears
+the reminder. Cached identities never become fresh evidence after a UI restart.
+This checks reported identity, not cryptographic proof of the running image.
+Other vehicles do not start this observer or receive these notices.
+
+The diagnostic bus selector and automatic continuous CAN statistics decoding
+have been removed. Raw CAN `0x1FA` remains in normal route logs, including the
+unchanged eight packed statistics pages and firmware record. Offline decoding is
+available with `python -m openpilot.system.flexray_logd.diagnostics --bus 1 --rlog PATH`.
+The old stored `FlexrayDiagnosticBus` key is retained for compatibility and has
+no effect on the automatic drive-start check or capture path. Actual C3 notification
+behavior and resource use remain unverified after these changes.
 
 The explicitly confirmed operation follows **Program → Verify → full flash readback → FPGA
 reboot → fresh expected firmware identity → Complete**. The verify-only option
@@ -280,7 +287,7 @@ This branch records physical CAN through pandad and loggerd. The Defender uses C
 
 In **Settings → Land Rover**, **Record FlexRay Data** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.
 
-Enable recording to adjust **Show FlexRay Receive Status** and **Skip FlexRay source 5 recording**. The receive indicator defaults to on and shows frames per second for sources 4 and 6. Skipping source 5 defaults to off and can be changed while offroad. It takes effect the next time capture starts. For the optional physical CAN `0x1FA` diagnostics, `FlexrayDiagnosticBus=-1` keeps observation disabled until a Panda bus is selected.
+Enable recording to adjust **Show FlexRay Receive Status** and **Skip FlexRay source 5 recording**. The receive indicator defaults to on and shows frames per second for sources 4 and 6. Skipping source 5 defaults to off and can be changed while offroad. It takes effect the next time capture starts. Physical CAN `0x1FA` is preserved in the ordinary CAN log for offline diagnosis; no continuous automatic diagnostic decoder runs alongside capture.
 
 On C3, enable **Defender Lead Markers** in **Settings → Land Rover** to see a filled green triangle for the Comma model lead and a filled red triangle for the CAN1 radar lead candidate. A matched target has one green-and-red triangle. Distance (m) and longitudinal relative speed (m/s) appear in a fixed readout in the upper-left part of the road view. The radar candidate is selected from the predicted ego path and its own slot history. The camera lead is compared to that candidate for display. Enable **Defender Surrounding Radar Markers** to show up to four other stable radar candidates as orange triangles, with distance and relative speed alongside each marker when space permits. This display works with stock ACC and is independent of the USB FlexRay recording switch.
 
@@ -425,7 +432,7 @@ Your continuous love and support are greatly appreciated! Enjoy 🥰
 
 Open **Settings → Land Rover** for lane position preference, the RR2017-specific MADS option, Defender radar markers, FlexRay recording and screen recording. Existing values and driving-state restrictions are preserved. Vehicle selection remains in **Vehicle**; Blendful and model selection remain in **Models**. The driving-screen lane-position shortcut is unchanged. The C3 FPGA page shows USB connection and the manual JTAG workflow; it requires the matching hash-pinned bundle and configured tool profile before programming is enabled.
 
-Enable **Settings → Land Rover → Defender Gear Candidate** to compare the CAN0 `0x18D` raw gear candidate with the `0x108` selector display on a C3 Defender. The option defaults to off, persists across restarts and applies immediately. The upper-right panel shows, for example, **Gear candidate: 4** and **Selector display: S5**; these values may differ. Neither value is a confirmed mechanically engaged gear. Candidate reception older than 0.5 seconds is shown as **Stale**; missing selector data is shown as `--`. The display works independently of radar markers and LKAS engagement, yields to major alerts and the lane-position editor, and never changes steering, cruise control or driving-gear validation. Original CAN data remains in the normal driving logs. If a screen recording is needed with radar markers off, select **UI Screen Recording → On** separately.
+Enable **Settings → Land Rover → Defender Gear Candidate** to compare the CAN0 `0x18D` raw gear candidate with the `0x108` selector display on a C3 Defender. The option defaults to off, persists across restarts and applies immediately. A bold, size-72 single-line readout appears on the left above the FlexRay status and driver-icon area: **D / 7**, **SA / 7**, or **5 / 4**. The left value is the selector display (sport automatic is `SA`, manual sport selections are 1–8); the right value remains the unconfirmed raw gear candidate. These values may differ. The candidate is not a confirmed mechanically engaged gear and is not clamped to 1–8. Either value is replaced by `--` when missing or older than 0.5 seconds. The layout reserves bottom debug/alert space and the fixed radar readout, and omits explanatory lines. The display works independently of radar markers and LKAS engagement, yields to major alerts and the lane-position editor, and never changes steering, cruise control or driving-gear validation. Original CAN data remains in the normal driving logs. If a screen recording is needed with radar markers off, select **UI Screen Recording → On** separately.
 
 The general CAN DBC defines `GEAR_CODE_CANDIDATE_RAW`; the separate radar DBC adds raw Q/R/F views for all 40 slots. Their physical roles remain unconfirmed. In particular, F=0 does not by itself remove a radar candidate or identify an empty slot.
 
