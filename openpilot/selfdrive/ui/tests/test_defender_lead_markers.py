@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pyray as rl
 
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
-from openpilot.selfdrive.ui.onroad.defender_radar import RadarMarkerScans, Target, model_target, select_radar_target
+from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS, RadarMarkerScans, Target, model_target, select_radar_target
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
@@ -69,17 +69,17 @@ def test_radar_candidates_require_consecutive_can1_scans():
   scans.update(START + PERIOD, frames(15))
   assert stable_targets() == ()
   scans.update(START + 2 * PERIOD, frames(0, distance=45))
-  assert stable_targets() == (Target(START + PERIOD, 30., 1., -2., slot=4),)
+  assert stable_targets() == (Target(START + PERIOD, 30., 1., -2., slot=4, valid_until_ns=scans.deadline_ns),)
   scans.update(START + 3 * PERIOD, frames(1, source=0))
   scans.update(START + 4 * PERIOD, frames(1))
   assert stable_targets() == ()  # The slot jumped from 30 to 45 meters.
   scans.update(START + 5 * PERIOD, frames(2))
   assert stable_targets() == ()  # 45 to 30 meters also starts a new observation.
   scans.update(START + 6 * PERIOD, frames(3))
-  assert stable_targets() == (Target(START + 5 * PERIOD, 30., 1., -2., slot=4),)
-  scans.update(START + 6 * PERIOD + SCAN_TIMEOUT_NS + 1, frames(4))
+  assert stable_targets() == (Target(START + 5 * PERIOD, 30., 1., -2., slot=4, valid_until_ns=scans.deadline_ns),)
+  scans.update(START + 6 * PERIOD + MAX_RECEIVE_GAP_NS + 1, frames(4))
   assert stable_targets() == ()
-  stamp = START + 6 * PERIOD + SCAN_TIMEOUT_NS + 1
+  stamp = START + 6 * PERIOD + MAX_RECEIVE_GAP_NS + 1
   scans.update(stamp + PERIOD, frames(5))
   scans.update(stamp + 2 * PERIOD, frames(6, reinitialized=True))
   assert stable_targets()

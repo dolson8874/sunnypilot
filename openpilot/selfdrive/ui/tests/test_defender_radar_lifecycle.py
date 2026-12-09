@@ -1,0 +1,193 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pyray as rl
+import pytest
+
+from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
+from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS, RadarMarkerScans, select_radar_target, target_is_current
+from opendbc.car.can_definitions import CanData
+
+
+START = 2_000_000_000
+PERIOD = 110_000_000
+SLOT = 4
+
+
+def scan_frames(scans, counter, *, occupied=True, restart=False, speed_raw=2048, source=1):
+  m0, _, m2, _, m4, _ = scans.decoder.layout.slots[SLOT]
+  payloads = {m0: (0x1fdfc50 << 36) if restart else 0,
+              m2: 300 << 28 | speed_raw << 39 | 1032 << 51,
+              m4: ((SLOT + 1) if occupied else 0) << 20 | 7 << 16}
+  return [CanData(address, (counter | payloads.get(address, 0)).to_bytes(message.size, 'little'), source)
+          for address, message in sorted(scans.decoder.layout.messages.items())]
+
+
+def tracked_scan():
+  scans = RadarMarkerScans()
+  for i in range(3):
+    scans.update(START + i * PERIOD, scan_frames(scans, i))
+  assert len(scans.targets) == 1 and scans.targets[0].stable
+  return scans
+
+
+def test_live_snapshot_survives_old_member_age_without_rewriting_measurement_time():
+  scans = tracked_scan()
+  target = scans.targets[0]
+  assert target.time_ns == START + PERIOD
+  assert scans.received_ns == START + 2 * PERIOD
+  assert scans.deadline_ns == scans.received_ns + 3 * PERIOD
+  now = scans.received_ns + PERIOD - 1
+  scans.expire(now)
+  assert now - target.time_ns > 200_000_000
+  assert target_is_current(target, now)
+  assert select_radar_target(scans.targets, None, [0., 100.], [-1., -1.], now) == (target, False)
+  assert not target_is_current(target, target.time_ns - 1)
+  assert not target_is_current(target, target.valid_until_ns + 1)
+
+
+def test_new_complete_vacancy_clears_old_slot_and_reuse_needs_new_history():
+  scans = tracked_scan()
+  scans.update(START + 3 * PERIOD, scan_frames(scans, 3, occupied=False))
+  assert scans.targets[0].stable  # The vacancy scan is still being assembled.
+  scans.update(START + 4 * PERIOD, scan_frames(scans, 4))
+  assert scans.targets == ()  # The verified vacancy immediately removes the old target.
+  scans.update(START + 5 * PERIOD, scan_frames(scans, 5))
+  assert not scans.targets[0].stable
+  scans.update(START + 6 * PERIOD, scan_frames(scans, 6))
+  assert scans.targets[0].stable
+
+
+def test_restart_cannot_reuse_the_old_identity_even_with_unchanged_position():
+  scans = tracked_scan()
+  scans.update(START + 3 * PERIOD, scan_frames(scans, 3, restart=True))
+  scans.update(START + 4 * PERIOD, scan_frames(scans, 4))
+  assert not scans.targets[0].stable
+  scans.update(START + 5 * PERIOD, scan_frames(scans, 5))
+  assert not scans.targets[0].stable
+  scans.update(START + 6 * PERIOD, scan_frames(scans, 6))
+  assert scans.targets[0].stable
+
+
+@pytest.mark.parametrize('traffic', ['none', 'headers', 'wrong_bus', 'duplicate', 'missing_member', 'wrong_counter'])
+def test_incomplete_or_unrelated_traffic_cannot_refresh_the_watchdog(traffic):
+  scans = tracked_scan()
+  frames = scan_frames(scans, 3)
+  if traffic == 'headers':
+    frames = frames[:1]
+  elif traffic == 'wrong_bus':
+    frames = scan_frames(scans, 3, source=0)
+  elif traffic == 'duplicate':
+    frames.insert(2, frames[1])
+  elif traffic == 'missing_member':
+    frames.pop(2)
+  elif traffic == 'wrong_counter':
+    address, data, source = frames[2]
+    frames[2] = CanData(address, bytes([(data[0] & 0xf0) | 9]) + data[1:], source)
+  elif traffic == 'none':
+    frames = []
+  scans.update(START + 3 * PERIOD, frames)
+  # The first header may still legitimately publish the preceding complete scan.
+  old = scans.targets
+  deadline = scans.deadline_ns
+  for i in range(4, 9):
+    bad = scan_frames(scans, i)[:1] if traffic not in ('none', 'wrong_bus') else []
+    scans.update(START + i * PERIOD, bad)
+    assert scans.deadline_ns in (deadline, 0)
+  assert scans.targets == () and scans.deadline_ns == 0
+  assert not target_is_current(old[0], deadline + 1)
+
+
+def test_receive_watchdog_is_bounded_and_old_packets_cannot_revive_it():
+  scans = RadarMarkerScans()
+  period = 170_000_000
+  for i in range(3):
+    scans.update(START + i * period, scan_frames(scans, i))
+  target = scans.targets[0]
+  assert scans.deadline_ns == scans.received_ns + MAX_RECEIVE_GAP_NS
+  assert target.valid_until_ns <= target.time_ns + MAX_RECEIVE_GAP_NS
+  scans.expire(scans.deadline_ns + 1)
+  assert scans.targets == ()
+  scans.update(START + period, scan_frames(scans, 1))
+  assert scans.targets == ()
+
+
+def test_unknown_scan_then_recovery_requires_consecutive_new_observations():
+  scans = tracked_scan()
+  broken = scan_frames(scans, 3)
+  broken.pop(2)
+  scans.update(START + 3 * PERIOD, broken)
+  scans.update(START + 4 * PERIOD, scan_frames(scans, 4))
+  assert scans.targets[0].stable  # No verified vacancy; bounded receive wait.
+  scans.update(START + 5 * PERIOD, scan_frames(scans, 5))
+  assert not scans.targets[0].stable  # The gap cannot carry the old history.
+  scans.update(START + 6 * PERIOD, scan_frames(scans, 6))
+  assert scans.targets[0].stable
+
+
+def test_counter_wrap_and_zero_relative_speed_preserve_occupied_track():
+  scans = RadarMarkerScans()
+  for i, counter in enumerate((14, 15, 0, 1)):
+    scans.update(START + i * PERIOD, scan_frames(scans, counter))
+  assert scans.targets[0].stable
+  assert scans.targets[0].speed == 0.
+  now = START + 3 * PERIOD
+  assert select_radar_target(scans.targets, None, [0., 100.], [-1., -1.], now)[0] is scans.targets[0]
+  assert select_radar_target(scans.targets, None, [0., 100.], [5., 5.], now) == (None, False)
+
+
+def test_display_uses_new_snapshot_immediately_and_keeps_fresh_model_separate(monkeypatch):
+  scans = tracked_scan()
+  widget = markers.DefenderLeadMarkers()
+  monkeypatch.setattr(widget, '_start', lambda: None)
+  draw = Mock(return_value=[])
+  monkeypatch.setattr(widget, '_draw_leads', draw)
+  model = SimpleNamespace(timestampEof=0, leadsV3=[], velocity=SimpleNamespace(x=[10.]),
+                          position=SimpleNamespace(x=[0., 100.], y=[-1., -1.]))
+
+  class State:
+    valid = {'modelV2': True}
+    logMonoTime = {'modelV2': 0}
+
+    def __getitem__(self, key):
+      assert key == 'modelV2'
+      return model
+
+  now = scans.received_ns + PERIOD - 1
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: now)
+  model.timestampEof = now
+  widget._targets = scans.targets
+  renderer = SimpleNamespace(project_defender_lead=lambda *args: (100., 100.))
+  rect = rl.Rectangle(0., 0., 2160., 1080.)
+  widget.draw(rect, renderer, State())
+  assert draw.call_args.args[2] == (100., 100.)
+  assert widget._markers[1] is scans.targets[0]
+  # A new empty snapshot must remove the marker without waiting for a timer/model frame.
+  widget._targets = ()
+  widget.draw(rect, renderer, State())
+  assert draw.call_args.args[2] is None
+  widget._targets = scans.targets
+  widget.draw(rect, renderer, State())
+  assert draw.call_args.args[2] == (100., 100.)
+  now = scans.deadline_ns + 1
+  model.timestampEof = now
+  widget.draw(rect, renderer, State())
+  assert draw.call_args.args[2] is None
+
+
+def test_receiver_expires_on_socket_timeout_without_any_new_can(monkeypatch):
+  scans = tracked_scan()
+  widget = markers.DefenderLeadMarkers()
+  widget._targets = scans.targets
+  monkeypatch.setattr(markers, 'RadarMarkerScans', lambda: scans)
+  monkeypatch.setattr(markers, 'drop_realtime', lambda: None)
+  monkeypatch.setattr(markers.messaging, 'sub_sock', lambda *args, **kwargs: object())
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: scans.received_ns + MAX_RECEIVE_GAP_NS + 1)
+
+  def empty(_):
+    widget._stop.set()
+    return None
+
+  monkeypatch.setattr(markers.messaging, 'recv_one', empty)
+  widget._run()
+  assert widget._targets == ()

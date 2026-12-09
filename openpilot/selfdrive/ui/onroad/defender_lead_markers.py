@@ -9,7 +9,7 @@ from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
-from openpilot.selfdrive.ui.onroad.defender_radar import RadarMarkerScans, model_target, select_radar_target
+from openpilot.selfdrive.ui.onroad.defender_radar import RadarMarkerScans, model_target, select_radar_target, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -22,7 +22,6 @@ COMMA_COLOR = rl.Color(92, 235, 127, 255)
 RADAR_COLOR = rl.Color(255, 78, 78, 255)
 SURROUNDING_COLOR = rl.Color(255, 163, 63, 255)
 MAX_SURROUNDING_MARKERS = 4
-DISPLAY_INTERVAL = 0.2
 LEAD_MARKER_SIZE = (42., 32.)
 SURROUNDING_MARKER_SIZE = (34., 26.)
 MARKER_OUTLINE = 3.
@@ -35,7 +34,8 @@ class DefenderLeadMarkers:
     self._thread = None
     self._targets = ()
     self._enabled = False
-    self._next_update = 0.
+    self._last_targets = None
+    self._last_model_time = 0
     self._markers = ()
     self._surrounding = ()
 
@@ -44,7 +44,8 @@ class DefenderLeadMarkers:
     self._stop.set()
     self._markers = ()
     self._surrounding = ()
-    self._next_update = 0.
+    self._last_targets = None
+    self._last_model_time = 0
 
   def _run(self):
     try:
@@ -54,11 +55,15 @@ class DefenderLeadMarkers:
       while not self._stop.is_set():
         msg = messaging.recv_one(sock)
         if msg is None or not msg.valid:
+          decoder.expire(time.monotonic_ns())
+          self._targets = decoder.targets
           continue
         frames = [CanData(m.address, m.dat, m.src) for m in msg.can if m.src == RADAR_BUS and m.address in decoder.decoder.layout.messages]
         if frames:
           decoder.update(msg.logMonoTime, frames)
-          self._targets = decoder.targets
+        else:
+          decoder.expire(time.monotonic_ns())
+        self._targets = decoder.targets
     except (OSError, RuntimeError, KeyError, AttributeError, KjException):
       cloudlog.exception('Defender radar marker receiver stopped')
       self._targets = ()
@@ -75,23 +80,23 @@ class DefenderLeadMarkers:
   def draw(self, rect, renderer, sm, show_surrounding=False):
     self._start()
     now_ns = time.monotonic_ns()
-    now = now_ns / 1e9
     model = sm['modelV2']
     model_time = model.timestampEof or sm.logMonoTime['modelV2']
     if not sm.valid['modelV2'] or not self._is_fresh(model_time, now_ns):
       self._markers = ()
       self._surrounding = ()
-      self._next_update = 0.
+      self._last_targets = None
       return
 
-    expired = any(target is not None and not self._is_fresh(target.time_ns, now_ns) for target in self._markers[:2])
-    refresh = now >= self._next_update or expired
+    targets = self._targets
+    expired = any(target is not None and not target_is_current(target, now_ns) for target in self._markers[:2])
+    refresh = targets is not self._last_targets or model_time != self._last_model_time or expired
     if refresh:
-      targets = self._targets
       vision = model_target(model, model_time)
       radar, paired = select_radar_target(targets, vision, model.position.x, model.position.y, now_ns)
       self._markers = (vision, radar, paired)
-      self._next_update = now + DISPLAY_INTERVAL
+      self._last_targets = targets
+      self._last_model_time = model_time
 
     vision, radar, paired = self._markers
     vision_point = self._project(vision, now_ns, rect, renderer)
@@ -123,7 +128,7 @@ class DefenderLeadMarkers:
 
   @classmethod
   def _project(cls, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE):
-    if target is None or not cls._is_fresh(target.time_ns, now_ns):
+    if not target_is_current(target, now_ns):
       return None
     point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral)
     if point is None:

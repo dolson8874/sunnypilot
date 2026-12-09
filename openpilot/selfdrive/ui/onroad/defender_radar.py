@@ -1,4 +1,5 @@
 import math
+from collections import deque
 from typing import NamedTuple
 
 import numpy as np
@@ -10,6 +11,11 @@ from opendbc.car.landrover.values import CAR, DBC
 
 
 MAX_DISTANCE = 100.0
+# Display-only receive watchdog: allow three observed scan periods, bounded even
+# if headers or unrelated CAN traffic continue without a complete radar scan.
+MAX_RECEIVE_GAP_NS = 500_000_000
+MISSED_SCAN_PERIODS = 3
+SCAN_PERIOD_WINDOW = 16
 
 
 class Target(NamedTuple):
@@ -19,6 +25,14 @@ class Target(NamedTuple):
   speed: float
   stable: bool = True
   slot: int | None = None
+  valid_until_ns: int = 0  # Radar snapshot deadline; time_ns remains the original member2 receipt time.
+
+
+def target_is_current(target, now_ns):
+  if target is None or now_ns < target.time_ns:
+    return False
+  deadline = target.valid_until_ns or target.time_ns + SCAN_TIMEOUT_NS
+  return now_ns <= deadline
 
 
 def model_target(model, time_ns):
@@ -39,7 +53,7 @@ def select_radar_target(targets, vision, path_x, path_y, now_ns):
   if len(path_x) < 2 or len(path_x) != len(path_y):
     return None, False
   path_x, path_y = np.asarray(path_x), np.asarray(path_y)
-  fresh_targets = [target for target in targets if 0 <= now_ns - target.time_ns <= SCAN_TIMEOUT_NS]
+  fresh_targets = [target for target in targets if target_is_current(target, now_ns)]
   candidates = []
   for target in fresh_targets:
     x = target.distance + RADAR_TO_CAMERA
@@ -85,20 +99,44 @@ class RadarMarkerScans:
     self.previous_scan = None
     self.previous_targets = {}
     self.targets = ()
+    self.received_ns = 0
+    self.deadline_ns = 0
+    self._periods = deque(maxlen=SCAN_PERIOD_WINDOW)
 
-  def update(self, time_ns, frames):
-    self.decoder.update([(time_ns, frames)])
-    scan = self.decoder.latest
-    if scan is None:
+  def expire(self, time_ns):
+    self.decoder.expire(time_ns)
+    if self.deadline_ns and time_ns > self.deadline_ns:
       self.previous_scan = None
       self.previous_targets = {}
       self.targets = ()
+      self.deadline_ns = 0
+      self._periods.clear()
+
+  def update(self, time_ns, frames):
+    if time_ns < self.decoder.last_ns:
+      return
+    self.expire(time_ns)
+    self.decoder.update([(time_ns, frames)])
+    scan = self.decoder.latest
+    if scan is None:
+      # A partial/corrupt scan is unknown, not an observed vacant slot. Keep
+      # the last complete snapshot only until its independent receive deadline.
       return
     if scan is self.previous_scan:
       return
 
     previous = self.previous_scan
     consecutive = previous is not None and ((scan.counter - previous.counter) & 0xf) == 1
+    if consecutive:
+      period = scan.start_ns - previous.start_ns
+      consecutive = 0 < period <= MAX_RECEIVE_GAP_NS
+      if consecutive:
+        self._periods.append(period)
+    if not consecutive:
+      self._periods.clear()
+    receive_gap = min(MAX_RECEIVE_GAP_NS, MISSED_SCAN_PERIODS * max(self._periods)) if self._periods else MAX_RECEIVE_GAP_NS
+    self.received_ns = time_ns
+    self.deadline_ns = time_ns + receive_gap
     targets = {}
     for slot, address in enumerate(self.decoder.slot_member2):
       estimate = self.decoder.slot_estimate(slot)
@@ -110,7 +148,8 @@ class RadarMarkerScans:
       classification, restarted = slot_state
       signal = self.decoder.layout.messages[address].sigs['LATERAL_EST_M']
       lateral = estimate.lateral_raw * signal.factor + signal.offset
-      target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps, slot=slot)
+      target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps,
+                      slot=slot, valid_until_ns=min(self.deadline_ns, estimate.mono_time_ns + MAX_RECEIVE_GAP_NS))
       targets[slot] = (target, None if restarted else classification)
 
     observations = []
@@ -120,7 +159,7 @@ class RadarMarkerScans:
       if consecutive and classification is not None and previous_slot is not None and previous_slot[1] == classification:
         old = previous_slot[0]
         dt = (target.time_ns - old.time_ns) / 1e9
-        stable = (0 < dt <= SCAN_TIMEOUT_NS / 1e9 and abs(target.distance - old.distance) <= 2. + dt * abs(old.speed)
+        stable = (0 < dt <= MAX_RECEIVE_GAP_NS / 1e9 and abs(target.distance - old.distance) <= 2. + dt * abs(old.speed)
                   and abs(target.lateral - old.lateral) <= 1.25)
       # Unstable occupied slots may block a pairing while they gather a new history.
       observations.append(target._replace(stable=stable))
