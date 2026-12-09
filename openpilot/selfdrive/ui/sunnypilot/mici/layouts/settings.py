@@ -13,6 +13,7 @@ from openpilot.selfdrive.ui.sunnypilot.mici.layouts.sunnylink import SunnylinkLa
 from openpilot.selfdrive.ui.sunnypilot.mici.layouts.models import ModelsLayoutMici
 from openpilot.selfdrive.ui.sunnypilot.mici.layouts.rr2017 import RangeRoverSettingsMici
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.sunnypilot.mici.layouts.landrover import LandRoverSettingsMici
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 
@@ -47,6 +48,10 @@ class SettingsLayoutSP(OP.SettingsLayout):
     sunnylink_btn = SunnylinkBigButton(tr("sunnylink"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/icons_mici/sunnylink.png", 76, 44))
     sunnylink_btn.set_click_callback(lambda: gui_app.push_widget(sunnylink_panel))
 
+    landrover_panel = LandRoverSettingsMici()
+    landrover_btn = SettingsBigButton(tr("Land Rover"), "")
+    landrover_btn.set_click_callback(lambda: gui_app.push_widget(landrover_panel))
+
     models_panel = ModelsLayoutMici()
     self.lane_preference_page = models_panel.lane_preference_page
     models_btn = SettingsBigButton(tr("models"), "", gui_app.texture("../../sunnypilot/selfdrive/assets/offroad/icon_models.png", ICON_SIZE, ICON_SIZE))
@@ -73,6 +78,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
 
     items = self._scroller._items.copy()
 
+    items.insert(1, landrover_btn)
     items.insert(1, models_btn)
     items.insert(5, sunnylink_btn)
     items.insert(2, range_rover_btn)
