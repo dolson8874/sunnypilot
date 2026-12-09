@@ -113,6 +113,14 @@ class LandRoverLayout(Widget):
       enabled=self._lead_markers_toggle.action_item.get_state,
     )
 
+    self._gear_candidate_toggle = toggle_item(
+      lambda: tr('Defender Gear Candidate'),
+      description=lambda: tr('Show the CAN0 gear candidate beside the selector display. The candidate is not a confirmed engaged gear. ' +
+                             'Read-only display; steering and cruise control are unchanged.'),
+      initial_state=self._params.get_bool('DefenderGearCandidate'),
+      callback=self._on_gear_candidate,
+    )
+
     self._fpga_support = _fpga_menu_support()
     self._fpga_reinstall_button = button_item(
       lambda: tr('Reinstall FPGA Firmware'), lambda: tr('View'),
@@ -125,6 +133,7 @@ class LandRoverLayout(Widget):
       self.lane_preference, self._rr2017_toggle,
       ListItemSP(title=lambda: tr('Radar display')),
       self._lead_markers_toggle, self._surrounding_markers_toggle,
+      ListItemSP(title=lambda: tr('Gear display')), self._gear_candidate_toggle,
       ListItemSP(title=lambda: tr('FlexRay recording')),
       self._record_flexray_toggle, self._show_flexray_status_toggle, self._skip_flexray_source5_toggle,
       ListItemSP(title=lambda: tr('Screen recording')),
@@ -160,6 +169,7 @@ class LandRoverLayout(Widget):
       ('FlexraySkipSource5Recording', self._skip_flexray_source5_toggle),
       ('DefenderLeadMarkers', self._lead_markers_toggle),
       ('DefenderSurroundingRadarMarkers', self._surrounding_markers_toggle),
+      ('DefenderGearCandidate', self._gear_candidate_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
     self._screen_recording_mode.action_item.set_selected_button(RECORDING_MODES.index(ui_state.ui_recording_mode))
@@ -185,6 +195,10 @@ class LandRoverLayout(Widget):
     self._params.put_bool('DefenderLeadMarkers', enabled, block=True)
     ui_state.defender_lead_markers = enabled
     ui_state.update_screen_recording()
+
+  def _on_gear_candidate(self, enabled):
+    self._params.put_bool('DefenderGearCandidate', enabled, block=True)
+    ui_state.defender_gear_candidate = enabled
 
   def _recording_status_text(self):
     if gui_app.legacy_recording:

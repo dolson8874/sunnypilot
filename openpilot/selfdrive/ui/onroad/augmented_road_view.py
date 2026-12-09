@@ -4,6 +4,7 @@ from openpilot.cereal import log
 from openpilot.common.hardware import HARDWARE
 from opendbc.car.landrover.values import CAR
 from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMarkers
+from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
@@ -23,6 +24,7 @@ if gui_app.sunnypilot_ui():
   from openpilot.selfdrive.ui.sunnypilot.onroad.driver_state import DriverStateRendererSP as DriverStateRenderer
   from openpilot.selfdrive.ui.sunnypilot.onroad.hud_renderer import HudRendererSP as HudRenderer
   from openpilot.selfdrive.ui.sunnypilot.onroad.lane_preference import OnroadLanePreference, is_low_speed_notice
+  from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState
   from openpilot.selfdrive.ui.sunnypilot.ui_state import OnroadTimerStatus
 
 OpState = log.SelfdriveState.OpenpilotState
@@ -59,6 +61,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     self.model_renderer = ModelRenderer()
     self._lead_markers = DefenderLeadMarkers() if HARDWARE.get_device_type() == "tici" else None
+    self._gear_readout = DefenderGearReadout() if HARDWARE.get_device_type() == "tici" else None
     self._hud_renderer = HudRenderer()
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self.alert_renderer = AlertRenderer()
@@ -70,6 +73,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if not ui_state.started:
       if self._lead_markers is not None:
         self._lead_markers.stop()
+      if self._gear_readout is not None:
+        self._gear_readout.stop()
       return
 
     self._switch_stream_if_needed(ui_state.sm)
@@ -103,6 +108,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     self._flexray_status_renderer.render(self._content_rect)
+    self._render_defender_gear()
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
     if self._lane_preference is not None:
@@ -135,6 +141,21 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         or (self._lane_preference is not None and self._lane_preference.is_open)):
       return
     self._lead_markers.draw(self._content_rect, self.model_renderer, sm, ui_state.defender_surrounding_radar_markers)
+
+  def _render_defender_gear(self):
+    if self._gear_readout is None:
+      return
+    sm = ui_state.sm
+    if (not ui_state.defender_gear_candidate or not sm.valid['carParams']
+        or sm.recv_frame['carParams'] < ui_state.started_frame
+        or sm['carParams'].carFingerprint != CAR.LANDROVER_DEFENDER_2023):
+      self._gear_readout.stop()
+      return
+    if (sm['selfdriveState'].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full)
+        or (self._lane_preference is not None and self._lane_preference.is_open)):
+      return
+    right_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH)
+    self._gear_readout.draw(self._content_rect, right_debug=right_debug)
 
   def _update_lane_preference(self, alert: Alert | None) -> None:
     trigger = None
@@ -275,6 +296,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
   def hide_event(self):
     if self._lead_markers is not None:
       self._lead_markers.stop()
+    if self._gear_readout is not None:
+      self._gear_readout.stop()
     if gui_app.sunnypilot_ui():
       self._lane_preference.close()
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.PAUSE)

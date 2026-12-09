@@ -115,6 +115,7 @@ class UIState(UIStateSP):
     self.ignition: bool = False
     self.recording_audio: bool = False
     self.defender_lead_markers: bool = self.params.get_bool("DefenderLeadMarkers")
+    self.defender_gear_candidate: bool = self.params.get_bool("DefenderGearCandidate")
     self.defender_surrounding_radar_markers: bool = self.params.get_bool("DefenderSurroundingRadarMarkers")
     self.flexray_show_status: bool = self.params.get("FlexrayShowStatus", return_default=True)
     self.flexray_logging_enabled: bool = self.params.get("FlexrayLoggingEnabled", return_default=True)
@@ -285,6 +286,7 @@ class UIState(UIStateSP):
     self.recording_audio = self.params.get_bool("RecordAudio") and self.started
     self.ui_recording_mode = RecordingMode.parse(self.params.get('UIRecordingMode', return_default=True))
     self.defender_lead_markers = self.params.get_bool("DefenderLeadMarkers")
+    self.defender_gear_candidate = self.params.get_bool("DefenderGearCandidate")
     self.defender_surrounding_radar_markers = self.params.get_bool("DefenderSurroundingRadarMarkers")
     self.flexray_show_status = self.params.get("FlexrayShowStatus", return_default=True)
     self.flexray_logging_enabled = self.params.get("FlexrayLoggingEnabled", return_default=True)

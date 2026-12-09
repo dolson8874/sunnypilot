@@ -96,6 +96,18 @@ def test_lane_editor_uses_existing_guards_and_write_api(setup_panel, monkeypatch
   assert panel.lane_preference_control.max_value == 10
 
 
+def test_gear_display_toggle_persists_and_does_not_control_recording(setup_panel):
+  panel, state = setup_panel
+  assert not state.params.get_bool('DefenderGearCandidate')
+  panel._on_gear_candidate(True)
+  assert state.params.get_bool('DefenderGearCandidate') and state.defender_gear_candidate
+  refresh(panel)
+  assert panel._gear_candidate_toggle.action_item.get_state()
+  panel._on_gear_candidate(False)
+  assert not state.params.get_bool('DefenderGearCandidate') and not state.defender_gear_candidate
+  state.update_screen_recording.assert_not_called()
+
+
 @pytest.mark.parametrize('offroad', (True, False))
 @pytest.mark.parametrize('platform', (None, CAR.RANGEROVER_VOGUE_2017, CAR.LANDROVER_DEFENDER_2023))
 def test_rr2017_visibility_respects_selected_or_actual_vehicle(setup_panel, platform, offroad):

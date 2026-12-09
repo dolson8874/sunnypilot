@@ -47,6 +47,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FlexraySkipSource5Recording", {PERSISTENT, BOOL, "0"}},
     {"FlexrayShowStatus", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"DefenderLeadMarkers", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"DefenderGearCandidate", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"DefenderSurroundingRadarMarkers", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"UIRecordingMode", {PERSISTENT, STRING, "markers"}},
     {"ForcePowerDown", {PERSISTENT, BOOL}},

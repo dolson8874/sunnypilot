@@ -31,6 +31,28 @@ def tracked_scan():
   return scans
 
 
+def test_f_zero_does_not_remove_an_occupied_slot_when_q_and_r_change():
+  outputs = []
+  for f in (0, 1):
+    scans = RadarMarkerScans()
+    for i in range(3):
+      members = scans.decoder.layout.slots[SLOT]
+      frames = []
+      for address, data, source in scan_frames(scans, i):
+        word = int.from_bytes(data, 'little')
+        if address == members[2]:
+          word = (word & ~(2047 << 17)) | ((1279 + i) << 17)
+        elif address == members[3]:
+          word = (word & ~(127 << 32)) | ((22 - i) << 32)
+        elif address == members[4]:
+          word = (word & ~(1 << 26)) | (f << 26)
+        frames.append(CanData(address, word.to_bytes(len(data), 'little'), source))
+      scans.update(START + i * PERIOD, frames)
+    assert len(scans.targets) == 1 and scans.targets[0].stable
+    outputs.append(scans.targets)
+  assert outputs[0] == outputs[1]
+
+
 def test_live_snapshot_survives_old_member_age_without_rewriting_measurement_time():
   scans = tracked_scan()
   target = scans.targets[0]
