@@ -9,23 +9,20 @@ import time
 import pyray as rl
 
 from openpilot.cereal import custom
-from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
-                                                           lane_preference_label, lane_preference_status, save_lane_preference)
-from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS
+                                                           lane_preference_label, lane_preference_status)
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
 from openpilot.selfdrive.ui.ui_state import ui_state, device
+from openpilot.selfdrive.ui.landrover.steering import landrover_selected
+from openpilot.selfdrive.ui.landrover.lane_preference import LanePreferencePage
 from openpilot.selfdrive.ui.sunnypilot.model_info import (active_source, big_model_state, bundles_for_source, carrying_model,
                                                            default_model_name, model_cache_size_mb, model_info, queued_name,
                                                            refresh_in_progress, refresh_model_list)
-from openpilot.system.ui.lib.application import FontWeight, TextAlignment, gui_app
+from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.nav_widget import NavWidget
-from openpilot.system.ui.widgets.button import Button
-from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets.scroller import NavScroller
 
@@ -76,63 +73,6 @@ class CurrentModelInfo(Widget):
 
     self.info_text.set_position(self._rect.x + 20, self._rect.y + 161 - 25)
     self.info_text.render()
-
-class LanePreferencePage(NavWidget):
-  RETURN_DELAY = 3.0
-
-  def __init__(self):
-    super().__init__()
-    self.set_rect(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
-    self._level = 0
-    self._return_at: float | None = None
-    self._minus = Button("-", click_callback=lambda: self._select(self._level - 1), font_size=36, text_padding=4)
-    self._plus = Button("+", click_callback=lambda: self._select(self._level + 1), font_size=36, text_padding=4)
-    self._done = Button(tr("Done"), click_callback=self._finish, font_size=23, text_padding=4)
-
-  def show_event(self):
-    super().show_event()
-    self.cancel_drive_return()
-    self._level = current_lane_preference()
-
-  def cancel_drive_return(self):
-    self._return_at = None
-
-  def drive_return_due(self) -> bool:
-    return self._return_at is not None and time.monotonic() >= self._return_at
-
-  def _finish(self):
-    if ui_state.is_onroad():
-      self._return_at = time.monotonic()
-    else:
-      self.dismiss()
-
-  def _select(self, level: int):
-    if self.enabled and not self.is_dismissing and save_lane_preference(level, allow_onroad=True):
-      self._level = level
-      if ui_state.is_onroad():
-        self._return_at = time.monotonic() + self.RETURN_DELAY
-
-  def _render(self, rect):
-    enabled = self.enabled and not self.is_dismissing and lane_preference_edit_allowed() and lane_preference_available()
-    self._minus.set_enabled(enabled and self._level - 1 in PREFERENCE_LEVELS)
-    self._plus.set_enabled(enabled and self._level + 1 in PREFERENCE_LEVELS)
-    self._done.set_enabled(self.enabled and not self.is_dismissing)
-    x, y, w = rect.x, rect.y, rect.width
-    gui_label(rl.Rectangle(x + 20, y + 26, w - 40, 30), tr("Lane position preference"), 23, alignment=TextAlignment.CENTER)
-    if ui_state.is_onroad():
-      alert = ui_state.sm["selfdriveState"]
-      if alert.alertType == "belowSteerSpeed/warning" and ui_state.CP is not None:
-        metric = ui_state.is_metric
-        speed = round(ui_state.CP.minSteerSpeed * (CV.MS_TO_KPH if metric else CV.MS_TO_MPH))
-        unit = "km/h" if metric else "mph"
-        notice = tr("Steering unavailable below {}").format(f"{speed} {unit}")
-        gui_label(rl.Rectangle(x + 20, y + 59, w - 40, 22), notice, 16, alignment=TextAlignment.CENTER)
-    self._minus.render(rl.Rectangle(x + 24, y + 91, 90, 63))
-    gui_label(rl.Rectangle(x + 124, y + 91, w - 248, 63), lane_preference_label(self._level), 29, alignment=TextAlignment.CENTER)
-    self._plus.render(rl.Rectangle(x + w - 114, y + 91, 90, 63))
-    gui_label(rl.Rectangle(x + 24, y + 177, w - 168, 44), lane_preference_status(self._level), 22, alignment=TextAlignment.CENTER)
-    self._done.render(rl.Rectangle(x + w - 132, y + 177, 108, 44))
-
 
 class ModelsLayoutMici(NavScroller):
   def __init__(self):
@@ -295,7 +235,7 @@ class ModelsLayoutMici(NavScroller):
     self.current_model_info.info_header._shimmer = False
 
     available = lane_preference_available()
-    self.lane_preference.set_visible(available)
+    self.lane_preference.set_visible(available and not landrover_selected())
     if available:
       self.lane_preference.set_enabled(lane_preference_edit_allowed())
       level = current_lane_preference()

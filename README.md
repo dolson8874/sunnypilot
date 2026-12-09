@@ -87,7 +87,7 @@ This removes the build-skip marker so the launcher performs its normal increment
 
 Use the full `rlog` for offline analysis of raw CAN, FlexRay sources 4/5/6,
 steering state and commands, model output, and IMU data. Enable **Record
-FlexRay Data** in Toggles to collect FlexRay frames.
+FlexRay Data** under **Land Rover → Data recording** to collect FlexRay frames.
 
 `--recurse-submodules` checks out the exact submodule commits recorded by this branch.
 Do not use `git submodule update --remote` to prepare a matching device checkout.
@@ -112,7 +112,7 @@ they are not published clone targets on GitHub.
 
 ### FlexRay capture
 
-FlexRay logging is **enabled by default**. In **Settings → Developer → Record FlexRay Data**, switch capture on or off.
+FlexRay logging is **enabled by default**. In **Settings → Land Rover → Data recording → Record FlexRay Data**, switch capture on or off.
 The choice is saved across reboots and takes effect without restarting sunnypilot.
 Enable recording to adjust **Show FlexRay Receive Status** and **Skip FlexRay source 5 recording** in the same menu.
 Receive status defaults to on and skipping source 5 defaults to off. Change the source 5 option while offroad.
@@ -288,3 +288,23 @@ the existing MADS/UEM/brake settings. This does not enable longitudinal control.
 The host, opendbc safety rules and Panda firmware must match the branch's recorded
 submodule commits. The FPGA CAN/SPI formats are unchanged. This mode has synthetic
 host/native regression coverage; validation on a physical vehicle is still pending.
+
+## Land Rover settings layout
+
+Land Rover settings use the same categories across WIP branches. Only features
+already supported by the branch/device are shown; empty categories are hidden.
+C3/C3X use the list layout. C4 uses category cards, including a Steering card.
+Vehicle selection, model selection and standard sunnypilot settings stay in place.
+
+- Steering: Independent LKAS, vehicle-specific RR2017 MADS, and the existing
+  MADS/UEM/brake settings. Existing engagement defaults and safety behavior remain.
+- Lane position: the existing preference editor and supported Blendful/model
+  conditions, including the onroad touch entry and automatic return behavior.
+- Radar/gear display and live screen recording appear only in the C3 TICI
+  FlexRay WIP where those features are integrated.
+- Data recording contains the three FlexRay options only in FlexRay branches.
+- FPGA information appears only when existing preparation code supplies details;
+  opening it does not program the FPGA.
+
+Existing saved values are retained. The lane editor is shared with the driving
+screen; moving the menu does not change lane offsets, steering or logging formats.
