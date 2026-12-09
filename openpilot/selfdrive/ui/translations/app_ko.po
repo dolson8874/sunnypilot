@@ -935,3 +935,36 @@ msgstr "업데이트 준비"
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Disconnect the Red Panda from vehicle CAN. Keep USB connected or plug it in within five minutes."
 msgstr "레드 판다에서 차량 CAN을 분리하세요. USB는 그대로 두거나 5분 이내에 연결하세요."
+
+msgid "Independent LKAS"
+msgstr "LKAS 독립 동작"
+
+msgid "Land Rover"
+msgstr "랜드로버"
+
+msgid "Off (default): follow UEM. On: enable steering only with the LKAS button. With UEM linked, braking disengages steering; a new valid ACC activation can re-engage it. Brake release alone does not re-engage. Restart sunnypilot after changing this setting or UEM."
+msgstr "끔(기본): UEM 설정을 따릅니다. 켬: LKAS 버튼으로만 조향을 켭니다. UEM 연동 시 브레이크로 조향이 해제되며, 이후 유효한 ACC 재활성으로 조향을 다시 켤 수 있습니다. 발만 떼서는 재활성되지 않습니다. 이 설정이나 UEM 변경 후 써니파일럿을 재시작하세요."
+
+msgid "Defender ACC linking uses UEM and valid ACC activation, not the cruise main switch."
+msgstr "디펜더 ACC 연동은 UEM과 유효한 ACC 활성 전이를 사용합니다. 크루즈 메인 전원만으로는 조향을 켜지 않습니다."
+
+msgid "Defender follows UEM when Independent LKAS is off. Restart after changing UEM."
+msgstr "LKAS 독립 동작이 꺼져 있으면 디펜더는 UEM을 따릅니다. UEM 변경 후 재시작하세요."
+
+msgid "Defender ACC linking uses Disengage. Your saved brake setting is retained for independent LKAS."
+msgstr "디펜더 ACC 연동 중에는 브레이크 해제를 사용합니다. 기존 브레이크 설정은 LKAS 독립 동작용으로 보존합니다."
+
+msgid "Unified Engagement Mode (UEM)"
+msgstr "통합 활성 모드(UEM)"
+
+msgid "Steering Mode on Brake Pedal"
+msgstr "브레이크 사용 시 조향 동작"
+
+msgid "Remain Active"
+msgstr "활성 유지"
+
+msgid "Pause"
+msgstr "일시 정지"
+
+msgid "Disengage"
+msgstr "해제"
