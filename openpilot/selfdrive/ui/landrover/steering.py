@@ -7,10 +7,18 @@ from openpilot.system.ui.sunnypilot.widgets.list_view import toggle_item_sp
 INDEPENDENT_PARAM = "DefenderLkasIndependent"
 
 
+def selected_platform(state=None):
+  state = ui_state if state is None else state
+  bundle = state.params.get("CarPlatformBundle") if state.is_offroad() else None
+  return bundle.get("platform") if bundle else getattr(state.CP, "carFingerprint", None)
+
+
+def landrover_selected():
+  return selected_platform() in (CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017)
+
+
 def defender_selected():
-  bundle = ui_state.params.get("CarPlatformBundle") if ui_state.is_offroad() else None
-  platform = bundle.get("platform") if bundle else getattr(ui_state.CP, "carFingerprint", None)
-  return platform == CAR.LANDROVER_DEFENDER_2023
+  return selected_platform() == CAR.LANDROVER_DEFENDER_2023
 
 
 def defender_link_selected():

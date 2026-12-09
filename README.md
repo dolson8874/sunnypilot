@@ -328,3 +328,23 @@ under **Steering → Customize MADS**. This does not enable longitudinal control
 The host, opendbc safety rules and Panda firmware must match the branch's recorded
 submodule commits. The FPGA CAN/SPI formats are unchanged. This mode has synthetic
 host/native regression coverage; validation on a physical vehicle is still pending.
+
+## Land Rover settings layout
+
+Land Rover settings use the same categories across WIP branches. Only features
+already supported by the branch/device are shown; empty categories are hidden.
+C3/C3X use the list layout. C4 uses category cards, including a Steering card.
+Vehicle selection, model selection and standard sunnypilot settings stay in place.
+
+- Steering: Independent LKAS, vehicle-specific RR2017 MADS, and the existing
+  MADS/UEM/brake settings. Existing engagement defaults and safety behavior remain.
+- Lane position: the existing preference editor and supported Blendful/model
+  conditions, including the onroad touch entry and automatic return behavior.
+- Radar/gear display and live screen recording appear only in the C3 TICI
+  FlexRay WIP where those features are integrated.
+- Data recording contains the three FlexRay options only in FlexRay branches.
+- FPGA information appears only when existing preparation code supplies details;
+  opening it does not program the FPGA.
+
+Existing saved values are retained. The lane editor is shared with the driving
+screen; moving the menu does not change lane offsets, steering or logging formats.
