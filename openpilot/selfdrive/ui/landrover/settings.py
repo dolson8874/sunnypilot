@@ -6,7 +6,8 @@ from opendbc.car.landrover.values import CAR
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.landrover.features import FEATURES
-from openpilot.selfdrive.ui.landrover.steering import INDEPENDENT_PARAM, independent_item, selected_platform
+from openpilot.selfdrive.ui.landrover.steering import (INDEPENDENT_PARAM, independent_item, selected_platform,
+                                                    uem_item, brake_item, displayed_brake_mode)
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                         lane_preference_label, save_lane_preference)
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_PARAM
@@ -45,7 +46,6 @@ class LandRoverLayout(Widget):
     self._refresh_at = 0.
     self._bindings = []
     self.items = []
-    self._mads_page = None
     self._independent_lkas = independent_item()
     self._bindings.append((INDEPENDENT_PARAM, self._independent_lkas))
     self._rr2017_toggle = toggle_item(
@@ -57,15 +57,14 @@ class LandRoverLayout(Widget):
     )
     self._rr2017_toggle.set_visible(rr2017_selected)
     self._bindings.append(("RR2017Mads", self._rr2017_toggle))
-    self._mads_settings_button = button_item(
-      lambda: tr("MADS settings"), lambda: tr("Open"), callback=self._open_mads, enabled=ui_state.is_offroad,
-      description=lambda: tr("Use the existing MADS, UEM and brake settings. Restart after changing engagement settings."),
-    )
-    self._mads_settings_button.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+    self._uem_toggle = uem_item()
+    self._brake_mode = brake_item()
+    self._bindings.append(("MadsUnifiedEngagementMode", self._uem_toggle))
     self._mads_toggle = toggle_item(lambda: tr("MADS"), param="Mads", enabled=ui_state.is_offroad)
     self._mads_toggle.set_visible(landrover_selected)
     self._bindings.append(("Mads", self._mads_toggle))
-    self._section(tr_noop("Steering"), [self._independent_lkas, self._rr2017_toggle, self._mads_toggle, self._mads_settings_button])
+    self._section(tr_noop("Steering"), [self._independent_lkas, self._rr2017_toggle, self._mads_toggle,
+                                       self._uem_toggle, self._brake_mode])
 
     self.lane_preference_control = OptionControlSP(
       PREFERENCE_PARAM, PREFERENCE_LEVELS.start, PREFERENCE_LEVELS.stop - 1,
@@ -136,7 +135,7 @@ class LandRoverLayout(Widget):
         lambda: tr("Save the UI, including markers, locally. The mode persists across reboots. " +
                    "Marker auto records Defender driving with lead markers enabled. Off overrides automatic recording."),
         buttons=[lambda: tr("Off"), lambda: tr("On"), lambda: tr("Marker auto")],
-        selected_index=self._recording_modes.index(ui_state.ui_recording_mode), button_width=200,
+        selected_index=self._recording_modes.index(ui_state.ui_recording_mode),
         callback=lambda index: ui_state.set_ui_recording_mode(self._recording_modes[index]),
       )
       self._screen_recording_mode.action_item.set_enabled(lambda: not gui_app.legacy_recording)
@@ -165,12 +164,6 @@ class LandRoverLayout(Widget):
     self.items.extend([header, *rows])
     return header
 
-  def _open_mads(self):
-    from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts.mads_settings import MadsSettingsLayout
-    if self._mads_page is None:
-      self._mads_page = MadsSettingsLayout(lambda: gui_app.pop_widget())
-    gui_app.push_widget(self._mads_page)
-
   def _render(self, rect):
     self.lane_preference.description_visible = True
     self._scroller.render(rect)
@@ -190,6 +183,7 @@ class LandRoverLayout(Widget):
     for key, item in self._bindings:
       value = self._params.get(key, return_default=True) if key == "RR2017Mads" else self._params.get_bool(key)
       item.action_item.set_state(bool(value))
+    self._brake_mode.action_item.set_selected_button(displayed_brake_mode())
     if FEATURES.recording:
       self._screen_recording_mode.action_item.set_selected_button(self._recording_modes.index(ui_state.ui_recording_mode))
     if FEATURES.fpga_info:
