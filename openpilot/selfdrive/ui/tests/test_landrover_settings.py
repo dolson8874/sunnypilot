@@ -22,6 +22,7 @@ def setup_panel(tmp_path, monkeypatch):
                           update_screen_recording=Mock(), set_ui_recording_mode=Mock())
   monkeypatch.setattr(module, 'Params', lambda: params)
   monkeypatch.setattr(module, 'ui_state', state)
+  monkeypatch.setattr('openpilot.selfdrive.ui.landrover.steering.ui_state', state)
   monkeypatch.setattr(mads_settings, 'ui_state', state)
   monkeypatch.setattr(module.gui_app, 'font', lambda *args: rl.Font())
   monkeypatch.setattr(module, '_fpga_menu_support', lambda: None)

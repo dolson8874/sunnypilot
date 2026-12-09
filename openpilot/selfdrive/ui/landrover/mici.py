@@ -4,7 +4,7 @@ import time
 from opendbc.car.landrover.values import CAR
 from openpilot.selfdrive.ui.landrover.features import FEATURES
 from openpilot.selfdrive.ui.landrover.steering import (INDEPENDENT_PARAM, defender_selected, defender_link_selected,
-                                                    independent_description, landrover_selected, selected_platform)
+                                                    independent_description, landrover_selected, selected_platform, displayed_brake_mode)
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available,
@@ -49,8 +49,7 @@ class SteeringSettingsMici(NavScroller):
     for item in (self._independent, self._mads, self._uem):
       item.refresh()
     self._rr2017_mads.set_checked(bool(ui_state.params.get("RR2017Mads", return_default=True)))
-    index = 2 if defender_link_selected() else ui_state.params.get("MadsSteeringMode", return_default=True)
-    self._brake.set_value(self._options[index if index in range(3) else 2])
+    self._brake.set_value(self._options[displayed_brake_mode()])
 
 
 class FlexraySettingsMici(NavScroller):
