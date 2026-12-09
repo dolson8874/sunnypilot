@@ -1146,3 +1146,138 @@ msgstr "MADS는 설정 → {steering}에서 설정하세요."
 
 msgid "Set MADS under Settings > {steering}. Set UEM and brake behavior under Settings > {steering} > {customize}."
 msgstr "MADS는 설정 → {steering}에서, UEM과 브레이크 동작은 설정 → {steering} → {customize}에서 설정하세요."
+
+msgid "FPGA Firmware Update"
+msgstr "FPGA 펌웨어 업데이트"
+
+msgid "Cable connection"
+msgstr "케이블 연결"
+
+msgid "Connect the FPGA board with a Micro USB (5-pin) data cable to the comma USB2 port using a USB-C to USB-A adapter. A charge-only cable cannot program the FPGA."
+msgstr "FPGA 보드의 마이크로 USB 5핀에 데이터 케이블을 연결하고, USB-C → USB-A 어댑터를 통해 콤마 USB2 포트에 연결하세요. 충전 전용 케이블로는 FPGA를 기록할 수 없습니다."
+
+msgid "Select FPGA device"
+msgstr "FPGA 장치 선택"
+
+msgid "Local preflight"
+msgstr "파일 및 준비 상태 확인"
+
+msgid "Program, verify and boot"
+msgstr "기록·검증·부팅"
+
+msgid "Verify and boot (no writing)"
+msgstr "검증·부팅 (기록 없음)"
+
+msgid "Reboot FPGA"
+msgstr "FPGA 재부팅"
+
+msgid "FPGA USB is not connected. Connect the data cable to USB2 and retry."
+msgstr "FPGA USB가 연결되지 않았습니다. USB2에 데이터 케이블을 연결한 뒤 다시 시도하세요."
+
+msgid "FPGA USB connected."
+msgstr "FPGA USB가 연결되었습니다."
+
+msgid "FPGA USB detected, but its identity cannot be read. Check permissions and the data cable, then retry."
+msgstr "FPGA USB가 감지됐지만 장치 식별 정보를 읽을 수 없습니다. 접근 권한과 데이터 케이블을 확인한 뒤 다시 시도하세요."
+
+msgid "No FPGA USB device found."
+msgstr "FPGA USB 장치를 찾지 못했습니다."
+
+msgid "FPGA maintenance interrupts normal operation. Keep the vehicle in Park and manual Offroad with stable power. The FPGA will reboot after verification. An interrupted write may require JTAG reprogramming from the beginning. Continue?"
+msgstr "FPGA 정비 중에는 정상 동작이 중단됩니다. 수동 오프로드 모드와 P단, 안정적인 전원을 유지하세요. 검증 후 FPGA를 재부팅합니다. 기록이 중단되면 JTAG로 처음부터 다시 기록해야 할 수 있습니다. 계속하시겠습니까?"
+
+msgid "Select Land Rover Defender before FPGA maintenance."
+msgstr "FPGA 정비 전에 차량을 Land Rover Defender로 선택하세요."
+
+msgid "An approved signed direct-JTAG BIN bundle is required."
+msgstr "승인된 서명과 직접 JTAG용 BIN 번들이 필요합니다."
+
+msgid "An independently approved release key is required."
+msgstr "독립적으로 승인된 릴리스 키가 필요합니다."
+
+msgid "A validated C3 JTAG programmer, helper and board profile are required."
+msgstr "검증된 C3 JTAG 도구·헬퍼·보드 프로필이 필요합니다."
+
+msgid "Run the local preflight before programming. Manual Offroad, Park and stable power are required."
+msgstr "기록 전에 파일 및 준비 상태를 확인하세요. 수동 오프로드 모드와 P단, 안정적인 전원이 필요합니다."
+
+msgid "FPGA worker could not start. Check the installed dependencies and device support."
+msgstr "FPGA 작업을 시작하지 못했습니다. 설치된 의존성과 기기 지원을 확인하세요."
+
+msgid "Preflight"
+msgstr "준비 상태 확인"
+
+msgid "Waiting for USB"
+msgstr "USB 대기 중"
+
+msgid "Checking FPGA"
+msgstr "FPGA 확인 중"
+
+msgid "Programming"
+msgstr "기록 중"
+
+msgid "Verifying"
+msgstr "검증 중"
+
+msgid "Verified; reboot required"
+msgstr "검증 완료·재부팅 필요"
+
+msgid "Rebooting FPGA"
+msgstr "FPGA 재부팅 중"
+
+msgid "Checking boot response"
+msgstr "부팅 응답 확인 중"
+
+msgid "Recovery required"
+msgstr "복구 필요"
+
+msgid "Erasing flash"
+msgstr "플래시 삭제 중"
+
+msgid "Writing flash"
+msgstr "플래시 기록 중"
+
+msgid "Programmer verify"
+msgstr "도구 검증 중"
+
+msgid "Reading flash"
+msgstr "플래시 읽기 검증 중"
+
+msgid "Elapsed"
+msgstr "경과 시간"
+
+msgid "Failed stage"
+msgstr "실패 단계"
+
+msgid "Idle"
+msgstr "대기"
+
+msgid "Ready"
+msgstr "준비 완료"
+
+msgid "Complete"
+msgstr "완료"
+
+msgid "Failed"
+msgstr "실패"
+
+msgid "Check"
+msgstr "확인"
+
+msgid "Continue"
+msgstr "계속"
+
+msgid "Manual JTAG programming and flash verification. Park, manual Offroad and stable power are required."
+msgstr "수동 JTAG 기록 및 플래시 검증입니다. P단과 수동 오프로드 모드, 안정적인 전원이 필요합니다."
+
+msgid "The matching direct-JTAG BIN and manifest are required."
+msgstr "일치하는 직접 JTAG용 BIN과 매니페스트가 필요합니다."
+
+msgid "The expected FPGA image SHA-256 must be configured."
+msgstr "FPGA 이미지의 기준 SHA-256을 설정해야 합니다."
+
+msgid "The bundled C3 JTAG programmer, helper and board configuration are required."
+msgstr "동봉된 C3 JTAG 도구·헬퍼·보드 설정이 필요합니다."
+
+msgid "Bundled files are prepared; C3 hardware validation is pending. Run the local preflight. Manual Offroad, Park and stable power are required."
+msgstr "동봉 파일이 준비됐으며 C3 실기 검증은 대기 중입니다. 파일 및 준비 상태를 확인하세요. 수동 오프로드 모드와 P단, 안정적인 전원이 필요합니다."

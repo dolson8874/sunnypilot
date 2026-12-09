@@ -114,7 +114,7 @@ class LandRoverSettingsMici(NavScroller):
     self._refresh_at = now + .5
     self._lane_preference.set_value(lane_preference_label(current_lane_preference()))
     if self._fpga_support is not None:
-      self._fpga_visible = self._fpga_support.fpga_reinstall_details(ui_state.params) is not None
+      self._fpga_visible = self._fpga_support.selected(ui_state.params)
 
   def show_event(self):
     super().show_event()
@@ -122,6 +122,6 @@ class LandRoverSettingsMici(NavScroller):
 
   def _show_fpga_information(self):
     if self._fpga_support is not None:
-      details = self._fpga_support.fpga_reinstall_details(ui_state.params)
+      details = self._fpga_support.readiness(ui_state.params)
       if details is not None:
         gui_app.push_widget(BigDialog(tr("FPGA firmware information"), details))

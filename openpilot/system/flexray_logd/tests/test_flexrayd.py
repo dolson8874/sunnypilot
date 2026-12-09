@@ -31,7 +31,7 @@ def test_default_and_toggle_conditions(tmp_path):
   params = Params(str(tmp_path))
   assert params.get_default_value('FlexrayLoggingEnabled') is True
   assert params.get_default_value('FlexrayDiagnosticBus') == -1
-  assert params.get_default_value('FlexrayShowStatus') is False
+  assert params.get_default_value('FlexrayShowStatus') is True
   assert params.get_default_value('FlexraySkipSource5Recording') is False
   params.put_bool('FlexrayLoggingEnabled', params.get_default_value('FlexrayLoggingEnabled'), block=True)
   cp = car.CarParams.new_message()

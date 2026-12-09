@@ -15,6 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from openpilot.selfdrive.car.landrover.fpga.maintenance import blocked, lease
 from openpilot.cereal import messaging
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
@@ -87,7 +88,7 @@ def stop_capture(process: subprocess.Popen) -> None:
       process.wait()
 
 
-def run_capture(pm, socket_path: str, stop, binary: Path = CAPTURE_BINARY, capture_args: tuple[str, ...] = (),
+def _run_capture(pm, socket_path: str, stop, binary: Path = CAPTURE_BINARY, capture_args: tuple[str, ...] = (),
                 observe=None, telemetry=None, startup=None) -> None:
   pending = bytearray()
   process = subprocess.Popen([str(binary), *capture_args, '-p', socket_path], stderr=subprocess.PIPE)
@@ -168,6 +169,14 @@ def run_capture(pm, socket_path: str, stop, binary: Path = CAPTURE_BINARY, captu
       cloudlog.info('FlexRay capture state: ' + json.dumps(state))
     if pending:
       cloudlog.warning(f"FlexRay incomplete socket tail: {len(pending)} bytes")
+
+
+def run_capture(pm, socket_path, stop, *args, **kwargs):
+  # Shared by managed/manual capture; maintenance owns this inode exclusively.
+  with lease(shared=True):
+    if blocked():
+      raise RuntimeError('Defender FPGA maintenance owns the USB device')
+    return _run_capture(pm, socket_path, lambda: stop() or blocked(), *args, **kwargs)
 
 
 def main() -> None:

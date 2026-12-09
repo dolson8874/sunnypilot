@@ -146,16 +146,15 @@ def test_fpga_status_is_optional_and_never_programs(setup_panel, monkeypatch):
     state.update_screen_recording.assert_not_called()
     return
   assert not panel._fpga_reinstall_button.is_visible
-  support = SimpleNamespace(fpga_reinstall_details=Mock(return_value='Programming support required.'))
+  support = SimpleNamespace(selected=Mock(return_value=True), FpgaUpdatePanel=Mock(return_value='maintenance-panel'))
   panel._fpga_support = support
   refresh(panel)
   assert panel._fpga_reinstall_button.is_visible
   push = Mock()
   monkeypatch.setattr(module.gui_app, 'push_widget', push)
-  monkeypatch.setattr(module, 'alert_dialog', lambda details: details)
   panel._show_fpga_reinstall_details()
-  push.assert_called_once_with('Programming support required.')
-  support.fpga_reinstall_details.return_value = None
+  push.assert_called_once_with('maintenance-panel')
+  support.selected.return_value = False
   refresh(panel)
   assert not panel._fpga_reinstall_button.is_visible
   state.update_screen_recording.assert_not_called()

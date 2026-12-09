@@ -1,0 +1,6 @@
+openFPGALoader-aarch64 -text -filter
+*.bit -text -filter
+*.xz -text -filter
+*.json text eol=lf
+*.py text eol=lf
+*.md text eol=lf

@@ -14,7 +14,6 @@ from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFEREN
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.confirm_dialog import alert_dialog
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.sunnypilot.widgets.list_view import (ListItemSP, toggle_item_sp as toggle_item,
                                                            multiple_button_item_sp as multiple_button_item, button_item_sp as button_item)
@@ -30,11 +29,11 @@ def landrover_selected():
 
 
 def _fpga_menu_support():
-  # Only branches with existing read-only preparation expose the information.
+  # This branch exposes its brand-specific FPGA maintenance panel.
   try:
-    return import_module("openpilot.selfdrive.ui.layouts.settings.defender_fpga")
+    return import_module("openpilot.selfdrive.ui.landrover.fpga")
   except ModuleNotFoundError as error:
-    if error.name != "openpilot.selfdrive.ui.layouts.settings.defender_fpga":
+    if error.name != "openpilot.selfdrive.ui.landrover.fpga":
       raise
     return None
 
@@ -148,8 +147,8 @@ class LandRoverLayout(Widget):
     self._fpga_support = _fpga_menu_support() if FEATURES.fpga_info else None
     if FEATURES.fpga_info:
       self._fpga_reinstall_button = button_item(
-        lambda: tr("FPGA firmware information"), lambda: tr("View"),
-        description=lambda: tr("View existing firmware preparation and reinstall information. This does not program the FPGA."),
+        lambda: tr("FPGA Firmware Update"), lambda: tr("Open"),
+        description=lambda: tr("Manual JTAG programming and flash verification. Park, manual Offroad and stable power are required."),
         callback=self._show_fpga_reinstall_details,
       )
       self._fpga_section = self._section(tr_noop("FPGA information"), [self._fpga_reinstall_button])
@@ -185,7 +184,7 @@ class LandRoverLayout(Widget):
     if FEATURES.recording:
       self._screen_recording_mode.action_item.set_selected_button(self._recording_modes.index(ui_state.ui_recording_mode))
     if FEATURES.fpga_info:
-      visible = self._fpga_support is not None and self._fpga_support.fpga_reinstall_details(self._params) is not None
+      visible = self._fpga_support is not None and self._fpga_support.selected(self._params)
       self._fpga_reinstall_button.set_visible(visible)
 
   @staticmethod
@@ -197,10 +196,8 @@ class LandRoverLayout(Widget):
     return ''
 
   def _show_fpga_reinstall_details(self):
-    if self._fpga_support is not None:
-      details = self._fpga_support.fpga_reinstall_details(self._params)
-      if details is not None:
-        gui_app.push_widget(alert_dialog(details))
+    if self._fpga_support is not None and self._fpga_support.selected(self._params):
+      gui_app.push_widget(self._fpga_support.FpgaUpdatePanel(self._params))
 
   def _on_lead_markers(self, enabled):
     self._params.put_bool("DefenderLeadMarkers", enabled, block=True)
