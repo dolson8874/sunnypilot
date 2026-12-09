@@ -1,11 +1,15 @@
 """Compact Land Rover menu adapters; no vehicle logic or new services."""
 import time
+import pyray as rl
 
 from opendbc.car.landrover.values import CAR
+
 from openpilot.selfdrive.ui.landrover.features import FEATURES
-from openpilot.selfdrive.ui.landrover.steering import (INDEPENDENT_PARAM, defender_selected, defender_link_selected,
-                                                    independent_description, landrover_selected, selected_platform, displayed_brake_mode)
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigMultiParamToggle
+from openpilot.selfdrive.ui.landrover.steering import (INDEPENDENT_PARAM, defender_selected,
+                                                    independent_description, landrover_selected, selected_platform)
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
+from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
+from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available,
                                                         lane_preference_edit_allowed, lane_preference_label)
@@ -24,32 +28,25 @@ class SteeringSettingsMici(NavScroller):
     super().__init__()
     self._independent = BigParamControl(tr("Independent LKAS"), INDEPENDENT_PARAM,
                                        description=independent_description())
-    self._mads = BigParamControl(tr("MADS"), "Mads")
     self._rr2017_mads = BigParamControl(
       tr("Range Rover MADS"), "RR2017Mads",
       description=tr("Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."),
     )
-    self._uem = BigParamControl(tr("Unified Engagement Mode (UEM)"), "MadsUnifiedEngagementMode",
-                               description=tr("Defender follows UEM when Independent LKAS is off. Restart after changing UEM."))
-    self._options = [tr("Remain Active"), tr("Pause"), tr("Disengage")]
-    self._brake = BigMultiParamToggle(tr("Steering Mode on Brake Pedal"), "MadsSteeringMode", self._options,
-                                    description=tr("Defender ACC linking uses Disengage. Your saved brake setting is retained for independent LKAS."))
-    for item in (self._independent, self._uem, self._brake):
-      item.set_visible(defender_selected)
-      item.set_enabled(lambda: defender_selected() and ui_state.is_offroad())
-    self._mads.set_visible(landrover_selected)
+    self._independent.set_visible(defender_selected)
+    self._independent.set_enabled(lambda: defender_selected() and ui_state.is_offroad())
     self._rr2017_mads.set_visible(rr2017_selected)
-    for item in (self._mads, self._rr2017_mads):
-      item.set_enabled(ui_state.is_offroad)
-    self._brake.set_enabled(lambda: defender_selected() and ui_state.is_offroad() and not defender_link_selected())
-    self._scroller.add_widgets([self._independent, self._mads, self._rr2017_mads, self._uem, self._brake])
+    self._rr2017_mads.set_enabled(ui_state.is_offroad)
+    self._mads_guidance = UnifiedLabel(
+      lambda: "MADS / UEM\n" + mads_settings_guidance(compact=True), font_size=26, text_padding=20, elide=False,
+    )
+    self._mads_guidance.set_rect(rl.Rectangle(0, 0, 400, 180))
+    self._mads_guidance.set_visible(landrover_selected)
+    self._scroller.add_widgets([self._independent, self._rr2017_mads, self._mads_guidance])
 
   def _update_state(self):
     super()._update_state()
-    for item in (self._independent, self._mads, self._uem):
-      item.refresh()
+    self._independent.refresh()
     self._rr2017_mads.set_checked(bool(ui_state.params.get("RR2017Mads", return_default=True)))
-    self._brake.set_value(self._options[displayed_brake_mode()])
 
 
 class FlexraySettingsMici(NavScroller):

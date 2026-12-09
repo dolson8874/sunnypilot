@@ -336,8 +336,11 @@ already supported by the branch/device are shown; empty categories are hidden.
 C3/C3X use the list layout. C4 uses category cards, including a Steering card.
 Vehicle selection, model selection and standard sunnypilot settings stay in place.
 
-- Steering: Independent LKAS, vehicle-specific RR2017 MADS, and the existing
-  MADS/UEM/brake settings. Existing engagement defaults and safety behavior remain.
+- Steering: Independent LKAS, vehicle-specific RR2017 MADS, and read-only guidance
+  to the existing MADS configuration workflow. Engagement defaults and safety behavior remain.
+  On C3/C3X, set MADS under **Settings → Steering**; set UEM and brake behavior under
+  **Settings → Steering → Customize MADS**. On C4, configure these in **sunnylink**.
+  The Land Rover menu does not edit the shared MADS/UEM/brake settings.
 - Lane position: the existing preference editor and supported Blendful/model
   conditions, including the onroad touch entry and automatic return behavior.
 - Radar/gear display and live screen recording appear only in the C3 TICI
