@@ -96,8 +96,7 @@ def test_vehicle_controls_and_empty_steering_section_are_gated(panel, platform):
   refresh(view)
   assert view._rr2017_toggle.is_visible == (platform == CAR.RANGEROVER_VOGUE_2017)
   assert view._independent_lkas.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
-  assert view._uem_toggle.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
-  assert view._brake_mode.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+  assert view._mads_guidance.is_visible == (platform != "KIA_CARNIVAL")
   assert view.items[0].is_visible == (platform != 'KIA_CARNIVAL')
   if FEATURES.fpga_info:
     assert not view._fpga_section.is_visible
@@ -117,62 +116,38 @@ def test_same_lane_preference_api_and_offroad_independent_guard(panel, monkeypat
   assert not view._independent_lkas.action_item.enabled
 
 
-def test_inline_mads_preserves_linked_and_independent_brake_settings(panel):
+def test_guidance_replaces_shared_editors_without_writing_preferences(panel):
+  from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
   view, state = panel
   state.params.put("MadsSteeringMode", 0, block=True)
   before = stored(state.params)
+  for field in ("_mads_toggle", "_uem_toggle", "_brake_mode", "_mads_settings_button"):
+    assert not hasattr(view, field)
+  assert view._mads_guidance.action_item is None
+  assert not view._mads_guidance.enabled
+  view.show_event()
+  assert view._mads_guidance.description_visible
   refresh(view)
-  assert not hasattr(view, "_mads_settings_button")
-  assert view._uem_toggle.action_item.get_state()
-  assert view._brake_mode.action_item.get_selected_button() == 2
-  assert not view._brake_mode.action_item.enabled
-  view._brake_mode.action_item.callback(2)
+  view.hide_event()
   assert stored(state.params) == before
-  steering.save_independent(True)
-  refresh(view)
-  assert view._brake_mode.action_item.get_selected_button() == 0
-  assert view._brake_mode.action_item.enabled
-  view._brake_mode.action_item.callback(1)
-  refresh(view)
-  assert state.params.get("MadsSteeringMode") == 1
-  assert view._brake_mode.action_item.get_selected_button() == 1
+  assert "Settings" in mads_settings_guidance()
+  assert "Steering" in mads_settings_guidance()
+  assert "Customize MADS" in mads_settings_guidance()
+  assert "sunnylink" in mads_settings_guidance(compact=True)
 
 
-def test_inline_uem_uses_existing_value_and_offroad_guard(panel):
+def test_external_mads_choices_remain_unchanged_when_menu_reopens(panel):
   view, state = panel
-  state.params.put("MadsSteeringMode", 0, block=True)
-  view._uem_toggle.action_item.toggle._callback(False)
-  refresh(view)
-  assert not state.params.get_bool("MadsUnifiedEngagementMode")
-  assert view._brake_mode.action_item.get_selected_button() == 0
-  assert state.params.get("MadsSteeringMode") == 0
-  before = stored(state.params)
-  state.is_offroad = lambda: False
-  assert not view._uem_toggle.action_item.enabled
-  assert not view._brake_mode.action_item.enabled
-  view._uem_toggle.action_item.toggle._callback(True)
-  view._brake_mode.action_item.callback(1)
-  assert stored(state.params) == before
-
-
-def test_inline_mads_callbacks_do_not_change_another_vehicle(panel):
-  view, state = panel
-  state.params.put("CarPlatformBundle", {"platform": CAR.RANGEROVER_VOGUE_2017}, block=True)
-  before = stored(state.params)
-  view._uem_toggle.action_item.toggle._callback(False)
-  view._brake_mode.action_item.callback(1)
-  assert not view._uem_toggle.is_visible
-  assert not view._brake_mode.is_visible
-  assert stored(state.params) == before
-
-
-def test_brake_setting_rejects_invalid_indices(panel):
-  view, state = panel
-  steering.save_independent(True)
-  before = stored(state.params)
-  view._brake_mode.action_item.callback(-1)
-  view._brake_mode.action_item.callback(3)
-  assert stored(state.params) == before
+  for independent, uem, brake in ((False, True, 0), (True, False, 1), (True, True, 2)):
+    state.params.put_bool(steering.INDEPENDENT_PARAM, independent, block=True)
+    state.params.put_bool("MadsUnifiedEngagementMode", uem, block=True)
+    state.params.put("MadsSteeringMode", brake, block=True)
+    before = stored(state.params)
+    view.show_event()
+    refresh(view)
+    view.hide_event()
+    assert stored(state.params) == before
+    assert view._independent_lkas.action_item.get_state() == independent
 
 
 def test_recording_callbacks_keep_immediate_state_updates(panel):
@@ -242,19 +217,21 @@ def test_compact_menu_reuses_same_onroad_editor_and_gates_entry(compact, monkeyp
   assert hasattr(view, '_fpga_button') == FEATURES.fpga_info
 
 
-def test_compact_page_navigation_preserves_params_and_effective_brake(compact):
+def test_compact_page_navigation_preserves_params_and_shows_sunnylink_guidance(compact):
   view, state, _ = compact
   state.params.put('MadsSteeringMode', 0, block=True)
   before = stored(state.params)
   view.show_event()
   view._update_state()
   view._steering_page._update_state()
-  assert view._steering_page._brake.value == view._steering_page._options[2]
+  for field in ("_mads", "_uem", "_brake"):
+    assert not hasattr(view._steering_page, field)
+  assert "sunnylink" in view._steering_page._mads_guidance.text
   assert stored(state.params) == before
   state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
   assert not view._steering_page._independent.is_visible
   assert view._steering_page._rr2017_mads.is_visible
-  assert not view._steering_page._uem.is_visible
+  assert "sunnylink" in view._steering_page._mads_guidance.text
 
 
 def test_compact_flexray_dependency_uses_current_stored_master(compact):
