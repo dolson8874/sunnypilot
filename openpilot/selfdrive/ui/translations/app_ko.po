@@ -1047,3 +1047,36 @@ msgstr "녹화 오류"
 
 msgid "Dropped recording frames: {}"
 msgstr "누락된 녹화 프레임: {}"
+
+msgid "Land Rover"
+msgstr "랜드로버"
+
+msgid "Steering and lane position"
+msgstr "조향 및 차선 위치"
+
+msgid "Radar display"
+msgstr "레이더 표시"
+
+msgid "FlexRay recording"
+msgstr "FlexRay 기록"
+
+msgid "Screen recording"
+msgstr "화면 녹화"
+
+msgid "FPGA"
+msgstr "FPGA"
+
+msgid "Enable Blendful with a supported model in Models to adjust lane position."
+msgstr "차선 위치를 조절하려면 모델 메뉴에서 지원 모델과 Blendful을 켜세요."
+
+msgid "Lane position cannot be changed in the current driving state."
+msgstr "현재 주행 상태에서는 차선 위치를 변경할 수 없습니다."
+
+msgid "RR2017 MADS settings are in Land Rover."
+msgstr "RR2017 MADS는 랜드로버 메뉴에서 설정하세요."
+
+msgid "Reinstall FPGA Firmware"
+msgstr "FPGA 펌웨어 재설치"
+
+msgid "Manually reinstall the bundled FPGA firmware, including the same version."
+msgstr "동일 버전을 포함하여 제공된 FPGA 펌웨어를 수동으로 재설치합니다."

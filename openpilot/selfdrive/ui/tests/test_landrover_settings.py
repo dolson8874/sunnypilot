@@ -1,0 +1,171 @@
+"""Settings relocation must preserve Params, feature lifecycles and RR2017 policy."""
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pyray as rl
+import pytest
+from opendbc.car.landrover.values import CAR
+
+from openpilot.common.params import Params
+from openpilot.selfdrive.ui.landrover import settings as module
+from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering_sub_layouts import mads_settings
+from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
+
+
+@pytest.fixture
+def setup_panel(tmp_path, monkeypatch):
+  params = Params(str(tmp_path))
+  state = SimpleNamespace(params=params, CP=None, is_offroad=lambda: True,
+                          screen_recording_supported=True, ui_recording_mode=RecordingMode.MARKERS,
+                          update_screen_recording=Mock(), set_ui_recording_mode=Mock())
+  monkeypatch.setattr(module, 'Params', lambda: params)
+  monkeypatch.setattr(module, 'ui_state', state)
+  monkeypatch.setattr(mads_settings, 'ui_state', state)
+  monkeypatch.setattr(module.gui_app, 'font', lambda *args: rl.Font())
+  monkeypatch.setattr(module, '_fpga_menu_support', lambda: None)
+  monkeypatch.setattr(module, 'current_lane_preference', lambda: -2)
+  monkeypatch.setattr(module, 'lane_preference_available', lambda: True)
+  monkeypatch.setattr(module, 'lane_preference_edit_allowed', lambda: True)
+  # Other param-backed widgets use their own Params instance.
+  monkeypatch.setattr('openpilot.system.ui.sunnypilot.widgets.list_view.Params', lambda: params)
+  monkeypatch.setattr('openpilot.system.ui.sunnypilot.widgets.option_control.Params', lambda: params)
+  return module.LandRoverLayout(), state
+
+
+def stored_values(params):
+  return {p.name: p.read_bytes() for p in Path(params.get_param_path()).iterdir() if p.is_file()}
+
+
+def refresh(panel):
+  panel._refresh_at = 0.
+  panel._update_state()
+
+
+def test_navigation_never_changes_stored_settings_or_recording_request(setup_panel):
+  panel, state = setup_panel
+  for key in ('FlexrayLoggingEnabled', 'FlexrayShowStatus', 'FlexraySkipSource5Recording', 'DefenderLeadMarkers',
+              'DefenderSurroundingRadarMarkers', 'RR2017Mads'):
+    state.params.put_bool(key, True, block=True)
+  state.params.put('BlendfulLanePreferenceStep', -2, block=True)
+  state.params.put('UIRecordingMode', 'markers', block=True)
+  before = stored_values(state.params)
+  panel.show_event()
+  panel.hide_event()
+  panel.show_event()
+  assert stored_values(state.params) == before
+  state.update_screen_recording.assert_not_called()
+  state.set_ui_recording_mode.assert_not_called()
+  assert panel.lane_preference_control.get_value() == -2
+
+
+def test_master_child_and_offroad_requirements_survive_relocation(setup_panel):
+  panel, state = setup_panel
+  panel._record_flexray_toggle.action_item.set_state(False)
+  assert not panel._show_flexray_status_toggle.action_item.enabled
+  assert not panel._skip_flexray_source5_toggle.action_item.enabled
+  panel._record_flexray_toggle.action_item.set_state(True)
+  assert panel._show_flexray_status_toggle.action_item.enabled
+  assert panel._skip_flexray_source5_toggle.action_item.enabled
+  state.is_offroad = lambda: False
+  assert panel._show_flexray_status_toggle.action_item.enabled
+  assert not panel._skip_flexray_source5_toggle.action_item.enabled
+  panel._lead_markers_toggle.action_item.set_state(False)
+  assert not panel._surrounding_markers_toggle.action_item.enabled
+  panel._lead_markers_toggle.action_item.set_state(True)
+  assert panel._surrounding_markers_toggle.action_item.enabled
+
+
+def test_lane_editor_uses_existing_guards_and_write_api(setup_panel, monkeypatch):
+  panel, _ = setup_panel
+  save = Mock(return_value=False)
+  monkeypatch.setattr(module, 'save_lane_preference', save)
+  panel.lane_preference_control.set_value(3)
+  save.assert_called_once_with(3, allow_onroad=True)
+  assert panel.lane_preference_control.get_value() == -2
+  save.return_value = True
+  panel.lane_preference_control.set_value(3)
+  assert panel.lane_preference_control.get_value() == 3
+  for gate in ('lane_preference_available', 'lane_preference_edit_allowed'):
+    with monkeypatch.context() as m:
+      m.setattr(module, gate, lambda: False)
+      assert not panel.lane_preference_control.enabled
+      assert panel._lane_preference_description()
+  assert panel.lane_preference_control.min_value == -10
+  assert panel.lane_preference_control.max_value == 10
+
+
+@pytest.mark.parametrize('offroad', (True, False))
+@pytest.mark.parametrize('platform', (None, CAR.RANGEROVER_VOGUE_2017, CAR.LANDROVER_DEFENDER_2023))
+def test_rr2017_visibility_respects_selected_or_actual_vehicle(setup_panel, platform, offroad):
+  panel, state = setup_panel
+  state.is_offroad = lambda: offroad
+  state.CP = SimpleNamespace(carFingerprint=platform)
+  if offroad and platform is not None:
+    state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+    state.CP = None
+  refresh(panel)
+  assert panel._rr2017_toggle.is_visible == (platform == CAR.RANGEROVER_VOGUE_2017)
+
+
+def test_rr2017_mads_page_retains_general_policy_without_parameter_normalization(setup_panel, monkeypatch):
+  _, state = setup_panel
+  state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
+  state.params.put_bool('MadsMainCruiseAllowed', False, block=True)
+  state.params.put_bool('MadsUnifiedEngagementMode', False, block=True)
+  state.params.put('MadsSteeringMode', 0, block=True)
+  page = mads_settings.MadsSettingsLayout(lambda: None)
+  before = stored_values(state.params)
+  monkeypatch.setattr(page, '_mads_limited_settings', Mock(side_effect=AssertionError('RR2017 must skip normalization')))
+  page._update_toggles()
+  assert page._rr2017_note.is_visible
+  assert not any(item.is_visible for item in (page._main_cruise_toggle, page._unified_engagement_toggle, page._steering_mode))
+  assert stored_values(state.params) == before
+
+
+def test_fpga_status_is_optional_and_never_programs(setup_panel, monkeypatch):
+  panel, state = setup_panel
+  refresh(panel)
+  assert not panel._fpga_reinstall_button.is_visible
+  support = SimpleNamespace(fpga_reinstall_details=Mock(return_value='Programming support required.'))
+  panel._fpga_support = support
+  refresh(panel)
+  assert panel._fpga_reinstall_button.is_visible
+  push = Mock()
+  monkeypatch.setattr(module.gui_app, 'push_widget', push)
+  monkeypatch.setattr(module, 'alert_dialog', lambda details: details)
+  panel._show_fpga_reinstall_details()
+  push.assert_called_once_with('Programming support required.')
+  support.fpga_reinstall_details.return_value = None
+  refresh(panel)
+  assert not panel._fpga_reinstall_button.is_visible
+  state.update_screen_recording.assert_not_called()
+
+
+def test_optional_module_absence_does_not_hide_broken_dependencies(monkeypatch):
+  original = module.import_module
+  def absent(name):
+    raise ModuleNotFoundError(name=name)
+  monkeypatch.setattr(module, 'import_module', absent)
+  assert module._fpga_menu_support() is None
+  def broken(name):
+    raise ModuleNotFoundError(name='a_missing_dependency')
+  monkeypatch.setattr(module, 'import_module', broken)
+  with pytest.raises(ModuleNotFoundError):
+    module._fpga_menu_support()
+  monkeypatch.setattr(module, 'import_module', original)
+
+
+def test_only_c3_settings_registers_panel_and_original_controls_are_not_duplicated():
+  root = Path(__file__).resolve().parents[1]
+  settings = ast.parse((root / 'sunnypilot/layouts/settings/settings.py').read_text())
+  enum = next(n for n in ast.walk(settings) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'IntEnum')
+  assert [n.value for n in enum.args[1].right.elts][-2:] == ['VEHICLE', 'LANDROVER']
+  dev = (root / 'layouts/settings/developer.py').read_text()
+  for key in ('FlexrayLoggingEnabled', 'DefenderLeadMarkers', 'UIRecordingMode'):
+    assert key not in dev
+  assert 'ShowDebugInfo' in dev and 'AlphaLongitudinalEnabled' in dev
+  models = (root / 'sunnypilot/layouts/settings/models.py').read_text()
+  assert 'PREFERENCE_PARAM' not in models and '"Blendful"' in models and '"CameraOffset"' in models
+  assert 'LandRoverLayout' not in (root / 'sunnypilot/mici/layouts/settings.py').read_text()

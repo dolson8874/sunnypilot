@@ -228,7 +228,7 @@ def test_ui_policy_uses_current_vehicle_and_marker_option_not_a_detected_lead(mo
 
 def test_menu_mode_and_marker_changes_request_immediate_update(tmp_path, monkeypatch):
   from openpilot.selfdrive.ui import ui_state as state_module
-  from openpilot.selfdrive.ui.layouts.settings import developer
+  from openpilot.selfdrive.ui.landrover import settings as landrover
 
   params = Params(str(tmp_path))
   update = Mock()
@@ -237,8 +237,8 @@ def test_menu_mode_and_marker_changes_request_immediate_update(tmp_path, monkeyp
   assert params.get('UIRecordingMode') == 'on'
   update.assert_called_once_with(retry=True)
   mocked_state = SimpleNamespace(defender_lead_markers=False, update_screen_recording=Mock())
-  monkeypatch.setattr(developer, 'ui_state', mocked_state)
-  developer.DeveloperLayout._on_lead_markers(SimpleNamespace(_params=params), True)
+  monkeypatch.setattr(landrover, 'ui_state', mocked_state)
+  landrover.LandRoverLayout._on_lead_markers(SimpleNamespace(_params=params), True)
   assert mocked_state.defender_lead_markers and params.get_bool('DefenderLeadMarkers')
   mocked_state.update_screen_recording.assert_called_once()
 
