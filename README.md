@@ -336,3 +336,21 @@ Open **Settings → Land Rover** for lane position preference, the RR2017-specif
 Enable **Settings → Land Rover → Defender Gear Candidate** to compare the CAN0 `0x18D` raw gear candidate with the `0x108` selector display on a C3 Defender. The option defaults to off, persists across restarts and applies immediately. The upper-right panel shows, for example, **Gear candidate: 4** and **Selector display: S5**; these values may differ. Neither value is a confirmed mechanically engaged gear. Candidate reception older than 0.5 seconds is shown as **Stale**; missing selector data is shown as `--`. The display works independently of radar markers and LKAS engagement, yields to major alerts and the lane-position editor, and never changes steering, cruise control or driving-gear validation. Original CAN data remains in the normal driving logs. If a screen recording is needed with radar markers off, select **UI Screen Recording → On** separately.
 
 The general CAN DBC defines `GEAR_CODE_CANDIDATE_RAW`; the separate radar DBC adds raw Q/R/F views for all 40 slots. Their physical roles remain unconfirmed. In particular, F=0 does not by itself remove a radar candidate or identify an empty slot.
+
+## Defender LKAS engagement
+
+In **Land Rover**, **Independent LKAS** defaults to **Off**. With MADS and
+**Unified Engagement Mode (UEM)** enabled, steering follows a valid stock ACC
+activation. Braking disengages steering; releasing the brake alone does not
+restart it. SET/RES must actually reactivate stock ACC. Explicit LKAS Off,
+communication faults and the existing steering restrictions continue to apply.
+
+Turn **Independent LKAS On** to retain LKAS-button-only engagement. This preserves
+your stored UEM and brake settings. When ACC linking is selected, the effective
+brake behavior is **Disengage**; the stored independent brake setting is retained.
+Change the selector/UEM offroad and restart sunnypilot. C3/C3X MADS settings are
+under **Steering → Customize MADS**. This does not enable longitudinal control.
+
+The host, opendbc safety rules and Panda firmware must match the branch's recorded
+submodule commits. The FPGA CAN/SPI formats are unchanged. This mode has synthetic
+host/native regression coverage; validation on a physical vehicle is still pending.

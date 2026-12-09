@@ -4,6 +4,7 @@ import time
 
 from opendbc.car.landrover.values import CAR as LANDROVER
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.landrover.steering import INDEPENDENT_PARAM, independent_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                         lane_preference_label, save_lane_preference)
@@ -52,6 +53,7 @@ class LandRoverLayout(Widget):
     )
     self.lane_preference = ListItemSP(title=lambda: tr("Lane position preference"), action_item=self.lane_preference_control,
                                     description=self._lane_preference_description, description_visible=True)
+    self._independent_lkas = independent_item()
     self._rr2017_toggle = toggle_item(
       title=lambda: tr("Range Rover Vogue 2017 MADS"),
       description=lambda: tr("Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."),
@@ -130,7 +132,7 @@ class LandRoverLayout(Widget):
     self._fpga_section = ListItemSP(title=lambda: tr('FPGA'))
     self.items = [
       ListItemSP(title=lambda: tr('Steering and lane position')),
-      self.lane_preference, self._rr2017_toggle,
+      self.lane_preference, self._rr2017_toggle, self._independent_lkas,
       ListItemSP(title=lambda: tr('Radar display')),
       self._lead_markers_toggle, self._surrounding_markers_toggle,
       ListItemSP(title=lambda: tr('Gear display')), self._gear_candidate_toggle,
@@ -163,6 +165,7 @@ class LandRoverLayout(Widget):
     self.lane_preference_control.current_value = current_lane_preference()
     self._rr2017_toggle.set_visible(rr2017_selected())
     for key, item in (
+      (INDEPENDENT_PARAM, self._independent_lkas),
       ('RR2017Mads', self._rr2017_toggle),
       ('FlexrayLoggingEnabled', self._record_flexray_toggle),
       ('FlexrayShowStatus', self._show_flexray_status_toggle),
