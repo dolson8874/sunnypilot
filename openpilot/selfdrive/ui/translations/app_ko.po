@@ -957,3 +957,30 @@ msgstr "일시 정지"
 
 msgid "Disengage"
 msgstr "해제"
+
+msgid "Steering"
+msgstr "조향"
+
+msgid "Lane position"
+msgstr "차선 위치"
+
+msgid "Data recording"
+msgstr "데이터 기록"
+
+msgid "FPGA information"
+msgstr "FPGA 안내"
+
+msgid "MADS settings"
+msgstr "MADS 설정"
+
+msgid "FPGA firmware information"
+msgstr "FPGA 펌웨어 정보"
+
+msgid "Use the existing MADS, UEM and brake settings. Restart after changing engagement settings."
+msgstr "기존 MADS, UEM 및 브레이크 설정을 사용합니다. 활성화 설정 변경 후 재시작하세요."
+
+msgid "View existing firmware preparation and reinstall information. This does not program the FPGA."
+msgstr "기존 펌웨어 준비 상태와 재설치 안내를 확인합니다. FPGA를 프로그래밍하지 않습니다."
+
+msgid "RR2017 MADS settings are in Land Rover."
+msgstr "RR2017 MADS 설정은 랜드로버 메뉴에 있습니다."

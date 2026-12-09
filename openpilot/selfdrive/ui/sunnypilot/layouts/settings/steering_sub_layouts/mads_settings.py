@@ -16,7 +16,7 @@ from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.network import NavButton
 from openpilot.system.ui.widgets.scroller_tici import Scroller
-from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp, toggle_item_sp
+from openpilot.system.ui.sunnypilot.widgets.list_view import ListItemSP, multiple_button_item_sp, toggle_item_sp
 
 MADS_STEERING_MODE_OPTIONS = [
   (tr("Remain Active"), tr_noop("Remain Active: ALC will remain active when the brake pedal is pressed.")),
@@ -65,13 +65,9 @@ class MadsSettingsLayout(Widget):
       callback=self._update_steering_mode_description,
     )
 
-    self._rr2017_toggle = toggle_item_sp(
-      title=lambda: tr("Range Rover Vogue 2017 MADS"),
-      description=tr("Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."),
-      param="RR2017Mads",
-    )
+    self._rr2017_note = ListItemSP(title=lambda: tr("RR2017 MADS settings are in Land Rover."))
     self.items = [
-      self._rr2017_toggle,
+      self._rr2017_note,
       self._main_cruise_toggle,
       self._unified_engagement_toggle,
       self._steering_mode,
@@ -123,7 +119,7 @@ class MadsSettingsLayout(Widget):
     bundle = ui_state.params.get("CarPlatformBundle") if ui_state.is_offroad() else None
     platform = bundle.get("platform") if bundle else getattr(ui_state.CP, "carFingerprint", None)
     rr2017 = platform == LANDROVER.RANGEROVER_VOGUE_2017
-    self._rr2017_toggle.set_visible(rr2017)
+    self._rr2017_note.set_visible(rr2017)
     for item in (self._main_cruise_toggle, self._unified_engagement_toggle, self._steering_mode):
       item.set_visible(not rr2017)
     if rr2017:
