@@ -191,7 +191,7 @@ class UIState(UIStateSP):
     requested = recording_requested(self.ui_recording_mode, supported=True, onroad=self.started,
                                     markers_enabled=self.defender_lead_markers, marker_vehicle=current_vehicle)
     allowed = self.sm['selfdriveState'].alertSize not in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full)
-    gui_app.set_screen_recording(requested, show_indicator=allowed, retry=retry)
+    gui_app.set_screen_recording(requested, show_indicator=allowed, retry=retry, onroad=self.started)
 
   def _update_state(self) -> None:
     # Handle panda states updates

@@ -15,6 +15,7 @@ from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_a
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from opendbc.car.can_definitions import CanData
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.landrover.radar_dbc import RADAR_BUS
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
@@ -151,7 +152,7 @@ class DefenderLeadMarkers:
     self._thread = threading.Thread(target=self._run, name='defender_radar_markers', daemon=True)
     self._thread.start()
 
-  def draw(self, rect, renderer, sm, show_surrounding=False):
+  def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True):
     self._start()
     now_ns = time.monotonic_ns()
     model = sm['modelV2']
@@ -195,12 +196,13 @@ class DefenderLeadMarkers:
     if show_surrounding:
       if refresh:
         self._surrounding = self._visible_surrounding(targets, radar, occupied, now_ns, rect, renderer)
-      self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds)
+      self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, metric=metric)
     else:
       self._surrounding = ()
 
     if readout_bounds is not None:
-      self._draw_readout(readout_bounds, vision if vision_point is not None else None, radar if radar_point is not None else None)
+      self._draw_readout(readout_bounds, vision if vision_point is not None else None,
+                         radar if radar_point is not None else None, metric=metric)
 
   @staticmethod
   def _is_fresh(time_ns, now_ns):
@@ -269,7 +271,7 @@ class DefenderLeadMarkers:
           break
     return tuple(visible)
 
-  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds):
+  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, metric=True):
     reserved = list(occupied)
     if readout_bounds is not None:
       reserved.append(readout_bounds)
@@ -291,7 +293,7 @@ class DefenderLeadMarkers:
     font = font_fallback(gui_app.font(FontWeight.BOLD))
     size = 24.
     for target, bounds in markers:
-      label = self._format_target(target)
+      label = self._format_target(target, metric=metric)
       text_size = measure_text_cached(font, label, size)
       top = bounds.y + (bounds.height - text_size.y) / 2
       for left in (bounds.x + bounds.width + 6., bounds.x - 6. - text_size.x):
@@ -307,8 +309,12 @@ class DefenderLeadMarkers:
         break
 
   @staticmethod
-  def _format_target(target):
-    return '—' if target is None else f'{target.distance:.0f} m  {target.speed:+.1f} m/s'
+  def _format_target(target, *, metric=True):
+    if target is None:
+      return '—'
+    if metric:
+      return f'{target.distance:.0f} m  {target.speed:+.1f} m/s'
+    return f'{target.distance / .3048:.0f} ft  {target.speed * CV.MS_TO_MPH:+.1f} mph'
 
   @staticmethod
   def _draw_marker(point, left_color, right_color, size=LEAD_MARKER_SIZE, top_offset=0.):
@@ -348,7 +354,7 @@ class DefenderLeadMarkers:
     return rl.Rectangle(rect.x + x, rect.y + y, width, height)
 
   @classmethod
-  def _draw_readout(cls, bounds, vision, radar):
+  def _draw_readout(cls, bounds, vision, radar, *, metric=True):
     font = font_fallback(gui_app.font(FontWeight.BOLD))
     rl.draw_rectangle_rounded(bounds, .24, 8, rl.Color(0, 0, 0, 174))
     padding = 14.
@@ -356,7 +362,7 @@ class DefenderLeadMarkers:
     value_left = bounds.x + padding + name_width + 10.
     value_width = bounds.x + bounds.width - padding - value_left
     for i, (name, target, color) in enumerate(((tr('Comma'), vision, COMMA_COLOR), (tr('Radar candidate'), radar, RADAR_COLOR))):
-      value = cls._format_target(target)
+      value = cls._format_target(target, metric=metric)
       center_y = bounds.y + bounds.height * (.25 + i * .5)
       for text, x, max_width, size, right_aligned in (
         (name, bounds.x + padding, name_width, 26., False),

@@ -148,7 +148,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         or sm["selfdriveState"].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full)
         or (self._lane_preference is not None and self._lane_preference.is_open)):
       return
-    self._lead_markers.draw(self._content_rect, self.model_renderer, sm, ui_state.defender_surrounding_radar_markers)
+    self._lead_markers.draw(self._content_rect, self.model_renderer, sm, ui_state.defender_surrounding_radar_markers,
+                            metric=ui_state.is_metric)
 
   def _render_defender_gear(self):
     if self._gear_readout is None:

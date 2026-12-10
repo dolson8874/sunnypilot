@@ -1,6 +1,7 @@
 import fcntl
 import os
 import queue
+import re
 import select
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.realtime import drop_realtime
+from openpilot.system.ui.sunnypilot.lib.recording_metadata import SegmentMetadata, check_storage, folder_manifest
 
 
 RECORDING_DIRECTORY = Path('/data/media/0/ui_recordings')
@@ -64,7 +66,7 @@ class ScreenRecorder:
   CFR output positions use capture timestamps, including duplicated frames when
   capture is skipped. Queue drops must not shorten the recorded timeline.
   """
-  def __init__(self, directory=RECORDING_DIRECTORY, profile=DEFAULT_PROFILE, ffmpeg='ffmpeg'):
+  def __init__(self, directory=RECORDING_DIRECTORY, profile=DEFAULT_PROFILE, ffmpeg='ffmpeg', route_getter=None):
     self.directory = Path(directory)
     self.profile = profile
     self.ffmpeg = ffmpeg
@@ -82,6 +84,25 @@ class ScreenRecorder:
     self._next_capture_ns = 0
     self._consecutive_drops = 0
     self._stderr = ''
+    self._drive_key = None
+    self._folder = None
+    self._metadata = None
+    self._skipped_inputs = 0
+    self._received_inputs = 0
+    self._route_getter = route_getter
+    self._boot_id = None
+
+  @staticmethod
+  def _identifier():
+    return time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]
+
+  def set_onroad(self, onroad):
+    # No filesystem access on the rendering thread. Preserve the same folder
+    # when recording is toggled within one continuous onroad period.
+    if onroad and self._drive_key is None:
+      self._drive_key = 'drive-' + self._identifier()
+    elif not onroad:
+      self._drive_key = None
 
   def request(self, enabled, *, retry=False):
     changed = bool(enabled) != self.requested
@@ -103,6 +124,8 @@ class ScreenRecorder:
     self.width = min(self.profile.width, width) // 2 * 2
     self.height = max(2, int(height * self.width / width) // 2 * 2)
     self.frames = self.dropped = self._consecutive_drops = 0
+    self._skipped_inputs = 0
+    self._received_inputs = 0
     self._next_capture_ns = 0
     self._queue = queue.Queue(maxsize=self.profile.queue_frames)
     self._stop = threading.Event()
@@ -142,7 +165,7 @@ class ScreenRecorder:
       self.fail('Invalid UI capture frame size')
       return False
     try:
-      self._queue.put_nowait((timestamp_ns, data))
+      self._queue.put_nowait((timestamp_ns, data, self._drive_key))
       self._consecutive_drops = 0
       return True
     except queue.Full:
@@ -153,11 +176,22 @@ class ScreenRecorder:
       return False
 
   def _check_storage(self):
-    if shutil.disk_usage(self.directory).free < self.profile.min_free_bytes:
-      raise OSError('Not enough free space for UI recording')
-    total = sum(path.stat().st_size for path in self.directory.glob('ui-*.mp4'))
-    if total >= self.profile.max_total_bytes:
-      raise OSError('UI recording storage limit reached; existing files were kept')
+    protected = {self._drive_key}
+    if self._folder is not None:
+      protected.add(self._folder.name)
+    check_storage(self.directory, self.profile, protected)
+
+  def _observed_route(self):
+    try:
+      route = self._route_getter()
+      return route if isinstance(route, str) and re.fullmatch(r'[0-9a-f]{8}--[0-9a-f]{10}', route) else None
+    except OSError:
+      return None
+
+  def _close_folder(self):
+    if self._folder is not None:
+      folder_manifest(self._folder, complete=not self.error and not any(self._folder.glob('*.partial.mp4')))
+      self._folder = None
 
   def _read_stderr(self):
     if self._process is None or self._process.stderr.closed:
@@ -171,8 +205,11 @@ class ScreenRecorder:
     except BlockingIOError:
       pass
 
-  def _open_segment(self, session, index):
-    path = self.directory / f'ui-{session}-{index:04d}.partial.mp4'
+  def _open_segment(self, session, index, first_ns, start_index):
+    path = self._folder / f'ui-{session}-{index:04d}.partial.mp4'
+    self.path = str(path)
+    self._metadata = SegmentMetadata(path, session, index, first_ns, start_index, self.profile.fps,
+                                     self.width, self.height, self.dropped, self._observed_route(), self._boot_id)
     command = [self.ffmpeg, '-v', 'error', '-nostdin', '-n', '-f', 'rawvideo', '-pix_fmt', 'rgba',
                '-s', f'{self.width}x{self.height}', '-r', str(self.profile.fps), '-i', 'pipe:0',
                '-vf', 'vflip,format=yuv420p', '-an', '-c:v', 'libx264', '-preset', 'ultrafast',
@@ -208,9 +245,13 @@ class ScreenRecorder:
 
   def _finish_segment(self, *, completed):
     process = self._process
-    if process is None:
+    if process is None and self._metadata is None:
       return
+    renamed = False
+    failure = ''
     try:
+      if process is None:
+        return
       process.stdin.close()
       deadline = time.monotonic() + self.profile.finish_timeout
       while process.poll() is None and time.monotonic() < deadline:
@@ -228,9 +269,18 @@ class ScreenRecorder:
         destination = path.with_name(path.name.replace('.partial.mp4', '.mp4'))
         path.rename(destination)
         self.path = str(destination)
+        renamed = True
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+      failure = str(exc)
+      raise
     finally:
-      process.stderr.close()
+      if process is not None:
+        process.stderr.close()
       self._process = None
+      metadata, self._metadata = self._metadata, None
+      if metadata is not None:
+        metadata.finish(complete=renamed, video=self.path, dropped=self.dropped, skipped=self._skipped_inputs,
+                        route=self._observed_route(), error=failure or self.error, received=self._received_inputs)
 
   def _run(self):
     lock = None
@@ -243,26 +293,51 @@ class ScreenRecorder:
       self.directory.mkdir(parents=True, exist_ok=True)
       lock = (self.directory / 'ui-recorder.lock').open('a')
       fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      if self._route_getter is None:
+        from openpilot.common.params import Params
+        self._route_getter = lambda: Params().get('CurrentRoute')
+      try:
+        self._boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+      except OSError:
+        self._boot_id = None
       self._check_storage()
-      session = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]
+      session = self._identifier()
       first_ns = None
       previous_data = None
+      previous_timestamp = None
       written_index = -1
       segment = -1
+      context = None
       last_progress = last_storage_check = time.monotonic()
       while not self._stop.is_set() or not self._queue.empty():
         if self.error:
           break
         try:
-          timestamp, data = self._queue.get(timeout=.05)
+          timestamp, data, drive_key = self._queue.get(timeout=.05)
+          self._received_inputs += 1
         except queue.Empty:
           if not self._stop.is_set() and time.monotonic() - last_progress > 2.:
             raise TimeoutError('UI capture stopped producing frames') from None
           continue
+        if self._folder is None or drive_key != context:
+          self._finish_segment(completed=True)
+          self._close_folder()
+          session = self._identifier()
+          folder_key = drive_key or 'offroad-' + session
+          folder = self.directory / folder_key
+          if folder.is_symlink():
+            raise OSError('UI recording folder must not be a symbolic link')
+          folder.mkdir(exist_ok=True)
+          self._folder = folder
+          folder_manifest(self._folder, complete=False)
+          context = drive_key
+          first_ns, previous_data, previous_timestamp = None, None, None
+          written_index, segment = -1, -1
         if first_ns is None:
           first_ns = timestamp
         index = round((timestamp - first_ns) * self.profile.fps / 1e9)
         if index <= written_index:
+          self._skipped_inputs += 1
           continue
         if index - written_index > 2 * self.profile.fps:
           raise TimeoutError('UI capture timestamp gap exceeded two seconds')
@@ -271,12 +346,14 @@ class ScreenRecorder:
           if next_segment != segment:
             self._finish_segment(completed=True)
             self._check_storage()
-            self._open_segment(session, next_segment)
+            self._open_segment(session, next_segment, first_ns, output_index)
             segment = next_segment
-          self._write_frame(data if output_index == index or previous_data is None else previous_data)
+          duplicate = output_index != index and previous_data is not None
+          self._write_frame(previous_data if duplicate else data)
+          self._metadata.add_frame(previous_timestamp if duplicate else timestamp, duplicate)
           self.frames += 1
           self.state = RecordingState.RECORDING
-        written_index, previous_data = index, data
+        written_index, previous_data, previous_timestamp = index, data, timestamp
         last_progress = time.monotonic()
         if last_progress - last_storage_check >= 1.:
           self._check_storage()
@@ -288,6 +365,7 @@ class ScreenRecorder:
     finally:
       try:
         self._finish_segment(completed=False)
+        self._close_folder()
       except (OSError, ValueError, subprocess.SubprocessError):
         cloudlog.exception('UI recorder cleanup failed')
       if lock is not None:

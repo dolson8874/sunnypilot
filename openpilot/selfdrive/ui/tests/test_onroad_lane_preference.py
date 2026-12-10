@@ -377,3 +377,22 @@ def test_compact_low_speed_notice_only_opens_wheel_panel_when_text_fits(monkeypa
   state.alert = other
   tap()
   assert len(events) == 2 and panel._panel() is None
+
+
+@pytest.mark.parametrize('metric, expected', [(True, '10 cm'), (False, '4.0 in')])
+def test_blendful_display_units_do_not_change_correction(metric, expected, monkeypatch):
+  from unittest.mock import Mock
+
+  monkeypatch.setattr(blendful, 'ui_state', SimpleNamespace(is_metric=metric))
+  monkeypatch.setattr(blendful.gui_app, 'font', lambda _: None)
+  monkeypatch.setattr(blendful, 'measure_text_cached', lambda *args: rl.Vector2(100, 44))
+  for name in ('draw_rectangle_rounded', 'draw_rectangle', 'draw_triangle'):
+    monkeypatch.setattr(rl, name, Mock())
+  drawn = Mock()
+  monkeypatch.setattr(rl, 'draw_text_ex', drawn)
+  renderer = blendful.BlendfulRenderer()
+  renderer._pull_display.x = -.1016
+  renderer._trust_display.x = .8
+  renderer._draw_readout(rl.Rectangle(0, 0, 260, 90), show_units=True)
+  assert drawn.call_args.args[1] == expected
+  assert renderer._pull_display.x == -.1016 and renderer._trust_display.x == .8

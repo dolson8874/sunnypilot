@@ -245,6 +245,7 @@ class GuiApplication(GuiApplicationExt):
     self._ffmpeg_stop_event: threading.Event | None = None
     self._live_recorder: ScreenRecorder | None = None
     self._live_recording_requested = False
+    self._live_recording_onroad = False
     self._recording_indicator_allowed = True
     self._live_capture_texture = None
     self._live_owns_render_texture = False
@@ -304,13 +305,15 @@ class GuiApplication(GuiApplicationExt):
   def screen_recorder(self):
     return self._live_recorder
 
-  def set_screen_recording(self, enabled, *, show_indicator=True, retry=False):
+  def set_screen_recording(self, enabled, *, show_indicator=True, retry=False, onroad=False):
     # Called by UI policy/menu code; GL allocation happens at a render boundary.
     if RECORD:
       return
     self._live_recording_requested = bool(enabled)
+    self._live_recording_onroad = bool(onroad)
     self._recording_indicator_allowed = show_indicator
     if self._live_recorder is not None:
+      self._live_recorder.set_onroad(self._live_recording_onroad)
       self._live_recorder.request(enabled and self._should_render, retry=retry)
 
   def _update_screen_recorder(self):
@@ -319,6 +322,7 @@ class GuiApplication(GuiApplicationExt):
     if self._live_recorder is None:
       self._live_recorder = ScreenRecorder()
     recorder = self._live_recorder
+    recorder.set_onroad(self._live_recording_onroad)
     recorder.request(self._live_recording_requested and self._should_render)
     recorder.update(self._scaled_width, self._scaled_height)
     if recorder.accepting_frames:

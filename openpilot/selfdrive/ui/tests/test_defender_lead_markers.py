@@ -272,3 +272,32 @@ def test_audit_sampling_clock_and_selector_decision_are_independent():
     assert select_radar_target((target,), None, [0., 100.], [-1., -1.], START,
                                audit=audit, decision=decision) == (target, False)
     assert decision == {'selected_slot': 4, 'selection_reason': 'NEAREST_STABLE', 'pairing_reason': 'NO_MODEL_LEAD', 'paired': False}
+
+
+def test_metric_and_imperial_target_formats_preserve_internal_si_values():
+  target = Target(START, 30.48, .5, -4.4704)
+  assert markers.DefenderLeadMarkers._format_target(target) == '30 m  -4.5 m/s'
+  assert markers.DefenderLeadMarkers._format_target(target, metric=False) == '100 ft  -10.0 mph'
+  assert markers.DefenderLeadMarkers._format_target(None, metric=False) == '—'
+  assert target.distance == 30.48 and target.speed == -4.4704
+  assert markers.DefenderLeadMarkers._format_target(target._replace(speed=0), metric=False) == '100 ft  +0.0 mph'
+
+
+def test_imperial_readout_and_surrounding_labels_use_same_units(monkeypatch):
+  widget = markers.DefenderLeadMarkers()
+  target = Target(START, 30.48, 3., -4.4704, slot=7)
+  draw_text = Mock()
+  monkeypatch.setattr(rl, 'draw_rectangle_rounded', Mock())
+  monkeypatch.setattr(rl, 'draw_text_ex', draw_text)
+  monkeypatch.setattr(markers.gui_app, 'font', Mock())
+  monkeypatch.setattr(markers, 'font_fallback', lambda font: font)
+  monkeypatch.setattr(markers, 'measure_text_cached', lambda font, text, size: rl.Vector2(.3 * len(text) * size, size))
+  monkeypatch.setattr(widget, '_draw_marker', Mock())
+  bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
+  widget._draw_readout(bounds, target, target, metric=False)
+  assert [call.args[1] for call in draw_text.call_args_list][1::2] == ['100 ft  -10.0 mph'] * 2
+  draw_text.reset_mock()
+  widget._surrounding = (target,)
+  renderer = SimpleNamespace(project_defender_lead=lambda *args: (200., 200.))
+  widget._draw_surrounding(START, rl.Rectangle(0., 0., 1200., 700.), renderer, [], None, metric=False)
+  assert [call.args[1] for call in draw_text.call_args_list] == ['100 ft  -10.0 mph'] * 2
