@@ -308,6 +308,46 @@ def test_device_token_binds_selection_and_replug(job_setup):
   assert events == [] and not m.blocked(job.directory)
 
 
+@pytest.mark.parametrize('appears', [True, False])
+def test_bounded_usb_search_waits_for_reenumeration_without_opening_device(appears):
+  now = [0.]
+  d = p.Device('1-2', 'test', 1, 3)
+  calls = []
+  def inventory():
+    calls.append(now[0])
+    return [d] if appears and now[0] >= .2 else []
+  def sleep(dt):
+    now[0] += dt
+  found = p.wait_for_devices(inventory, timeout=.3, clock=lambda: now[0], sleep=sleep)
+  assert found == ([d] if appears else [])
+  assert .2 <= now[0] <= .3 and len(calls) <= 4
+
+
+@pytest.mark.parametrize('message,hint', [('LIBUSB_ERROR_ACCESS', 'access denied'),
+                                        ('unable to claim interface', 'could not be claimed')])
+def test_programmer_reports_access_and_claim_errors_without_retry(tmp_path, message, hint):
+  profile = make_profile(tmp_path)
+  d = p.Device('1-2', 'test', 1, 3)
+  calls = []
+  def runner(argv, check, **kwargs):
+    calls.append(argv)
+    raise p.ToolError(message)
+  tool = p.Programmer(profile, d, lambda: None, runner=runner, inventory=lambda: [d])
+  with pytest.raises(p.ToolError, match=hint):
+    tool.call(['--detect'])
+  assert len(calls) == 1 and '--write-flash' not in calls[0]
+
+
+def test_worker_distinguishes_detected_usb_with_missing_identity(job_setup, monkeypatch):
+  factory, events, *_ = job_setup
+  job = factory()
+  job.inventory = list
+  monkeypatch.setattr(w, 'usb_present', lambda: True)
+  with pytest.raises(ValueError, match='identity cannot be read'):
+    job.run('program', '1-2', 'old-token')
+  assert events == [] and not m.blocked(job.directory)
+
+
 def test_corrupt_vehicle_params_fail_closed():
   params = SimpleNamespace(get=lambda key: {'platform': 'LANDROVER_DEFENDER_2023'} if key == 'CarPlatformBundle' else b'bad capnp')
   assert not w.defender_selected(params)
@@ -328,8 +368,19 @@ def test_device_inventory_distinguishes_unreadable_identity(tmp_path):
 
 def test_load_release_rejects_metadata_changes_with_same_image(monkeypatch):
   monkeypatch.setattr(w, 'verify_bundle', lambda *args: (b'manifest', b'image'))
-  for field, value in (('build_id', 1), ('firmware_version', '9.9.9'), ('source_commit', 'a' * 40),
+  for field, value in (('build_id', w.EXPECTED_RELEASE['build_id'] + 1), ('firmware_version', '9.9.9'), ('source_commit', 'a' * 40),
                        ('image_bytes', 1), ('fpga_part', 'different'), ('write_region', [0, 0x1000000])):
     monkeypatch.setattr(w, 'bundle_manifest', lambda assets, field=field, value=value: w.EXPECTED_RELEASE | {field: value})
     with pytest.raises(ValueError, match='host-pinned release metadata'):
       w.load_release()
+
+
+
+def test_installed_build1_bundle_matches_host_pins_and_existing_jtag_profile():
+  assets, release, profile = w.load_release()
+  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 1
+  assert release['image_bytes'] == len(assets[1]) == 1541056
+  assert release['source_commit'] == '15f86645fad200dff0e0a0a298694b15748b121d'
+  assert release['image_sha256'] == w.TRUSTED_IMAGE_SHA256 == '4595c0cf4e1c790ec5d53f5b2e1b78b79728631ef48ffdbe5c32668be22996d7'
+  assert release['write_region'] == [0, profile.region_end] == [0, 0x180000]
+  assert profile.flash_program_width == 1 and release['boot_interface'] == 'SPIx4'

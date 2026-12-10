@@ -15,15 +15,15 @@ from opendbc.car.landrover.values import CAR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, USB_LOCK, blocked, boot_id, lease, sync_dir, write_json
-from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Programmer, devices, validate_profile
+from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Programmer, devices, usb_present, validate_profile
 from openpilot.selfdrive.car.landrover.fpga.vehicle import LiveGuard
 
 # User-approved hash-only integrity policy. Never trust only the adjacent manifest.
-# Values are from the shared 2.0.0/build0 delivery; local file checks passed; hardware validation remains pending.
-TRUSTED_IMAGE_SHA256 = '54bfcc04a409d88b1f56b6728d663ff4367e20c430cb0d3f7f1f74e074a6ecba'
+# Values are from the shared 2.0.0/build1 delivery; hardware validation remains pending.
+TRUSTED_IMAGE_SHA256 = '4595c0cf4e1c790ec5d53f5b2e1b78b79728631ef48ffdbe5c32668be22996d7'
 EXPECTED_RELEASE = {
-  'firmware_version': '2.0.0', 'build_id': 0, 'image_bytes': 1538808,
-  'source_commit': 'f1986ac63e937630ca2fe5dcddc43b185931b496',
+  'firmware_version': '2.0.0', 'build_id': 1, 'image_bytes': 1541056,
+  'source_commit': '15f86645fad200dff0e0a0a298694b15748b121d',
   'fpga_part': 'xa7s50csga324-1Q', 'write_region': [0, 0x180000],
   'board_model': 'flexrayGateway', 'board_revision': None,
 }
@@ -142,6 +142,8 @@ class Job:
       return
     present = self.inventory()
     if not present:
+      if usb_present():
+        raise ValueError('FPGA USB detected, but its identity cannot be read. Check permissions and the data cable, then retry.')
       raise ValueError('FPGA USB is not connected. Connect the data cable to USB2 and retry.')
     selected = [d for d in present if d.port == port]
     if len(selected) != 1:

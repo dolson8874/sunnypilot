@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pyray as rl
+import pytest
 
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
 from openpilot.selfdrive.ui.onroad.defender_radar import (
@@ -152,17 +153,17 @@ def test_readout_prioritizes_large_numeric_values(monkeypatch):
   monkeypatch.setattr(rl, "draw_text_ex", draw_text)
   monkeypatch.setattr(markers.gui_app, "font", Mock())
   monkeypatch.setattr(markers, "font_fallback", lambda font: font)
-  monkeypatch.setattr(markers, "tr", lambda text: text)
   monkeypatch.setattr(markers, "measure_text_cached", lambda font, text, size: rl.Vector2(.42 * len(text) * size, size))
 
   bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
   widget._draw_readout(bounds, Target(START, 100., 0., -8.4), Target(START, 19., 0., 1.2))
 
-  model_name, model_value, radar_name, radar_value = [call.args for call in draw_text.call_args_list]
+  model_value, radar_value = [call.args for call in draw_text.call_args_list]
   assert model_value[1] == "100 m  -8.4 m/s"
   assert radar_value[1] == "19 m  +1.2 m/s"
   assert model_value[3] == radar_value[3] == markers.READOUT_VALUE_SIZE
-  assert model_name[3] < model_value[3] and radar_name[3] < radar_value[3]
+  assert model_value[5] == markers.COMMA_COLOR and radar_value[5] == markers.RADAR_COLOR
+  assert markers.READOUT_VALUE_SIZE == 48.
 
 
 def test_selection_audit_never_uses_model_or_a_new_200ms_gate_to_promote_farther_target():
@@ -295,9 +296,25 @@ def test_imperial_readout_and_surrounding_labels_use_same_units(monkeypatch):
   monkeypatch.setattr(widget, '_draw_marker', Mock())
   bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
   widget._draw_readout(bounds, target, target, metric=False)
-  assert [call.args[1] for call in draw_text.call_args_list][1::2] == ['100 ft  -10.0 mph'] * 2
+  assert [call.args[1] for call in draw_text.call_args_list] == ['100 ft  -10.0 mph', 'S07', '100 ft  -10.0 mph']
   draw_text.reset_mock()
   widget._surrounding = (target,)
   renderer = SimpleNamespace(project_defender_lead=lambda *args: (200., 200.))
   widget._draw_surrounding(START, rl.Rectangle(0., 0., 1200., 700.), renderer, [], None, metric=False)
-  assert [call.args[1] for call in draw_text.call_args_list] == ['100 ft  -10.0 mph'] * 2
+  assert [call.args[1] for call in draw_text.call_args_list] == ['S07 100 ft  -10.0 mph'] * 2
+
+
+# Execution deferred until the requested FPGA integration verification.
+@pytest.mark.parametrize('slot,label', [(0,'S00'), (9,'S09'), (10,'S10'), (39,'S39'),
+                                       (None,''), (-1,''), (40,''), (True,''), ('7','')])
+def test_slot_prefix_preserves_zero_and_rejects_missing_or_invalid_indexes(slot, label):
+  target = Target(START, 0., 0., 0., slot=slot)
+  expected = f'{label} 0 m  +0.0 m/s' if label else '0 m  +0.0 m/s'
+  assert markers.DefenderLeadMarkers._format_target(target) == expected
+  assert markers.DefenderLeadMarkers._format_target(target, include_slot=False) == '0 m  +0.0 m/s'
+
+
+def test_slot_prefix_is_attached_to_original_target_after_distance_sorting():
+  targets = (Target(START, 40., 0., 1., slot=0), Target(START, 15., 0., -1., slot=39))
+  assert [markers.DefenderLeadMarkers._format_target(t).split()[0]
+          for t in sorted(targets, key=lambda target: target.distance)] == ['S39', 'S00']

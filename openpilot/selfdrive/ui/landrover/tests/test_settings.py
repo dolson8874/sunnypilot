@@ -97,9 +97,8 @@ def test_vehicle_controls_and_empty_steering_section_are_gated(panel, platform):
   assert view._rr2017_toggle.is_visible == (platform == CAR.RANGEROVER_VOGUE_2017)
   assert view._independent_lkas.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
   assert view._mads_guidance.is_visible == (platform != "KIA_CARNIVAL")
-  assert view.items[0].is_visible == (platform != 'KIA_CARNIVAL')
   if FEATURES.fpga_info:
-    assert not view._fpga_section.is_visible
+    assert not view._fpga_reinstall_button.is_visible
 
 
 def test_same_lane_preference_api_and_offroad_independent_guard(panel, monkeypatch):

@@ -65,13 +65,13 @@ class OnroadFpgaNotice:
       monitor.acknowledge('onroad')
     if not allowed or key != self.key or now >= self.until:
       return
-    bounds = rl.Rectangle(rect.x + rect.width - 830., rect.y + 24., 806., 154.)
+    bounds = rl.Rectangle(rect.x + rect.width - 964., rect.y + 24., 940., 184.)
     rl.draw_rectangle_rounded(bounds, .1, 8, rl.Color(30, 40, 55, 230))
-    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 12., bounds.width - 40., 48.),
-              tr('FPGA firmware update available.'), 36, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
-    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 59., bounds.width - 40., 40.),
-              tr('Drive-start check') + ': ' + f'{view.current.version} #{view.current.build_id} -> {view.target.version} #{view.target.build_id}', 30)
-    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 103., bounds.width - 40., 40.), tr(UPDATE_GUIDANCE), 30)
+    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 12., bounds.width - 40., 54.),
+              tr('FPGA firmware update available.'), 42, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
+    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 70., bounds.width - 40., 48.),
+              tr('Drive-start check') + ': ' + f'{view.current.version} #{view.current.build_id} -> {view.target.version} #{view.target.build_id}', 36)
+    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 122., bounds.width - 40., 48.), tr(UPDATE_GUIDANCE), 36)
 
 
 class OffroadFpgaNotice(Widget):
@@ -101,14 +101,14 @@ class OffroadFpgaNotice(Widget):
     view = self.monitor.view
     rl.draw_rectangle_rounded(rect, .04, 8, rl.Color(40, 45, 55, 255))
     x, width = rect.x + 40., rect.width - 80.
-    gui_label(rl.Rectangle(x, rect.y + 45., width, 80.), tr('FPGA firmware update available.'), 48, font_weight=FontWeight.BOLD)
+    gui_label(rl.Rectangle(x, rect.y + 45., width, 80.), tr('FPGA firmware update available.'), 54, font_weight=FontWeight.BOLD)
     font = gui_app.font(FontWeight.NORMAL)
     text = '\n'.join((tr('Last drive observation') + ': ' + version_text(view.pending),
                       tr('Bundled firmware: {}').format(version_text(view.target)),
                       tr('Update completion has not been confirmed.'), tr(UPDATE_GUIDANCE)))
-    wrapped = '\n'.join(line for part in text.splitlines() for line in wrap_text(font, part, 38, int(width)))
-    text_size = measure_text_cached(font, wrapped, 38)
-    rl.draw_text_ex(font, wrapped, rl.Vector2(x, rect.y + 170.), 38, 0, rl.WHITE)
+    wrapped = '\n'.join(line for part in text.splitlines() for line in wrap_text(font, part, 46, int(width)))
+    text_size = measure_text_cached(font, wrapped, 46)
+    rl.draw_text_ex(font, wrapped, rl.Vector2(x, rect.y + 170.), 46, 0, rl.WHITE)
     y = max(rect.y + rect.height - 140., rect.y + 200. + text_size.y)
     button_width = (width - 24.) / 2
     self._view.render(rl.Rectangle(x, y, button_width, 100.))

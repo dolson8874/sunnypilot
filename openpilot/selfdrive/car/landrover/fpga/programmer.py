@@ -89,6 +89,16 @@ def devices(sysfs: Path = Path('/sys/bus/usb/devices')) -> list[Device]:
   return found
 
 
+def wait_for_devices(inventory=devices, *, timeout=3., clock=time.monotonic, sleep=time.sleep) -> list[Device]:
+  """Bounded enumeration before maintenance, never during a flash operation."""
+  deadline = clock() + timeout
+  while True:
+    found = inventory()
+    if found or clock() >= deadline:
+      return found
+    sleep(min(.1, max(0., deadline - clock())))
+
+
 def validate_profile(profile: Profile, manifest: dict) -> None:
   if (profile.name != manifest['programmer_profile'] or profile.board != manifest['board_model']
       or profile.layout != manifest['flash_layout'] or manifest['write_region'] != [0, profile.region_end]
@@ -222,7 +232,15 @@ class Programmer:
       self.check()
       if [d for d in self.inventory() if d.port == self.device.port] != [self.device]:
         raise ToolError('Selected FPGA USB disconnected or changed; reconnect and reselect before retrying')
-    return self.runner(argv, guarded, progress=self.progress)
+    try:
+      return self.runner(argv, guarded, progress=self.progress)
+    except ToolError as error:
+      text = str(error).lower()
+      if any(term in text for term in ('libusb_error_access', 'permission denied', 'insufficient permissions')):
+        raise ToolError(f'FPGA USB access denied. Check device permissions, then retry. {error}') from error
+      if any(term in text for term in ('libusb_error_busy', 'resource busy', 'unable to claim', 'failed to claim')):
+        raise ToolError(f'FPGA USB interface could not be claimed. Close the process using it, then retry. {error}') from error
+      raise
 
   def probe(self, directory: Path) -> None:
     chain = self.call(['--detect'])

@@ -12,11 +12,10 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.ui.onroad.defender_radar import MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
-from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from opendbc.car.can_definitions import CanData
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.landrover.radar_dbc import RADAR_BUS
+from opendbc.car.landrover.radar_dbc import RADAR_BUS, RADAR_SLOT_COUNT
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
@@ -27,7 +26,8 @@ MAX_SURROUNDING_MARKERS = 4
 LEAD_MARKER_SIZE = (42., 32.)
 SURROUNDING_MARKER_SIZE = (34., 26.)
 MARKER_OUTLINE = 3.
-READOUT_VALUE_SIZE = 38.
+READOUT_VALUE_SIZE = 48.
+READOUT_SLOT_SIZE = 30.
 
 
 class DefenderLeadMarkers:
@@ -309,12 +309,20 @@ class DefenderLeadMarkers:
         break
 
   @staticmethod
-  def _format_target(target, *, metric=True):
+  def _slot_label(target):
+    slot = target.slot if target is not None else None
+    return f'S{slot:02d}' if type(slot) is int and 0 <= slot < RADAR_SLOT_COUNT else ''
+
+  @classmethod
+  def _format_target(cls, target, *, metric=True, include_slot=True):
     if target is None:
       return '—'
     if metric:
-      return f'{target.distance:.0f} m  {target.speed:+.1f} m/s'
-    return f'{target.distance / .3048:.0f} ft  {target.speed * CV.MS_TO_MPH:+.1f} mph'
+      value = f'{target.distance:.0f} m  {target.speed:+.1f} m/s'
+    else:
+      value = f'{target.distance / .3048:.0f} ft  {target.speed * CV.MS_TO_MPH:+.1f} mph'
+    label = cls._slot_label(target) if include_slot else ''
+    return f'{label} {value}' if label else value
 
   @staticmethod
   def _draw_marker(point, left_color, right_color, size=LEAD_MARKER_SIZE, top_offset=0.):
@@ -358,18 +366,18 @@ class DefenderLeadMarkers:
     font = font_fallback(gui_app.font(FontWeight.BOLD))
     rl.draw_rectangle_rounded(bounds, .24, 8, rl.Color(0, 0, 0, 174))
     padding = 14.
-    name_width = .32 * bounds.width
-    value_left = bounds.x + padding + name_width + 10.
-    value_width = bounds.x + bounds.width - padding - value_left
-    for i, (name, target, color) in enumerate(((tr('Comma'), vision, COMMA_COLOR), (tr('Radar candidate'), radar, RADAR_COLOR))):
-      value = cls._format_target(target, metric=metric)
+    value_width = bounds.width - 2 * padding
+    for i, (target, color) in enumerate(((vision, COMMA_COLOR), (radar, RADAR_COLOR))):
+      value = cls._format_target(target, metric=metric, include_slot=False)
+      label = cls._slot_label(target) if i == 1 else ''
+      label_size = measure_text_cached(font, label, READOUT_SLOT_SIZE) if label else rl.Vector2(0., 0.)
+      # Keep the slot smaller so the existing large numeric values retain space.
+      available_width = value_width - (label_size.x + 12. if label else 0.)
       center_y = bounds.y + bounds.height * (.25 + i * .5)
-      for text, x, max_width, size, right_aligned in (
-        (name, bounds.x + padding, name_width, 26., False),
-        (value, value_left, value_width, READOUT_VALUE_SIZE, True),
-      ):
-        text_width = measure_text_cached(font, text, size).x
-        size *= min(1., max_width / max(text_width, 1.))
-        text_size = measure_text_cached(font, text, size)
-        left = x + max_width - text_size.x if right_aligned else x
-        rl.draw_text_ex(font, text, rl.Vector2(left, center_y - text_size.y / 2), size, 0, color)
+      text_width = measure_text_cached(font, value, READOUT_VALUE_SIZE).x
+      size = READOUT_VALUE_SIZE * min(1., available_width / max(text_width, 1.))
+      text_size = measure_text_cached(font, value, size)
+      left = bounds.x + bounds.width - padding - text_size.x
+      if label:
+        rl.draw_text_ex(font, label, rl.Vector2(bounds.x + padding, center_y - label_size.y / 2), READOUT_SLOT_SIZE, 0, color)
+      rl.draw_text_ex(font, value, rl.Vector2(left, center_y - text_size.y / 2), size, 0, color)

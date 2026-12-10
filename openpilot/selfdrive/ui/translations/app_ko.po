@@ -1397,3 +1397,59 @@ msgstr "주행 시작 시 펌웨어를 확인하고 있습니다(최대 10초)."
 #: openpilot/selfdrive/ui/landrover/fpga_notice.py
 msgid "Drive-start check was interrupted; retry on the next drive."
 msgstr "주행 시작 확인이 중단되었습니다. 다음 주행에서 다시 확인합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Last operation"
+msgstr "이전 작업"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Current operation"
+msgstr "현재 작업"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Selected USB device: {}"
+msgstr "선택한 USB 장치: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Searching for FPGA USB (up to 3 seconds)..."
+msgstr "FPGA USB를 검색하고 있습니다(최대 3초)..."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB search failed. Check device access and retry."
+msgstr "FPGA USB 검색에 실패했습니다. 장치 접근 상태를 확인한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB changed after confirmation. Retry to search and confirm the device again."
+msgstr "확인 후 FPGA USB 연결이 변경되었습니다. 다시 시도하여 장치를 검색하고 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB access denied. Check device permissions, then retry."
+msgstr "FPGA USB 접근이 거부되었습니다. 장치 권한을 확인한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB interface could not be claimed. Close the process using it, then retry."
+msgstr "FPGA USB 인터페이스를 사용할 수 없습니다. 사용 중인 프로세스를 종료한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA JTAG chain does not match the configured single-device profile"
+msgstr "FPGA JTAG 연결 구성이 지정된 단일 장치와 일치하지 않습니다"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Gear display"
+msgstr "기어 표시"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Lead markers"
+msgstr "선행차 마커"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Surrounding radar markers"
+msgstr "주변 레이더 마커"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "FlexRay receive status"
+msgstr "FlexRay 수신 표시"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Skip source 5 recording"
+msgstr "FlexRay source 5 기록 제외"

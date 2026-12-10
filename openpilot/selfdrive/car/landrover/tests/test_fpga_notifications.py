@@ -24,7 +24,8 @@ def confirmed():
 
 @pytest.mark.parametrize('identity,state', [(OLD, 'recommended'), (FirmwareIdentity(1, 0, 0, 1), 'recommended'),
                                            (TARGET, 'matching'), (FirmwareIdentity(10, 0, 0, 0), 'newer'),
-                                           (FirmwareIdentity(2, 0, 0, 1), 'different'),
+                                           (FirmwareIdentity(2, 0, 0, 0), 'recommended'),
+                                           (FirmwareIdentity(2, 0, 0, 2), 'different'),
                                            (FirmwareIdentity(1, 1, 0, 999), 'different')])
 def test_release_policy_does_not_order_manual_build_ids(identity, state):
   assert classify(identity, TARGET) == state
@@ -344,3 +345,30 @@ def test_invalid_manual_selection_cannot_enable_automatic_maintenance(selection)
   raw = car.CarParams.new_message(carFingerprint='LANDROVER_DEFENDER_2023').to_bytes()
   params = SimpleNamespace(get=lambda key: selection if key == 'CarPlatformBundle' else raw)
   assert not defender_selected(params)
+
+
+
+def test_build1_target_and_explicit_build0_upgrade_remind_without_writes():
+  assert TARGET == FirmwareIdentity(2, 0, 0, 1)
+  p = UpdatePolicy(TARGET, 1, BOOT)
+  p.transition(True, 10.)
+  legacy = FirmwareIdentity(2, 0, 0, 0)
+  assert not p.accept(legacy, 10., 10.)
+  assert p.accept(legacy, 11., 11.) and p.onroad_due(11.)
+  p.acknowledge('onroad')
+  p.transition(False, 12.)
+  assert p.offroad_due() and p.pending.identity == legacy
+  p.transition(True, 20.)
+  p.completed(20.)
+  assert not p.accept(TARGET, 21., 21.)
+  assert p.accept(TARGET, 22., 22.)
+  assert p.live_state(22.) == 'matching' and p.pending is None
+  p.transition(False, 23.)
+  assert not p.offroad_due()
+
+
+def test_unknown_builds_are_not_ordered_and_legacy_target_rule_is_preserved():
+  legacy = FirmwareIdentity(2, 0, 0, 0)
+  assert classify(OLD, legacy) == 'recommended'
+  assert classify(TARGET, legacy) == 'different'
+  assert classify(legacy, FirmwareIdentity(2, 0, 0, 100)) == 'different'

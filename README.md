@@ -204,7 +204,15 @@ This implementation is prepared only in `test/lrmaster-SP-tici-flexraylog-v2-wip
 Open **Settings → Land Rover → FPGA Firmware Update**. Connect a **Micro USB
 (5-pin) data cable** from the FPGA board to the comma **USB2** port using a
 **USB-C to USB-A adapter**. A charge-only cable is insufficient. Select the
-specific connected FPGA device; reconnecting requires selecting it again.
+specific connected FPGA device. Starting an update searches for USB for up to
+three seconds without blocking the screen. A previously selected board on the
+same physical USB port can refresh its address after reconnection; a new board
+or an ambiguous selection requires device selection. Every update still requires
+confirmation, rechecks the selected device before starting, and validates the
+JTAG chain before writing. The page separates current USB status from the last
+operation's result and uses larger instructions. Missing USB, unreadable identity,
+access/claim failures and JTAG failures have distinct diagnostics. Reconnection
+does not automatically resume an interrupted flash write.
 
 Firmware notices are enabled only for a selected or currently recognized **Defender
 on this C3 WIP**. At each actual onroad transition the read-only observer checks
@@ -252,8 +260,13 @@ schema-2 BIN bundle and host-configured board/tool/helper profile are
 required. No release signature or public key is required. The host pins the
 expected image hash, version/build, source identifier, size, part and erase region
 from the shared release independently of the neighboring manifest. This verifies
-file integrity, not publisher authentication. The current 2.0.0/build0 image is
+file integrity, not publisher authentication. The current 2.0.0/build1 image is
 bundled with its manifest and C3 Linux/ARM programmer/helper configuration.
+Build 1 carries the display-unit flag and H together in CAN1 0x1FB format 1;
+install the compatible host and actual Panda firmware before programming it.
+The shared build0 image remains available for legacy recovery. Known build0
+observations receive a build1 update reminder; arbitrary build IDs are not
+ordered numerically and do not trigger an automatic installation.
 Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
 linked and ships with its sources/licenses; no Windows or target-side build is
 needed. Its initial A/JTAG clock is 1 MHz; B/SPI logging remains 7.5 MHz.
@@ -285,11 +298,43 @@ This branch records physical CAN through pandad and loggerd. The Defender uses C
 
 ### FlexRay logging on C3
 
-In **Settings → Land Rover**, **Record FlexRay Data** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.
+In **Settings → Land Rover**, **FlexRay recording** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.
 
-Enable recording to adjust **Show FlexRay Receive Status** and **Skip FlexRay source 5 recording**. The receive indicator defaults to on and shows frames per second for sources 4 and 6. Skipping source 5 defaults to off and can be changed while offroad. It takes effect the next time capture starts. Physical CAN `0x1FA` is preserved in the ordinary CAN log for offline diagnosis; no continuous automatic diagnostic decoder runs alongside capture.
+Enable recording to adjust **FlexRay receive status** and **Skip source 5 recording**. The receive indicator defaults to on and shows frames per second for sources 4 and 6. Skipping source 5 defaults to off and can be changed while offroad. It takes effect the next time capture starts. Physical CAN `0x1FA` is preserved in the ordinary CAN log for offline diagnosis; no continuous automatic diagnostic decoder runs alongside capture.
 
-On C3, enable **Defender Lead Markers** in **Settings → Land Rover** to see a filled green triangle for the Comma model lead and a filled red triangle for the CAN1 radar lead candidate. A matched target has one green-and-red triangle. Distance (m) and longitudinal relative speed (m/s) appear in a fixed readout in the upper-left part of the road view. The radar candidate is selected from the predicted ego path and its own slot history. The camera lead is compared to that candidate for display. Enable **Defender Surrounding Radar Markers** to show up to four other stable radar candidates as orange triangles, with distance and relative speed alongside each marker when space permits. This display works with stock ACC and is independent of the USB FlexRay recording switch.
+On C3, enable **Lead markers** in **Settings → Land Rover** to see a filled green triangle for the Comma model lead and a filled red triangle for the CAN1 radar lead candidate. A matched target has one green-and-red triangle. Distance (m) and longitudinal relative speed (m/s) appear in a fixed readout in the upper-left part of the road view. The radar candidate is selected from the predicted ego path and its own slot history. The camera lead is compared to that candidate for display. Enable **Surrounding radar markers** to show up to four other stable radar candidates as orange triangles, with distance and relative speed alongside each marker when space permits. This display works with stock ACC and is independent of the USB FlexRay recording switch.
+
+The fixed readout uses larger size-48 numbers without source-name labels: the
+upper green row is the model and the lower red row is the radar candidate,
+matching their marker colors. Radar values include the original slot label
+`S00`–`S39`; the model row has no slot label. Slot labels identify publication
+slots, not persistent vehicles or the stock ACC target. The fixed radar row uses
+a smaller size-30 slot label beside the existing large values. Surrounding
+labels include the slot in the same line. Units and signed relative speed remain visible;
+missing data is a dash, while a valid zero remains zero. Long values fit within
+the existing readout. Surrounding orange marker labels keep their current size.
+
+Defender cruise-setting units are read through the vehicle DBC. Extended CAN1
+HUD reports carry H and its display unit in the same CRC-protected frame. Legacy
+reports use the latest fresh CAN0 `DisplayUnits` signal as a fallback. A CAN0
+unit change immediately recalculates the last H; the next H update corrects it
+again, so a brief mixed-unit display is possible during propagation. This is
+not a fixed-delay synchronization guarantee. The fallback expires after 0.5 s
+without a unit observation; missing units produce the existing unset display,
+not an assumed km/h value. Explicitly unknown units in the extended format do
+not fall back to CAN0. Unsupported unit formats also leave speed unset. Unknown
+reserved extension bits and unit-format changes do not invalidate the fixed
+ACC/LKAS core; CRC, counter, freshness and known control-state checks remain.
+Bytes 5–7 remain ignored and outside the application CRC coverage. Future fields
+must preserve the existing core and CRC contract. Physical wheel speed keeps its
+original conversion.
+
+Both cruise speed fields use internal m/s, and the stock setting field uses
+km/h. The existing `Use Metric` option independently selects screen units; it
+does not determine the vehicle's input unit. No three-percent correction is
+applied. Unit changes alone do not request or cancel ACC/LKAS. Extended HUD
+firmware requires matching host and Panda receivers before FPGA installation;
+the bundled FPGA image has not been changed by this receiver implementation.
 
 Radar markers follow each newly verified scan. A vacant or reinitialized slot removes its old marker, and a reused slot needs fresh consecutive observations. Incomplete scans wait for a valid update instead of implying that the target disappeared. Receive loss is monitored separately using three times the largest of the last 16 consecutive scan intervals, capped at 500 ms after scan publication and 500 ms from each target's original CAN receipt. These are display watchdog limits, not a vehicle specification. Model freshness and the original decoder's scan validation remain unchanged. Distance and speed are the last observed values; the display does not enable radar control or change the standard lead outputs.
 
@@ -327,7 +372,7 @@ Marker distance and relative-speed readouts follow **Use Metric**: `m / m/s` whe
 
 ### Local UI screen recording on C3
 
-In **Settings → Land Rover → UI Screen Recording**, select **Off**, **On**, or **Marker auto**. The selected mode persists across reboots and changes without restarting the UI. **On** records whenever the screen is rendering, including offroad menus. **Marker auto** is the default and records Defender onroad sessions with **Defender Lead Markers** enabled, including dashcam mode. It does not depend on engagement or whether a lead is currently detected. **Off** overrides automatic recording. The recording status shows preparation, recording, saving or an error; **Retry** retries a failed recording without changing the stored mode.
+In **Settings → Land Rover → UI Screen Recording**, select **Off**, **On**, or **Marker auto**. The selected mode persists across reboots and changes without restarting the UI. **On** records whenever the screen is rendering, including offroad menus. **Marker auto** is the default and records Defender onroad sessions with **Lead markers** enabled, including dashcam mode. It does not depend on engagement or whether a lead is currently detected. **Off** overrides automatic recording. The recording status shows preparation, recording, saving or an error; **Retry** retries a failed recording without changing the stored mode.
 
 Recordings include the rendered markers, values and menus and remain local under `/data/media/0/ui_recordings/`. Each continuous onroad period uses one `drive-<date>-<unique-id>/` folder, including recording toggles and screen sleep/wake within that drive. Offroad recording uses separate `offroad-…/` folders. A UI restart starts a new folder; folder names are recording identifiers, not loggerd route names. Original rlog and camera files stay in their existing locations. The recorder uses unique files, approximately 1280-pixel width with the original aspect ratio, 15 fps and 2 Mbps H.264, split every 60 seconds.
 
@@ -438,7 +483,7 @@ Your continuous love and support are greatly appreciated! Enjoy 🥰
 
 ### Land Rover settings (C3 TICI FlexRay WIP)
 
-Open **Settings → Land Rover** for lane position preference, the RR2017-specific MADS option, Defender radar markers, FlexRay recording and screen recording. Existing values and driving-state restrictions are preserved. Vehicle selection remains in **Vehicle**; Blendful and model selection remain in **Models**. The driving-screen lane-position shortcut is unchanged. The C3 FPGA page shows USB connection and the manual JTAG workflow; it requires the matching hash-pinned bundle and configured tool profile before programming is enabled.
+Open **Settings → Land Rover** for lane position preference, the RR2017-specific MADS option, Defender radar markers, FlexRay recording and screen recording. Existing values and driving-state restrictions are preserved. Vehicle selection remains in **Vehicle**; Blendful and model selection remain in **Models**. The C3 Land Rover list uses one setting per row without separate category-title rows. Lane position and screen-recording mode keep their controls on the same row; details expand when the row title is tapped. Lane-position unavailability is shown only while applicable. The **Gear display** setting retains the existing selector and unconfirmed gear-candidate data. The driving-screen lane-position shortcut is unchanged. The C3 FPGA page shows USB connection and the manual JTAG workflow; it requires the matching hash-pinned bundle and configured tool profile before programming is enabled.
 
 Enable **Settings → Land Rover → Defender Gear Candidate** to compare the CAN0 `0x18D` raw gear candidate with the `0x108` selector display on a C3 Defender. The option defaults to off, persists across restarts and applies immediately. A bold, size-72 single-line readout appears on the left above the FlexRay status and driver-icon area: **D / 7**, **SA / 7**, or **5 / 4**. The left value is the selector display (sport automatic is `SA`, manual sport selections are 1–8); the right value remains the unconfirmed raw gear candidate. These values may differ. The candidate is not a confirmed mechanically engaged gear and is not clamped to 1–8. Either value is replaced by `--` when missing or older than 0.5 seconds. The layout reserves bottom debug/alert space and the fixed radar readout, and omits explanatory lines. The display works independently of radar markers and LKAS engagement, yields to major alerts and the lane-position editor, and never changes steering, cruise control or driving-gear validation. Original CAN data remains in the normal driving logs. If a screen recording is needed with radar markers off, select **UI Screen Recording → On** separately.
 
@@ -455,6 +500,17 @@ restart it. SET/RES must actually reactivate stock ACC. Explicit LKAS Off,
 communication faults and the existing steering restrictions continue to apply.
 A fresh LKAS Off→On permission is still required after startup or input loss.
 With UEM Off, ACC activation alone cannot start steering.
+
+A fresh, transport-valid HUD report with unknown cruise semantics stops linked
+steering and cancels pending requests while preserving a fresh LKAS On authorization.
+Recovery directly into ACC On does not re-engage steering: a new valid ACC Off→On
+transition or a fresh explicit LKAS request is required. Actual transport/CRC faults,
+input expiry and explicit LKAS Off still revoke authorization.
+
+MADS can remain enabled below the Defender's 50 km/h steering threshold, with the
+low-speed steering warning shown. Actual steering output waits until vehicle speed
+exceeds the threshold and all other conditions are valid; no new cruise activation
+is needed solely for crossing that speed. The speed limit itself is unchanged.
 
 Turn **Independent LKAS On** to retain LKAS-button-only engagement. This preserves
 your stored UEM and brake settings. When ACC linking is selected, the effective

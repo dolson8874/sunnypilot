@@ -7,6 +7,7 @@ import numpy as np
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from opendbc.car import Bus
 from opendbc.car.landrover.radar_interface import RadarScanDecoder, SCAN_TIMEOUT_NS
+from opendbc.car.landrover.radar_dbc import RADAR_SLOT_COUNT
 from opendbc.car.landrover.values import CAR, DBC
 
 
@@ -186,17 +187,6 @@ class MarkerDiagnostics:
             'display_transitions': self.transitions}
 
 
-def slot_class(scan, members, slot):
-  # The occupied index and observed reinitialization patterns are diagnostic evidence.
-  m0, m1, m3, m4 = (int.from_bytes(scan.slot_metadata[members[i]], 'little') for i in (0, 1, 3, 4))
-  if (m4 >> 20) & 63 != slot + 1:
-    return None
-  m2 = int.from_bytes(scan.member2[members[2]][1], 'little')
-  restarted = (m0 >> 36 == 0x1fdfc50 or
-               ((m1 >> 33) & 255 == 127 and (m1 >> 15) & 1023 in (100, 800)
-                and (m2 >> 8) & 511 in (36, 367) and (m3 >> 15) & 255 == 0))
-  return (m4 >> 16) & 15, restarted
-
 
 class RadarMarkerScans:
   def __init__(self):
@@ -208,7 +198,7 @@ class RadarMarkerScans:
     self.deadline_ns = 0
     self._periods = deque(maxlen=SCAN_PERIOD_WINDOW)
     self.receipts = {}
-    self.slot_states = tuple(('incomplete', 'NO_PUBLICATION') for _ in range(40))
+    self.slot_states = tuple(('incomplete', 'NO_PUBLICATION') for _ in range(RADAR_SLOT_COUNT))
     self.publication = None
 
   def expire(self, time_ns):
@@ -220,7 +210,7 @@ class RadarMarkerScans:
       self.deadline_ns = 0
       self._periods.clear()
       self.receipts = {}
-      self.slot_states = tuple(('stale', 'RECEIVE_TIMEOUT') for _ in range(40))
+      self.slot_states = tuple(('stale', 'RECEIVE_TIMEOUT') for _ in range(RADAR_SLOT_COUNT))
 
   def snapshot(self):
     # Published objects are replaced atomically by the receiver, never edited by UI.
@@ -259,16 +249,14 @@ class RadarMarkerScans:
     for slot, address in enumerate(self.decoder.slot_member2):
       estimate = self.decoder.slot_estimate(slot)
       receipts[slot] = self.decoder.slot_receipt(slot)
-      members = self.decoder.layout.slots[slot]
-      index = (int.from_bytes(scan.slot_metadata[members[4]], 'little') >> 20) & 63
-      if index == 0:
+      metadata = self.decoder.slot_metadata(slot)
+      if metadata.index_raw == 0:
         states.append(('observed-empty', 'ZERO_SLOT_INDEX'))
         continue
-      slot_state = slot_class(scan, self.decoder.layout.slots[slot], slot)
-      if slot_state is None:
+      if metadata.index_raw != slot + 1:
         states.append(('invalid', 'SLOT_INDEX_MISMATCH'))
         continue
-      classification, restarted = slot_state
+      classification, restarted = metadata.classification_raw, metadata.reinitialized
       if not 1.5 <= estimate.range_est_m <= MAX_DISTANCE:
         states.append(('occupied', 'RANGE_FILTER'))
         continue

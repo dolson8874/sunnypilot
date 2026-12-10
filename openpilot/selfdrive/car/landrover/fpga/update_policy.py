@@ -6,8 +6,10 @@ from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 
 FRESH_SECONDS = 3.
 # Explicitly identified predecessor releases, not an ordering of arbitrary build IDs.
-UPGRADE_SOURCES = frozenset(((1, 0, 0, 1), (1, 1, 0, 6)))
-TARGET_RELEASE = (2, 0, 0, 0)
+UPGRADE_SOURCES_BY_TARGET = {
+  (2, 0, 0, 0): frozenset(((1, 0, 0, 1), (1, 1, 0, 6))),
+  (2, 0, 0, 1): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0))),
+}
 
 
 def identity_key(identity):
@@ -25,7 +27,7 @@ def classify(identity, target):
   key, expected = identity_key(identity), identity_key(target)
   if key == expected:
     return 'matching'
-  if expected == TARGET_RELEASE and key in UPGRADE_SOURCES:
+  if key in UPGRADE_SOURCES_BY_TARGET.get(expected, ()):
     return 'recommended'
   return 'newer' if key[:3] > expected[:3] else 'different'
 

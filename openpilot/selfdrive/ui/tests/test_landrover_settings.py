@@ -99,6 +99,8 @@ def test_lane_editor_uses_existing_guards_and_write_api(setup_panel, monkeypatch
 
 def test_gear_display_toggle_persists_and_does_not_control_recording(setup_panel):
   panel, state = setup_panel
+  assert panel._gear_candidate_toggle.title == 'Gear display'
+  assert 'not a confirmed engaged gear' in panel._gear_candidate_toggle.description
   assert not state.params.get_bool('DefenderGearCandidate')
   panel._on_gear_candidate(True)
   assert state.params.get_bool('DefenderGearCandidate') and state.defender_gear_candidate
@@ -107,6 +109,31 @@ def test_gear_display_toggle_persists_and_does_not_control_recording(setup_panel
   panel._on_gear_candidate(False)
   assert not state.params.get_bool('DefenderGearCandidate') and not state.defender_gear_candidate
   state.update_screen_recording.assert_not_called()
+
+
+def test_menu_uses_setting_rows_without_duplicate_section_headers(setup_panel):
+  panel, _ = setup_panel
+  assert all(item.action_item is not None or item is panel._mads_guidance for item in panel.items)
+  assert panel.lane_preference.title == 'Lane position'
+  assert panel._screen_recording_mode.inline
+  assert len(panel._screen_recording_mode.action_item.buttons) == 3
+
+
+def test_lane_unavailable_explanation_disappears_without_empty_row_height(setup_panel, monkeypatch):
+  panel, _ = setup_panel
+  item = panel.lane_preference
+  item._update_state()
+  assert not item.description_visible
+  normal_height = item.rect.height
+  # Stub text height, because these unit tests use an empty raylib font.
+  monkeypatch.setattr(item._html_renderer, 'get_total_height', lambda width: 90. if item.description else 0.)
+  monkeypatch.setattr(module, 'lane_preference_available', lambda: False)
+  item._update_state()
+  assert item.description_visible and item.rect.height > normal_height
+  monkeypatch.setattr(module, 'lane_preference_available', lambda: True)
+  item._update_state()
+  assert not item.description_visible and item.rect.height == normal_height
+  assert item.action_item.get_value() == -2
 
 
 @pytest.mark.parametrize('offroad', (True, False))
