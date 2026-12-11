@@ -271,13 +271,19 @@ no effect on the automatic drive-start check or capture path. Actual C3 notifica
 behavior and resource use remain unverified after these changes.
 
 The explicitly confirmed operation follows **Program → Verify → full flash readback → FPGA
-reboot → fresh expected firmware identity → Complete**. The Land Rover page
-shows versions and a single **Start update** action, expanding in place for
-USB state beside the versions, the current stage and a centered progress-bar
-percentage. Elapsed time is kept in diagnostic receipts rather than displayed.
-**Update complete** means programming, verification and the reboot command
-finished; running-firmware confirmation remains pending until onroad.
-**Update successful** is shown after the expected firmware identity is received. There is
+reboot → fresh expected firmware identity**. Versions and USB state share one row;
+a single progress bar contains the current stage/percentage and required action.
+**Help** expands the current USB address/description, connection instructions and
+previous-operation/error summaries within the same card. No separate details page
+opens. Elapsed time and full diagnostics remain in local receipts/logs.
+An old saved result never marks the currently connected board as updated:
+**Current board not verified / Onroad confirmation required** is the default.
+**Flash verification passed** needs the current UI's job, release/receipt match and
+uninterrupted unique USB binding. **Running firmware confirmed** additionally
+requires the corresponding fresh expected CAN observation. Reopening the page,
+USB replacement/reconnection or changed release invalidates that UI association;
+prior results remain explicitly labeled as history. CAN identity contains no USB
+serial and does not attest an arbitrary USB device. There is
 no separate update page or recovery-tools menu. On failure, **Retry** reruns the
 full update, including programming and independent verification; it can rewrite
 the flash even if only the previous boot failed. Internal guarded verify/reboot
@@ -628,12 +634,22 @@ Vehicle selection, model selection and standard sunnypilot settings stay in plac
   conditions, including the onroad touch entry and automatic return behavior.
 - Radar/gear display and live screen recording appear only in the C3 TICI
   FlexRay WIP where those features are integrated.
-- Data recording contains the three FlexRay options only in FlexRay branches.
+- The three FlexRay recording options and receive indicator are visible only
+  for the supported Defender in this FlexRay branch. Other vehicles hide them
+  without changing saved options or the capture process.
 - FPGA maintenance appears inline for the selected Defender on this C3 WIP.
   Opening Land Rover settings is read-only. Start/retry searches for USB again
   and requires one confirmation before the guarded update. Page changes do not
-  stop a running job; reopening shows its status. Detailed connection help and
-  recorded errors remain available from **Details**.
+  stop a running job; reopening shows its status. **Help** expands connection
+  instructions, the observed USB address/description and previous operation/error
+  summaries inside the same update card, without opening another screen.
+  The progress bar contains the current stage/percentage and required action.
+  A saved success is only a previous-operation record: a newly opened card or
+  changed USB connection shows **Current board not verified / Onroad confirmation
+  required**. A current verified write is reported as **Flash verification passed**
+  until the running firmware is confirmed. No JTAG action runs merely from opening
+  the menu. The CAN identity has no USB serial and is not an attestation of an
+  arbitrary connected board. Full diagnostics remain in the local update logs.
 
 Existing saved values are retained. The lane editor is shared with the driving
 screen; moving the menu does not change lane offsets, steering or logging formats.

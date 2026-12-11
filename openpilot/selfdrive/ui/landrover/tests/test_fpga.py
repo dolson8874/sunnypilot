@@ -310,23 +310,26 @@ def test_primary_status_uses_short_reason_not_raw_bars_and_keeps_recovery_visibl
                  'error': 'Selected FPGA USB disconnected or changed; first=Load SRAM: [====] 90.97%; tail=repeated',
                  'usb_evidence': {'reason': 'missing'}, 'elapsed': 5.46}
   text = view.summary()
-  assert 'Loading flash helper' in text and 'USB disappeared' in text and 'unverified' in text
+  assert 'Loading flash helper' in text and 'Recovery required' in text and 'unverified' in text
+  assert 'USB disappeared' in dict(view.inline_info_rows())['Recorded cause']
   assert 'first=' not in text and 'tail=' not in text and '[====]' not in text
   assert 'first=' in view.details()
   popen.assert_not_called()
 
 
-def test_detail_help_is_read_only_plain_text_and_separate_from_start(panel, monkeypatch):
+def test_detail_help_toggles_inline_without_opening_a_screen_or_starting_work(panel, monkeypatch):
   view, _, popen, _ = panel
   view.status = {'phase': 'failed', 'error': '<untrusted tool output>'}
-  pushed = Mock()
+  pushed, focused = Mock(), Mock()
+  view.on_focus = focused
   monkeypatch.setattr(fpga.gui_app, 'push_widget', pushed)
   view.show_details()
-  dialog = pushed.call_args.args[0]
-  assert isinstance(dialog, fpga.FpgaDetailsDialog)
-  assert '<untrusted tool output>' in dict(dialog.rows)['Result / cause']
-  assert 'Micro USB' in dict(dialog.rows)['Connection']
-  assert dialog._cancel_text == '' and not dialog._rich
+  assert view._info_open and '<untrusted tool output>' in dict(view.inline_info_rows())['Recorded cause']
+  assert 'Micro USB' in dict(view.inline_info_rows())['Connection']
+  view.show_details()
+  assert not view._info_open
+  focused.assert_called_once()
+  pushed.assert_not_called()
   popen.assert_not_called()
 
 
@@ -343,25 +346,26 @@ def test_detail_summary_bounds_original_errors_and_omits_raw_json(panel):
   popen.assert_not_called()
 
 
-def test_detail_dialog_fits_c3_and_uses_left_aligned_rows(panel, monkeypatch):
+def test_expanded_inline_information_fits_the_c3_settings_viewport(panel, monkeypatch):
   view, _, _, _ = panel
+  view._info_open = True
+  view.status = {'phase': 'failed', 'error': 'first error ' + 'noise ' * 5000 + 'last error'}
   monkeypatch.setattr(fpga, 'measure_text_cached', lambda font, text, size: SimpleNamespace(x=len(text) * size / 2))
   monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, size, width: [text] * 8)
-  dialog = fpga.FpgaDetailsDialog(view.detail_rows())
-  layout = dialog.content_layout(rl.Rectangle(0, 0, 2160, 1080))
-  assert len(layout['rows']) == 5
-  for _, label, value, lines in layout['rows']:
+  monkeypatch.setattr(view, 'version_lines', lambda width: ['Last received: Unknown', 'File: 2.0.0 / build 2'])
+  layout = view.content_layout(rl.Rectangle(550, 25, 1560, 1030))
+  assert len(layout['info_rows']) == 4 and 'stage' not in layout and 'footer' not in layout
+  for _, label, value, lines in layout['info_rows']:
     assert label.x < value.x and len(lines) <= 2
-    assert value.y + 108 <= layout['button'].y
-    assert value.x + value.width <= 2100
-  assert layout['button'].y + layout['button'].height <= 1045
-
+    assert value.x + value.width <= 2110
+  assert layout['height'] <= 1030
+  assert not hasattr(fpga, 'FpgaDetailsDialog')
 
 
 def test_verified_reboot_failure_is_not_labeled_as_unverified_flash(panel):
   view, _, popen, _ = panel
   view.status = {'phase': 'recovery_required', 'image_verified': True, 'failed_phase': 'rebooting', 'elapsed': 10.}
-  assert 'Image written and verified' in view.summary() and view.progress_text() == 'Update failed'
+  assert 'Image written and verified' in view.summary() and view.progress_text() == 'Recovery required'
   assert 'unverified' not in view.summary()
   popen.assert_not_called()
 
@@ -456,18 +460,18 @@ def test_settings_construction_and_hidden_card_never_enumerate_usb(panel, monkey
 def test_invalid_percent_is_never_drawn_or_treated_as_overall_progress(panel, percent):
   view, _, _, _ = panel
   view.status = {'phase': 'programming', 'substage': 'writing', 'percent': percent}
-  assert view.progress_value() is None and view.progress_text() == 'Checking...'
+  assert view.progress_value() is None and view.progress_text() == 'Writing flash'
 
 
 @pytest.mark.parametrize('phase', ['verifying', 'rebooting', 'awaiting_onroad', 'complete', 'failed', 'recovery_required'])
 def test_percent_from_a_previous_substage_is_not_reused_for_new_phases(panel, phase):
   view, _, _, _ = panel
   view.status = {'phase': 'programming', 'substage': 'writing', 'percent': 100}
-  assert view.progress_text() == '100.0%'
+  assert view.progress_text().endswith('100.0%')
   view.status['phase'] = phase
   assert view.progress_value() is None and '%' not in view.progress_text()
   if phase == 'awaiting_onroad':
-    assert view.progress_text() == 'Update complete' and 'onroad' in view.footer_text()
+    assert view.progress_text() == 'Current board not verified' and 'Onroad' in view.footer_text()
     assert 'identity confirmed' not in view.footer_text()
 
 
@@ -486,11 +490,12 @@ def test_percentage_is_centered_in_the_whole_track_with_large_text(panel, monkey
   rect = rl.Rectangle(550, 25, 1560, 800)
   bar = view.content_layout(rect)['bar']
   view._render(rect)
-  calls = [c for c in labels.call_args_list if c.args[1] == f'{value:.1f}%']
+  calls = [c for c in labels.call_args_list if c.args[1] == f'Writing flash - {value:.1f}%']
   assert len(calls) == 2  # Shadow and foreground.
   foreground = calls[-1]
   track = foreground.args[0]
-  assert (track.x, track.y, track.width, track.height) == (bar.x, bar.y, bar.width, bar.height)
+  assert track.x + track.width / 2 == bar.x + bar.width / 2
+  assert bar.y <= track.y and track.y + track.height <= bar.y + bar.height
   assert foreground.args[2] == 64 and foreground.kwargs['alignment'] == fpga.TextAlignment.CENTER
   assert foreground.kwargs['font_weight'] == fpga.FontWeight.BOLD
 
@@ -550,7 +555,7 @@ def test_start_click_can_expand_an_idle_card_during_its_own_render(panel, monkey
   monkeypatch.setattr(view._start, 'render', lambda rect: setattr(view, '_attempted', True))
   monkeypatch.setattr(view._details, 'render', Mock())
   rect = rl.Rectangle(0, 0, 1560, 800)
-  assert 'bar' not in view.content_layout(rect)
+  assert 'bar' in view.content_layout(rect) and view.progress_text() == 'Current board not verified'
   view._render(rect)  # Button changes state after geometry was measured.
   assert 'bar' in view.content_layout(rect)
   view._render(rect)
@@ -634,7 +639,8 @@ def test_usb_status_shares_the_version_row_without_overlap_or_elapsed_row(panel,
   assert usb.x + usb.width <= 550 + width
   assert len(layout['version_lines']) == 2
   assert 'elapsed' not in layout and not hasattr(view, 'elapsed_text')
-  assert layout['stage'].y == versions.y + versions.height + 20
+  assert layout['bar'].y == versions.y + versions.height + 20
+  assert 'stage' not in layout and 'footer' not in layout
 
 
 def test_elapsed_is_absent_from_main_and_details_but_receipt_is_unchanged(panel):
@@ -656,9 +662,9 @@ def test_connection_is_unknown_before_a_fresh_check_and_after_reopening(panel):
 
 
 @pytest.mark.parametrize('phase,label', [
-  ('awaiting_onroad', 'Update complete'), ('complete', 'Update successful'),
-  ('boot_unconfirmed', 'Confirmation pending'), ('boot_mismatch', 'Confirmation failed'),
-  ('failed', 'Update failed'), ('recovery_required', 'Update failed'),
+  ('awaiting_onroad', 'Current board not verified'), ('complete', 'Current board not verified'),
+  ('boot_unconfirmed', 'Current board not verified'), ('boot_mismatch', 'Firmware identity mismatch'),
+  ('failed', 'Update failed'), ('recovery_required', 'Recovery required'),
 ])
 def test_completion_copy_distinguishes_finished_work_from_confirmed_running_firmware(panel, phase, label):
   view, _, _, _ = panel
@@ -666,10 +672,10 @@ def test_completion_copy_distinguishes_finished_work_from_confirmed_running_firm
                  'substage': 'writing', 'percent': 100}
   assert view.progress_text() == label and view.progress_value() is None
   if phase == 'awaiting_onroad':
-    assert 'onroad' in view.footer_text() and not view.status['boot_verified']
+    assert 'Onroad' in view.footer_text() and not view.status['boot_verified']
     assert 'matches' not in view.footer_text()
   elif phase == 'complete':
-    assert 'matches the installed release' in view.footer_text()
+    assert view.footer_text() == 'Onroad confirmation required.'
   elif phase in ('failed', 'recovery_required'):
     assert 'Update complete' not in view.progress_text() and 'Update successful' not in view.progress_text()
 
@@ -678,9 +684,9 @@ def test_substage_hundred_percent_is_not_update_complete_before_the_boot_request
   view, _, _, _ = panel
   for phase, substage in [('programming', 'writing'), ('programming', 'tool_verify'), ('verifying', 'readback')]:
     view.status = {'phase': phase, 'substage': substage, 'percent': 100}
-    assert view.progress_text() == '100.0%'
+    assert view.progress_text().endswith('100.0%')
   view.status = {'phase': 'rebooting', 'image_verified': True}
-  assert view.progress_text() == 'Checking...'
+  assert view.progress_text() == 'Rebooting FPGA'
 
 
 @pytest.mark.parametrize('age, expected', [(None, 'Previous session'), (12., '12 s ago')])
@@ -690,3 +696,142 @@ def test_compact_firmware_details_preserve_observation_age(panel, monkeypatch, a
                                                             age=age, historical=True))
   monkeypatch.setattr(fpga, 'version_text', lambda identity: identity)
   assert 'Last drive observation: observed (' + expected + ')' in dict(view.detail_rows())['Firmware']
+
+
+@pytest.fixture
+def current_job(panel, monkeypatch):
+  from openpilot.selfdrive.car.landrover.fpga.monitor import NoticeView, TARGET
+  view, state, popen, _ = panel
+  device = programmer.Device('3-1', 'synthetic-current-board', 3, 2, description='Xilinx Flexray Gateway Board')
+  monkeypatch.setattr(fpga, 'devices', lambda: [device])
+  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  popen.return_value = SimpleNamespace(pid=4321, poll=lambda: 0)
+  state.defender_fpga = SimpleNamespace(receiver=SimpleNamespace(manifest_hash='a' * 64),
+                                      view=NoticeView(enabled=True, state='matching', bus=1, current=TARGET,
+                                                      age=0., onroad=True, check_state='complete'))
+  view.device, view.port = device, device.port
+  view.start('program')
+  assert popen.call_count == 1 and view._job_context is not None
+  view.observe_usb([device])
+  stamp = fpga.time.monotonic()
+  view.status = {'phase': 'awaiting_onroad', 'operation': 'program', 'pid': 4321, 'boot_id': view._boot_id,
+                 'started_at': stamp, 'manifest_sha256': 'a' * 64, 'device_identity': device.identity,
+                 'firmware_version': fpga.EXPECTED_RELEASE['firmware_version'], 'build_id': fpga.EXPECTED_RELEASE['build_id'],
+                 'image_verified': True, 'boot_verified': False, 'rebooted_at': stamp, 'diagnostic_bus': 1}
+  return view, state, device
+
+
+def test_current_readback_needs_running_confirmation_before_success(current_job):
+  from openpilot.selfdrive.car.landrover.fpga.monitor import TARGET
+  view, _, _ = current_job
+  assert view.current_receipt() and not view.current_completion()
+  assert view.progress_text() == 'Flash verification passed'
+  assert view.footer_text() == 'Onroad confirmation required.'
+  view.status.update(phase='complete', boot_verified=True, verified_identity_at=fpga.time.monotonic(),
+                     observed_identity=[TARGET.major, TARGET.minor, TARGET.patch, TARGET.build_id])
+  assert view.current_completion() and view.progress_text() == 'Running firmware confirmed'
+  assert 'Update complete' not in view.progress_text()
+
+
+@pytest.mark.parametrize('change', ['boot', 'pid', 'start', 'manifest', 'release', 'build', 'identity', 'current_manifest'])
+def test_mismatched_receipt_does_not_certify_the_connected_board(current_job, change):
+  view, state, _ = current_job
+  assert view.current_receipt()
+  key, value = {'boot': ('boot_id', 'different-boot'), 'pid': ('pid', 4322), 'start': ('started_at', 0.),
+                'manifest': ('manifest_sha256', 'b' * 64), 'release': ('firmware_version', '1.0.0'),
+                'build': ('build_id', 1), 'identity': ('device_identity', 'other-board'),
+                'current_manifest': ('manifest_sha256', 'a' * 64)}[change]
+  view.status[key] = value
+  if change == 'current_manifest':
+    state.defender_fpga.receiver.manifest_hash = 'b' * 64
+  assert not view.current_receipt() and view.progress_text() == 'Current board not verified'
+
+
+@pytest.mark.parametrize('change', ['disconnected', 'new_address', 'new_serial', 'multiple'])
+def test_usb_continuity_loss_is_not_repaired_by_reconnecting_the_old_board(current_job, change):
+  view, _, device = current_job
+  assert view.current_receipt()
+  replacement = {'disconnected': [], 'new_address': [programmer.Device(device.port, device.serial, device.bus, 3)],
+                 'new_serial': [programmer.Device(device.port, 'another-board', device.bus, device.address)],
+                 'multiple': [device, programmer.Device('3-2', 'second-board', 3, 4)]}[change]
+  view.observe_usb(replacement)
+  assert view._job_context is None and view.progress_text() == 'Current board not verified'
+  view.observe_usb([device])
+  assert not view.current_receipt() and view.progress_text() == 'Current board not verified'
+
+
+@pytest.mark.parametrize('phase', ['complete', 'awaiting_onroad', 'boot_unconfirmed'])
+def test_saved_success_is_history_even_when_matching_usb_and_can_are_present(panel, monkeypatch, phase):
+  from openpilot.selfdrive.car.landrover.fpga.monitor import NoticeView, TARGET
+  view, state, popen, _ = panel
+  device = programmer.Device('3-1', 'synthetic-old-board', 3, 2)
+  view.observe_usb([device])
+  view.status = {'phase': phase, 'operation': 'program', 'image_verified': True, 'boot_verified': True,
+                 'firmware_version': '2.0.0', 'build_id': 2, 'reported_at': 1797048000.}
+  state.defender_fpga = SimpleNamespace(view=NoticeView(enabled=True, current=TARGET, state='matching', age=0.,
+                                                      check_state='complete', bus=1, onroad=True))
+  assert view.progress_text() == 'Current board not verified' and not view.current_completion()
+  rows = dict(view.inline_info_rows())
+  assert '2.0.0 / build 2' in rows['Last operation']
+  assert rows['USB connection'].startswith('003:002 - ')
+  assert view.status['boot_verified'] is True
+  popen.assert_not_called()
+
+
+def test_hiding_discards_ui_verification_but_keeps_worker_and_saved_result(current_job):
+  view, _, device = current_job
+  receipt = dict(view.status)
+  child = view.child
+  view.hide_event(); view.show_event(); view.observe_usb([device])
+  assert view.child is child and view.status == receipt
+  assert view._job_context is None and view.progress_text() == 'Current board not verified'
+
+
+def test_recovery_latch_overrides_a_complete_receipt(current_job):
+  view, _, _ = current_job
+  view.status.update(phase='complete', recovery_required=True, boot_verified=True)
+  assert view.progress_text() == 'Recovery required'
+  assert 'Open help' in view.footer_text()
+
+
+@pytest.mark.parametrize('bad', ['expired', 'future', 'stale_view', 'wrong_bus', 'wrong_observation'])
+def test_uncertain_can_observation_cannot_complete_the_current_job(current_job, bad):
+  from dataclasses import replace
+  from openpilot.selfdrive.car.landrover.fpga.monitor import TARGET
+  view, state, _ = current_job
+  stamp = fpga.time.monotonic()
+  view.status.update(phase='complete', boot_verified=True, verified_identity_at=stamp,
+                     observed_identity=[TARGET.major, TARGET.minor, TARGET.patch, TARGET.build_id])
+  if bad == 'expired': view.status['verified_identity_at'] = stamp - 4
+  if bad == 'future': view.status['verified_identity_at'] = stamp + 100
+  if bad == 'stale_view': state.defender_fpga.view = replace(state.defender_fpga.view, age=3.)
+  if bad == 'wrong_bus': view.status['diagnostic_bus'] = 0
+  if bad == 'wrong_observation': view.status['observed_identity'] = [1, 0, 0, 1]
+  assert not view.current_completion() and view.progress_text() == 'Flash verification passed'
+
+
+def test_open_help_reads_usb_description_without_selecting_or_programming(panel, monkeypatch):
+  view, _, popen, _ = panel
+  device = programmer.Device('3-1', 'not-for-display', 3, 2, description='Xilinx Flexray Gateway Board')
+  monkeypatch.setattr(fpga, 'devices', lambda: [device])
+  view.status = {'phase': 'idle'}
+  view._attempted = False
+  view.show_details(); view._update_state()
+  assert view.device is None  # Enumeration for display is not permission to select/program.
+  label = dict(view.inline_info_rows())['USB connection']
+  assert label == '003:002 - Xilinx Flexray Gateway Board'
+  assert device.serial not in label and device.port not in label
+  popen.assert_not_called()
+
+
+
+def test_incomplete_usb_inventory_revokes_current_verification(current_job):
+  view, _, device = current_job
+  found = programmer.DeviceInventory()
+  found.append(device)
+  found.errors.append({'port': 'synthetic-unreadable', 'attribute': 'serial', 'errno': 13})
+  assert view.current_receipt()
+  view.observe_usb(found)
+  assert view._job_context is None and not view.current_receipt()
+  view.observe_usb([device])
+  assert view.progress_text() == 'Current board not verified'
