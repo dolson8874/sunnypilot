@@ -23,6 +23,17 @@ def unpack(archive, directory):
     source.extractall(directory, filter='data')
 
 
+def apply_tool_patch(source: Path):
+  import runpy
+  root = Path(__file__).resolve().parent
+  pins = runpy.run_path(str(root.parent / 'tool_bundle.py'))
+  patch = root / 'patches/require-v2-helper-reuse.patch'
+  if hashlib.sha256(patch.read_bytes()).hexdigest() != pins['TOOL_PATCH_SHA256']:
+    raise ValueError('FPGA tool patch integrity check failed')
+  subprocess.run(['git', 'apply', '--check', str(patch)], cwd=source, check=True)
+  subprocess.run(['git', 'apply', str(patch)], cwd=source, check=True)
+
+
 def copy_helper(helper_dir: Path, output: Path):
   """Rebuilding the tool must not silently restore the generic upstream helper."""
   # The development recipe uses the same independent pins as the host.
@@ -54,6 +65,7 @@ def build(cross_root: Path, work: Path, output: Path, sources: Path, helper_dir:
   cross_root = cross_root.resolve()
   work, output = work.resolve(), output.resolve()
   unpack(sources, work)
+  apply_tool_patch(work / 'openFPGALoader')
   src, prefix = work / 'src', work / 'prefix'
   prefix.mkdir()
   src.mkdir()
@@ -70,12 +82,12 @@ def build(cross_root: Path, work: Path, output: Path, sources: Path, helper_dir:
   usb = src / 'libusb-1.0.27'
   run(['./configure', '--host=aarch64-linux-gnu', f'--prefix={prefix}', '--enable-static', '--disable-shared',
        '--disable-udev', '--disable-examples-build', '--disable-tests-build'], cwd=usb, env=env)
-  for args in (['make', '-j4'], ['make', 'install']):
+  for args in (['make', '-j3'], ['make', 'install']):
     run(args, cwd=usb, env=env)
   zlib = src / 'zlib-1.3.1'
   env['CROSS_PREFIX'] = str(compiler / 'aarch64-linux-gnu-')
   run(['./configure', '--static', f'--prefix={prefix}'], cwd=zlib, env=env)
-  for args in (['make', '-j4'], ['make', 'install']):
+  for args in (['make', '-j3'], ['make', 'install']):
     run(args, cwd=zlib, env=env)
   toolchain = work / 'toolchain.cmake'
   toolchain.write_text(f'''set(CMAKE_SYSTEM_NAME Linux)
@@ -94,7 +106,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
        f'-DCMAKE_INSTALL_PREFIX={prefix}', '-DCMAKE_BUILD_TYPE=Release', '-DSTATICLIBS=ON', '-DFTDIPP=OFF',
        '-DPYTHON_BINDINGS=OFF', '-DDOCUMENTATION=OFF', '-DEXAMPLES=OFF', '-DBUILD_TESTS=OFF', '-DFTDI_EEPROM=OFF',
        f'-DLIBUSB_INCLUDE_DIR={prefix}/include/libusb-1.0', f'-DLIBUSB_LIBRARIES={prefix}/lib/libusb-1.0.a'], cwd=work, env=env)
-  run(['cmake', '--build', ftdi_build, '-j4'], cwd=work, env=env)
+  run(['cmake', '--build', ftdi_build, '-j3'], cwd=work, env=env)
   run(['cmake', '--install', ftdi_build], cwd=work, env=env)
   loader_build = work / 'loader-build'
   run(['cmake', '-S', work / 'openFPGALoader', '-B', loader_build, f'-DCMAKE_TOOLCHAIN_FILE={toolchain}',
@@ -102,7 +114,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
        '-DENABLE_CABLE_ALL=OFF', '-DENABLE_FTDI_BASED_CABLE=ON', '-DENABLE_VENDORS_ALL=OFF', '-DENABLE_XILINX_SUPPORT=ON',
        '-DLINK_CMAKE_THREADS=ON', f'-DCMAKE_CXX_FLAGS=-ffile-prefix-map={work}=.',
        f'-DCMAKE_CXX_STANDARD_LIBRARIES={prefix}/lib/libftdi1.a {prefix}/lib/libusb-1.0.a -pthread -lrt'], cwd=work, env=env)
-  run(['cmake', '--build', loader_build, '-j4'], cwd=work, env=env)
+  run(['cmake', '--build', loader_build, '--target', 'openFPGALoader', '-j3'], cwd=work, env=env)
   binary = output / 'openFPGALoader-aarch64'
   shutil.copyfile(loader_build / 'openFPGALoader', binary)
   run([compiler / 'aarch64-linux-gnu-strip', '--strip-unneeded', binary], cwd=work, env=env)

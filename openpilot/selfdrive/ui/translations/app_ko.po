@@ -1653,3 +1653,12 @@ msgstr "업데이트 중에는 오프로드 상태가 유지됩니다. 검증과
 
 msgid "Keep the comma Offroad and maintain stable power until verification and reboot finish."
 msgstr "검증과 재부팅이 끝날 때까지 오프로드와 안정적인 전원을 유지하세요."
+
+msgid "FPGA helper protocol changed. Restart the update from the beginning."
+msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부터 다시 시작하세요."
+
+msgid "FPGA helper is not reusable. Restart the update from the beginning."
+msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부터 다시 시작하세요."
+
+msgid "FPGA helper session failed. Restart the update from the beginning."
+msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부터 다시 시작하세요."

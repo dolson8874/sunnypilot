@@ -32,6 +32,7 @@ class Profile:
   diagnostic_bus: int = 1
   flash_program_width: int = 1
   bridge_bytes: int | None = None
+  reuse_helper: bool = False
 
 
 # Host configuration for the known board, tool/helper hashes and erase range.
@@ -43,7 +44,7 @@ BOARD_PROFILES: dict[str, Profile] = {
     part='xc7s50csga324', idcode=0x0362f093, jedec=0x20ba18, region_end=0x180000,
     tool=BUNDLED_TOOL_ROOT / 'openFPGALoader-aarch64', tool_sha256=TOOL_SHA256,
     bridge=BUNDLED_TOOL_ROOT / HELPER_NAME, bridge_sha256=HELPER_SHA256, bridge_bytes=HELPER_BYTES,
-    frequency=1_000_000, diagnostic_bus=1, flash_program_width=1,
+    frequency=1_000_000, diagnostic_bus=1, flash_program_width=1, reuse_helper=True,
   ),
 }
 
@@ -269,11 +270,66 @@ def run_tool(argv: list[str], check: Callable[[], None], timeout: float = 600., 
 
 
 class Programmer:
+  """One worker job under its exclusive USB lease; readiness is never persisted."""
   def __init__(self, profile: Profile, device: Device, check: Callable[[], None], runner=run_tool, inventory=devices):
     self.profile, self.device, self.check, self.runner, self.inventory = profile, device, check, runner, inventory
     self.progress = None
+    self._helper_ready = False
+    self._helper_binding = None
+    self._session_failed = False
+    self.helper_load_attempts = self.helper_loads = self.helper_reuses = self.fpga_boots = 0
 
-  def call(self, options: list[str]) -> ToolResult:
+  def invalidate_helper(self, *, failed=False):
+    self._helper_ready = False
+    self._helper_binding = None
+    self._session_failed |= failed
+
+  def session_stats(self):
+    return {'helper_load_attempts': self.helper_load_attempts, 'helper_loads': self.helper_loads,
+            'helper_reuses': self.helper_reuses, 'fpga_boots': self.fpga_boots,
+            'helper_reuse_ready': self._helper_ready}
+
+  def _require_ready(self):
+    if (self._session_failed or not self._helper_ready or self._helper_binding != (self.profile, self.device)):
+      raise ToolError('FPGA helper is not reusable. Restart the update from the beginning.')
+
+  def _check_snapshots(self):
+    for path, expected in ((self.profile.tool, self.profile.tool_sha256), (self.profile.bridge, self.profile.bridge_sha256)):
+      if path.is_symlink():
+        raise ToolError('FPGA tool/helper snapshot changed during maintenance')
+      with path.open('rb') as f:
+        if hashlib.file_digest(f, 'sha256').hexdigest() != expected:
+          raise ToolError('FPGA tool/helper snapshot changed during maintenance')
+
+  @staticmethod
+  def _require_v2(result):
+    versions = re.findall(r'SOJ version:\s*(\d+(?:\.\d+)?)', result.first + '\n' + result.tail)
+    if not versions or any(float(v) != 2. for v in versions):
+      raise ToolError('FPGA helper protocol changed. Restart the update from the beginning.')
+
+  def call(self, options: list[str], *, reuse=False) -> ToolResult:
+    try:
+      if self.profile.reuse_helper and self._session_failed:
+        raise ToolError('FPGA helper session failed. Restart the update from the beginning.')
+      if '--skip-load-bridge' in options:
+        raise ToolError('Helper reuse must be authorized by the current job')
+      if reuse:
+        self._require_ready()
+        self._check_snapshots()
+        self._check_chain()
+      result = self._call((['--skip-load-bridge'] if reuse else []) + options)
+      if result.code:
+        raise ToolError(f'FPGA tool returncode={result.code}')
+      if reuse:
+        self._require_v2(result)
+        self.helper_reuses += 1
+      return result
+    except Exception:
+      if self.profile.reuse_helper:
+        self.invalidate_helper(failed=True)
+      raise
+
+  def _call(self, options: list[str]) -> ToolResult:
     self.check()
     last_seen = require_device(self.device, self.inventory())
     p, d = self.profile, self.device
@@ -290,35 +346,71 @@ class Programmer:
       if error.usb_evidence is not None:
         raise  # A guard abort must retain its cause, not a secondary tool tail.
       text = str(error).lower()
+      if 'refusing helper reuse: spioverjtag v2 is required' in text:
+        raise ToolError(f'FPGA helper protocol changed. Restart the update from the beginning. {error}') from error
       if any(term in text for term in ('libusb_error_access', 'permission denied', 'insufficient permissions')):
         raise ToolError(f'FPGA USB access denied. Check device permissions, then retry. {error}') from error
       if any(term in text for term in ('libusb_error_busy', 'resource busy', 'unable to claim', 'failed to claim')):
         raise ToolError(f'FPGA USB interface could not be claimed. Close the process using it, then retry. {error}') from error
       raise
 
-  def probe(self, directory: Path) -> None:
+  def _check_chain(self):
     chain = self.call(['--detect'])
     ids = re.findall(r'\bidcode\s+0x([0-9a-fA-F]+)', chain.first + '\n' + chain.tail)
-    # first/tail may overlap. The chain index count still must be exactly one.
-    text = chain.first
-    if len(re.findall(r'(?m)^index\s+\d+:', text)) != 1 or not ids or any(int(v, 16) != self.profile.idcode for v in ids):
+    if len(re.findall(r'(?m)^index\s+\d+:', chain.first)) != 1 or not ids or any(int(v, 16) != self.profile.idcode for v in ids):
       raise ToolError('FPGA JTAG chain does not match the configured single-device profile')
-    probe = directory / 'probe.bin'
-    result = self.call(['--dump-flash', '--file-size', '1', '--offset', '0', str(probe)])
-    jedec = re.findall(r'JEDEC ID:\s*0x([0-9a-fA-F]+)', result.first + '\n' + result.tail)
-    if not jedec or any(int(v, 16) != self.profile.jedec for v in jedec) or probe.stat().st_size != 1:
-      raise ToolError('FPGA flash JEDEC/readback does not match the configured profile')
+
+  def probe(self, directory: Path) -> None:
+    try:
+      if self.profile.reuse_helper:
+        if self._helper_ready or self._session_failed:
+          raise ToolError('Start a new FPGA job before loading the helper again')
+        self._check_snapshots()
+      self._check_chain()
+      probe = directory / 'probe.bin'
+      self.helper_load_attempts += 1
+      result = self.call(['--dump-flash', '--file-size', '1', '--offset', '0', str(probe)])
+      jedec = re.findall(r'JEDEC ID:\s*0x([0-9a-fA-F]+)', result.first + '\n' + result.tail)
+      if not jedec or any(int(v, 16) != self.profile.jedec for v in jedec) or probe.stat().st_size != 1:
+        raise ToolError('FPGA flash JEDEC/readback does not match the configured profile')
+      if self.profile.reuse_helper:
+        self._require_v2(result)
+        self._helper_binding = (self.profile, self.device)
+        self._helper_ready = True
+      self.helper_loads += 1
+    except Exception:
+      if self.profile.reuse_helper:
+        self.invalidate_helper(failed=True)
+      raise
 
   def program(self, image: Path) -> None:
-    self.call(['--write-flash', '--verify', '--file-type', 'bin', '--offset', '0', str(image)])
+    self.call(['--write-flash', '--verify', '--file-type', 'bin', '--offset', '0', str(image)], reuse=self.profile.reuse_helper)
 
   def verify(self, image: bytes, directory: Path) -> None:
-    dump = directory / 'readback.bin'
-    self.call(['--dump-flash', '--file-size', str(len(image)), '--offset', '0', str(dump)])
-    with dump.open('rb') as f:
-      actual = f.read(len(image) + 1)
-    if actual != image:
-      raise ToolError('FPGA flash readback length/content mismatch')
+    try:
+      dump = directory / 'readback.bin'
+      self.call(['--dump-flash', '--file-size', str(len(image)), '--offset', '0', str(dump)], reuse=self.profile.reuse_helper)
+      with dump.open('rb') as f:
+        actual = f.read(len(image) + 1)
+      if actual != image:
+        raise ToolError('FPGA flash readback length/content mismatch')
+    except Exception:
+      if self.profile.reuse_helper:
+        self.invalidate_helper(failed=True)
+      raise
 
   def reboot(self) -> None:
-    self.call(['--reset'])
+    try:
+      if self.profile.reuse_helper:
+        self._require_ready()
+        self._check_snapshots()
+        self._check_chain()
+      self.call(['--reset'])
+      self.fpga_boots += 1
+    except Exception:
+      if self.profile.reuse_helper:
+        self.invalidate_helper(failed=True)
+      raise
+    finally:
+      if self.profile.reuse_helper:
+        self.invalidate_helper()

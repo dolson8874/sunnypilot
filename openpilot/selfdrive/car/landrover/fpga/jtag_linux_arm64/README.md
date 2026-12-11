@@ -6,7 +6,10 @@ flash/boot tests are pending.
 Preparing this bundle is not a hardware-success result.
 
 - `openFPGALoader-aarch64`: statically linked Linux ARM64 executable, built from
-  upstream commit `65b656e4f0b3a85bcf28e30702d0311abfb798d9` without source changes.
+  upstream commit `65b656e4f0b3a85bcf28e30702d0311abfb798d9` with the included
+  `patches/require-v2-helper-reuse.patch`. The patch refuses `--skip-load-bridge`
+  flash access before any SPI flash command if USER4 does not report v2. It does
+  not change FTDI setup, the helper BIT, the flash layout or the initial clock.
   FTDI and Xilinx support are enabled; udev, USB scanning and unrelated backends
   are disabled. Windows, a system package installation and a compiler are not
   needed on the comma device.
@@ -51,7 +54,7 @@ unbind is added. The logger releases the device before the updater owns it.
 Extract an Ubuntu ARM64 GCC-13 cross toolchain into a private directory, retaining
 its `usr/bin`, `usr/lib*` and `usr/aarch64-linux-gnu` layout. Package versions and
 hashes are recorded in build-info.json. On an x86_64 Linux host with Python 3.12,
-CMake, make and pkg-config:
+CMake, make, Git and pkg-config:
 
 ```sh
 python3 rebuild.py --cross-root /path/to/extracted-toolchain \
@@ -64,7 +67,7 @@ copies the board helper, metadata and source inputs. It never restores the gener
 upstream helper as a fallback. Building the BIT itself requires the FPGA build
 recipe and Vivado; this script only rebuilds the ARM tool.
 
-Both output directories must be new. The command builds only; it does not run
+Both output directories must be new. The command verifies/applies the pinned tool patch and builds only; it does not run
 regression tests, execute the ARM tool, access hardware or replace host hash pins.
 It is a source rebuild recipe, not a claim of bit-for-bit reproducibility. Any
 replacement artifact needs its own pins and final validation before publication.

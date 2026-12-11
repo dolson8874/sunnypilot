@@ -178,6 +178,9 @@ class FpgaUpdatePanel(Widget):
     error = str(self.status.get('error', ''))
     for hint in (
       'Switch to Offroad before updating the FPGA.',
+      'FPGA helper protocol changed. Restart the update from the beginning.',
+      'FPGA helper is not reusable. Restart the update from the beginning.',
+      'FPGA helper session failed. Restart the update from the beginning.',
       'Vehicle control and FlexRay capture processes must be stopped',
       'Panda controls must be disabled',
       'Fresh manager evidence is required for FPGA maintenance',

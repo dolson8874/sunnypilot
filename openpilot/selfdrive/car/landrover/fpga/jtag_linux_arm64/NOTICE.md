@@ -1,9 +1,12 @@
 # Third-party materials
 
-The unmodified openFPGALoader tool and underlying JTAG/SPI HDL are from
+The openFPGALoader base source and underlying JTAG/SPI HDL are from
 https://github.com/trabucayre/openFPGALoader at commit
 65b656e4f0b3a85bcf28e30702d0311abfb798d9. Original source and Apache-2.0 text are
-included. No upstream source files were changed for the executable build.
+included. This executable adds patches/require-v2-helper-reuse.patch to
+src/xilinx.cpp: reused bridge access must report SpiOverJtag v2 before issuing
+SPI flash commands. The unmodified upstream source remains in sources.tar.xz;
+rebuild.py checks and applies the patch. All original license notices remain.
 
 The selected relay1-v1 helper adds a board wrapper and constraints from
 flexray-interceptor commit 31eda9f70c6189825e812d329edab09614f335bc. Its original

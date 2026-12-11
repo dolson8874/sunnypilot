@@ -1,0 +1,18 @@
+--- a/src/xilinx.cpp
++++ b/src/xilinx.cpp
+@@ -779,7 +779,14 @@
+ 
+ 	/* check SpiOverJtag version */
+ 	if (ret) {
+-		if (get_spiOverJtag_version() == 2.0f)
++		const float version = get_spiOverJtag_version();
++		// Defender job-scoped reuse must not fall back to v1 after an external
++		// reset. Reject before constructing SPIFlash or issuing flash commands.
++		if (_skip_load_bridge && version != 2.0f) {
++			printError("Refusing helper reuse: SpiOverJtag v2 is required");
++			return false;
++		}
++		if (version == 2.0f)
+ 			_soj_is_v2 = true;
+ 		printf("SOJ version: %f\n", _soj_is_v2 ? 2.0f : 1.0f);
+ 	}

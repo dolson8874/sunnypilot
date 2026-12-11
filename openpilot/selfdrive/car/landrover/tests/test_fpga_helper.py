@@ -64,7 +64,8 @@ def test_bit_header_and_idcode_are_for_the_configured_device():
 
 def test_tool_metadata_keeps_helper_source_separate_and_build2_unchanged():
   metadata = json.loads((ROOT / 'build-info.json').read_text())
-  assert metadata['source_commit'] == tool_bundle.SOURCE_COMMIT and not metadata['source_modified']
+  assert metadata['source_commit'] == tool_bundle.SOURCE_COMMIT and metadata['source_modified']
+  assert metadata['patches'][0]['sha256'] == tool_bundle.TOOL_PATCH_SHA256
   assert metadata['helper']['source_commit'] == tool_bundle.HELPER_SOURCE_COMMIT
   assert metadata['helper']['source_modified'] and not metadata['helper']['hardware_tested']
   assert metadata['files'][NAME] == {'bytes': 271931, 'sha256': DIGEST}

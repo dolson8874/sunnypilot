@@ -111,9 +111,12 @@ class Job:
     self.phase_at = self.started
     self.trace = deque(maxlen=32)
     self.job_boot_id = boot_id()
+    self._programmer = None
 
   def report(self, phase, **fields):
     now = time.monotonic()
+    if self._programmer is not None and hasattr(self._programmer, 'session_stats'):
+      self.meta.update(self._programmer.session_stats())
     if phase != self.phase:
       self.phase, self.phase_at = phase, now
       self.current_substage = None
@@ -140,6 +143,7 @@ class Job:
     if operation not in OPERATIONS:
       raise ValueError('Unsupported FPGA operation')
     self.operation = operation
+    self._programmer = None
     self.directory.mkdir(parents=True, exist_ok=True)
     with lease(self.directory / 'job.lock'):
       try:
@@ -151,6 +155,9 @@ class Job:
                     usb_evidence=usb_evidence,
                     usb_kernel=kernel_usb_evidence(self.started) if usb_evidence is not None else None)
         raise
+      finally:
+        if self._programmer is not None and hasattr(self._programmer, 'invalidate_helper'):
+          self._programmer.invalidate_helper()
 
   def check_guard(self, guard):
     if self.cancelled:
@@ -249,8 +256,9 @@ class Job:
           cached.write_bytes(data)
           cached.chmod(0o500)
         profile = replace(profile, tool=work / 'programmer', bridge=work / 'bridge.bit')
-        programmer = self.programmer_factory(profile, selected[0], check)
+        programmer = self._programmer = self.programmer_factory(profile, selected[0], check)
         self.report('probing', operation=operation)
+        programmer.progress = lambda stage, percent: self.progress('probing', stage, percent)
         programmer.probe(work)
         if operation in ('program', 'verify'):
           if operation == 'program':

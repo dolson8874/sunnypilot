@@ -293,6 +293,14 @@ Offroad** when ready to return to normal operation and confirm the reported
 firmware. Without CAN, completion of flash verification remains recorded while
 firmware identity confirmation waits for onroad reception.
 
+During a single update job, the pinned helper is loaded once for the initial
+JEDEC probe. Programming with tool verification and the separate readback reuse
+that helper, followed by one final FPGA boot. USB/chain and snapshot checks remain
+active. Failure, device changes or a new job discard reuse state; no fallback
+reload occurs inside a failed job. The tool refuses reused flash access if the
+expected v2 helper protocol is missing. Fewer software reconfigurations do not
+guarantee a particular number of physical relay clicks or uninterrupted contacts.
+
 Interface **A/JTAG** programs the flash using the board-specific relay1 SRAM
 helper. The helper fixes relay output to 1 and disables FlexRay/CAN transmission;
 it does not run the normal gateway or prove the physical relay contact state.
