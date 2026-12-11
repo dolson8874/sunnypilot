@@ -13,29 +13,23 @@ Preparing this bundle is not a hardware-success result.
   FTDI and Xilinx support are enabled; udev, USB scanning and unrelated backends
   are disabled. Windows, a system package installation and a compiler are not
   needed on the comma device.
-- `spiOverJtag_xa7s50csga324_relay0_repeater_v1.bit`: selected board-specific
-  temporary SRAM bridge, built from helper source
-  `9552042e9f22d84e9e2e994490482b9a87902c0e`. It retains upstream USER1 v2 /
-  USER4 `02.00`, fixes G16 relay to 0 and forwards unmodified FlexRay bits after
-  configuration and clock lock. The independent forwarding clock uses the board's
-  12 MHz input to produce 80 MHz; JTAG remains 1 MHz. It has no MITM, logging,
-  CAN transmitter or ACK logic. CAN TX/standby stay at 1 and RX is input-only
-  without pull. This temporary image is not the operational flash BIN.
-- `helper_info.json` and `helper_source/`: selected helper provenance and its
-  sixteen hash-identified build/test/source inputs, plus retained legacy inputs.
-  Source bytes are preserved through Git checkout. The selected helper is
-  319097 bytes, SHA-256
-  `af30bb157318a69effa7dfc5217b2e93ef402a302bc99fc05d3e909e0def089d`.
-  The FPGA team's simulations/STA are recorded in metadata; this host integration
-  does not rerun them or establish relay contacts, physical CAN non-interference,
-  external I/O timing, physical flash access or USB reliability. Forwarding stops
-  during initial whole-FPGA reconfiguration and final application boot.
-- `spiOverJtag_xa7s50csga324_relay1_v1.bit` and `helper_info-relay1.json`:
-  retained relay1-v1 artifact/provenance from source
-  `31eda9f70c6189825e812d329edab09614f335bc`, 271931 bytes, SHA-256
+- `spiOverJtag_xa7s50csga324_relay1_v1.bit`: selected temporary SRAM bridge,
+  source `31eda9f70c6189825e812d329edab09614f335bc`, 271931 bytes, SHA-256
   `70990acdfbc1cb1f692b59e31032ef2ede515e85229d4d16d2b7e4632478c9ab`.
-  This legacy image has no FlexRay forwarding. It is inactive and is never
-  selected automatically if the active repeater is missing or invalid.
+  It retains USER1 v2 / USER4 `02.00`, fixes G16 relay to 1, and holds FlexRay
+  TXEN/TXD and CAN standby/TXD at 1. FlexRay forwarding, MITM and logging are
+  absent. This image is loaded into SRAM, not the operational flash BIN.
+- `helper_info.json` and `helper_source/`: selected helper provenance and its
+  twelve hash-identified inputs, plus retained repeater inputs. Original source
+  bytes and license notices are preserved through Git checkout.
+- `spiOverJtag_xa7s50csga324_relay0_repeater_v1.bit` and
+  `helper_info-relay0-repeater.json`: retained inactive repeater, source
+  `9552042e9f22d84e9e2e994490482b9a87902c0e`, 319097 bytes, SHA-256
+  `af30bb157318a69effa7dfc5217b2e93ef402a302bc99fc05d3e909e0def089d`.
+  It is never used automatically when the selected relay1 image is invalid.
+- `helper_info-relay1.json`: retained copy of the relay1 delivery metadata.
+  Actual relay contacts, reconfiguration behavior, board I/O timing, physical
+  flash access and USB reliability remain unverified by host software checks.
 - `build-info.json`: source/toolchain/material versions, file lengths and hashes.
   Artifact hashes were generated while packaging and independently checked
   during local software validation. This file does not grant trust: host code pins executable/helper

@@ -171,17 +171,16 @@
     }
   },
   "helper": {
-    "revision": "relay0-repeater-v1",
-    "source_commit": "9552042e9f22d84e9e2e994490482b9a87902c0e",
+    "revision": "relay1-v1",
+    "source_commit": "31eda9f70c6189825e812d329edab09614f335bc",
     "upstream_commit": "65b656e4f0b3a85bcf28e30702d0311abfb798d9",
     "source_modified": true,
     "info": "helper_info.json",
     "inputs": "helper_source/",
     "loaded_into": "FPGA SRAM; not the flash boot image",
     "hardware_tested": false,
-    "relay_level": 0,
-    "flexray_forwarding": true,
-    "can_protocol_transmit_or_ack": false
+    "relay_level": 1,
+    "flexray_forwarding": false
   },
   "patches": [
     {
@@ -192,15 +191,11 @@
   ],
   "retained_helpers": [
     {
-      "revision": "relay1-v1",
-      "source_commit": "31eda9f70c6189825e812d329edab09614f335bc",
+      "revision": "relay0-repeater-v1",
+      "source_commit": "9552042e9f22d84e9e2e994490482b9a87902c0e",
       "upstream_commit": "65b656e4f0b3a85bcf28e30702d0311abfb798d9",
-      "source_modified": true,
-      "info": "helper_info-relay1.json",
-      "inputs": "helper_source/",
-      "loaded_into": "FPGA SRAM; not the flash boot image",
-      "hardware_tested": false,
-      "file": "spiOverJtag_xa7s50csga324_relay1_v1.bit",
+      "info": "helper_info-relay0-repeater.json",
+      "file": "spiOverJtag_xa7s50csga324_relay0_repeater_v1.bit",
       "active": false,
       "automatic_fallback": false
     }

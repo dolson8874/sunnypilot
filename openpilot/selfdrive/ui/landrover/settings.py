@@ -145,18 +145,32 @@ class LandRoverLayout(Widget):
         item.set_visible(lambda: ui_state.screen_recording_supported)
       self.items.extend([self._screen_recording_mode, self._screen_recording_status])
     self._fpga_support = _fpga_menu_support() if FEATURES.fpga_info else None
-    if FEATURES.fpga_info:
-      self._fpga_reinstall_button = button_item(
-        lambda: tr("FPGA Firmware Update"), lambda: tr("Open"),
-        description=lambda: tr("Manual JTAG programming and flash verification. Park, manual Offroad and stable power are required."),
-        callback=self._show_fpga_reinstall_details,
-      )
-      self.items.append(self._fpga_reinstall_button)
+    self._fpga_card = None
+    self._fpga_focus_pending = False
+    if self._fpga_support is not None:
+      self._fpga_card = self._fpga_support.FpgaUpdateCard(self._params, on_focus=self.focus_fpga)
+      self.items.append(self._fpga_card)
     self._scroller = Scroller(self.items, line_separator=True, spacing=0)
     self._update_state()
 
   def _render(self, rect):
     self._scroller.render(rect)
+    if self._fpga_focus_pending and self._fpga_card is not None and self._fpga_card.is_visible:
+      # Wait for the single scroller to finish measuring dynamic row heights.
+      # A start click can expand the card during that same render.
+      self._fpga_card.set_parent_rect(rect)
+      visible = [item for item in self.items if item.is_visible]
+      total = sum(item.rect.height for item in visible) + max(0, len(visible) - 1)
+      self._scroller.scroll_panel.set_offset(-max(0, total - rect.height))
+      self._fpga_focus_pending = False
+
+  def hide_event(self):
+    super().hide_event()
+    self._scroller.hide_event()
+
+  def focus_fpga(self):
+    if self._fpga_card is not None:
+      self._fpga_focus_pending = True
 
   def show_event(self):
     super().show_event()
@@ -176,9 +190,8 @@ class LandRoverLayout(Widget):
       item.action_item.set_state(bool(value))
     if FEATURES.recording:
       self._screen_recording_mode.action_item.set_selected_button(self._recording_modes.index(ui_state.ui_recording_mode))
-    if FEATURES.fpga_info:
-      visible = self._fpga_support is not None and self._fpga_support.selected(self._params)
-      self._fpga_reinstall_button.set_visible(visible)
+    if self._fpga_card is not None:
+      self._fpga_card.set_visible(self._fpga_support.selected(self._params))
 
   @staticmethod
   def _lane_preference_description():
@@ -187,10 +200,6 @@ class LandRoverLayout(Widget):
     if not lane_preference_edit_allowed():
       return tr("Lane position cannot be changed in the current driving state.")
     return ''
-
-  def _show_fpga_reinstall_details(self):
-    if self._fpga_support is not None and self._fpga_support.selected(self._params):
-      gui_app.push_widget(self._fpga_support.FpgaUpdatePanel(self._params))
 
   def _on_lead_markers(self, enabled):
     self._params.put_bool("DefenderLeadMarkers", enabled, block=True)

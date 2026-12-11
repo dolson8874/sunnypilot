@@ -74,8 +74,7 @@ def refresh(view):
 def test_only_supported_widgets_are_created_and_navigation_never_writes(panel):
   view, state = panel
   for field, available in (('_record_flexray_toggle', FEATURES.flexray), ('_lead_markers_toggle', FEATURES.radar),
-                           ('_gear_candidate_toggle', FEATURES.gear), ('_screen_recording_mode', FEATURES.recording),
-                           ('_fpga_reinstall_button', FEATURES.fpga_info)):
+                           ('_gear_candidate_toggle', FEATURES.gear), ('_screen_recording_mode', FEATURES.recording)):
     assert hasattr(view, field) == available
   before = stored(state.params)
   view.show_event()
@@ -98,7 +97,7 @@ def test_vehicle_controls_and_empty_steering_section_are_gated(panel, platform):
   assert not hasattr(view, '_independent_lkas')
   assert view._mads_guidance.is_visible == (platform != "KIA_CARNIVAL")
   if FEATURES.fpga_info:
-    assert not view._fpga_reinstall_button.is_visible
+    assert view._fpga_card is None
 
 
 def test_same_lane_preference_api_and_offroad_independent_guard(panel, monkeypatch):
@@ -245,3 +244,23 @@ def test_compact_flexray_dependency_uses_current_stored_master(compact):
   assert view._flexray_page._skip5.enabled
   state.is_offroad = lambda: False
   assert not view._flexray_page._skip5.enabled
+
+
+def test_fpga_focus_uses_final_row_heights_once_without_resetting_user_scroll(panel, monkeypatch):
+  view, _ = panel
+  first = Mock(is_visible=True, rect=rl.Rectangle(0, 0, 1560, 100))
+  card = Mock(is_visible=True, rect=rl.Rectangle(0, 0, 1560, 200))
+  view._fpga_card = card
+  view.items = [first, card]
+  def measure(rect):
+    first.rect.height = 300
+    card.rect.height = 400
+  monkeypatch.setattr(view._scroller, 'render', Mock(side_effect=measure))
+  offset = Mock()
+  monkeypatch.setattr(view._scroller.scroll_panel, 'set_offset', offset)
+  view.focus_fpga()
+  view._render(rl.Rectangle(550, 25, 1560, 500))
+  offset.assert_called_once_with(-201)
+  assert not view._fpga_focus_pending
+  view._render(rl.Rectangle(550, 25, 1560, 500))
+  offset.assert_called_once_with(-201)

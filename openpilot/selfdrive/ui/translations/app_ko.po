@@ -1662,3 +1662,67 @@ msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부�
 
 msgid "FPGA helper session failed. Restart the update from the beginning."
 msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부터 다시 시작하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA Update"
+msgstr "FPGA 업데이트"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Observed: {}"
+msgstr "확인: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Install: {}"
+msgstr "설치: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Start update"
+msgstr "업데이트 시작"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Updating..."
+msgstr "업데이트 중"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Searching..."
+msgstr "검색 중"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Checking..."
+msgstr "확인 중"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verified"
+msgstr "검증 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB connected"
+msgstr "USB 연결됨"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB not connected"
+msgstr "USB 미연결"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Check USB connection"
+msgstr "USB 연결 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Retry the update from the beginning."
+msgstr "업데이트를 처음부터 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verified and rebooted. Return onroad to confirm firmware."
+msgstr "검증·재부팅 완료. 온로드로 전환해 펌웨어 수신을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Offroad · Keep power and USB connected until finished."
+msgstr "오프로드 · 완료까지 전원과 USB 연결을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Details"
+msgstr "상세"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Onroad confirmation pending"
+msgstr "온로드 확인 대기"

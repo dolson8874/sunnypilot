@@ -93,6 +93,7 @@ class OffroadFpgaNotice(Widget):
   def __init__(self):
     super().__init__()
     self.monitor = None
+    self._open_settings = None
     self._view = Button(lambda: tr('View'), click_callback=self._open, font_size=44)
     self._later = Button(lambda: tr('Later'), click_callback=self._dismiss, font_size=44)
 
@@ -107,10 +108,13 @@ class OffroadFpgaNotice(Widget):
     if self.monitor is not None:
       self.monitor.acknowledge('offroad')
 
+  def set_open_callback(self, callback):
+    self._open_settings = callback
+
   def _open(self):
-    from openpilot.selfdrive.ui.landrover.fpga import FpgaUpdatePanel
-    self._dismiss()
-    gui_app.push_widget(FpgaUpdatePanel(self.monitor.params))
+    if self._open_settings is not None:
+      self._dismiss()
+      self._open_settings()
 
   def _render(self, rect):
     view = self.monitor.view
@@ -128,3 +132,17 @@ class OffroadFpgaNotice(Widget):
     button_width = (width - 24.) / 2
     self._view.render(rl.Rectangle(x, y, button_width, 100.))
     self._later.render(rl.Rectangle(x + button_width + 24., y, button_width, 100.))
+
+
+def connect_fpga_notice(home, settings, open_settings):
+  """Reuse the existing settings navigation; never construct a second updater."""
+  from openpilot.selfdrive.ui.landrover.features import FEATURES
+  if not FEATURES.fpga_info:
+    return
+  panel_type = next((key for key in settings._panels if key.name == 'LANDROVER'), None)
+  if panel_type is None:
+    return
+  def open_inline():
+    open_settings(panel_type)
+    settings._panels[panel_type].instance.focus_fpga()
+  home._fpga_notice.set_open_callback(open_inline)

@@ -164,26 +164,27 @@ def test_rr2017_mads_page_retains_general_policy_without_parameter_normalization
   assert stored_values(state.params) == before
 
 
-def test_fpga_status_is_optional_and_never_programs(setup_panel, monkeypatch):
+def test_fpga_status_is_optional_and_inline_without_a_second_page(setup_panel, monkeypatch):
   panel, state = setup_panel
-  refresh(panel)
+  assert panel._fpga_card is None
+  card = Mock()
+  support = SimpleNamespace(selected=Mock(return_value=True), FpgaUpdateCard=Mock(return_value=card))
+  monkeypatch.setattr(module, '_fpga_menu_support', lambda: support)
+  view = module.LandRoverLayout()
   if not module.FEATURES.fpga_info:
-    assert not hasattr(panel, "_fpga_reinstall_button")
-    assert panel._fpga_support is None
-    state.update_screen_recording.assert_not_called()
+    assert view._fpga_card is None
+    support.FpgaUpdateCard.assert_not_called()
     return
-  assert not panel._fpga_reinstall_button.is_visible
-  support = SimpleNamespace(selected=Mock(return_value=True), FpgaUpdatePanel=Mock(return_value='maintenance-panel'))
-  panel._fpga_support = support
-  refresh(panel)
-  assert panel._fpga_reinstall_button.is_visible
+  assert view._fpga_card is card and view.items[-1] is card
+  support.FpgaUpdateCard.assert_called_once_with(view._params, on_focus=view.focus_fpga)
   push = Mock()
   monkeypatch.setattr(module.gui_app, 'push_widget', push)
-  panel._show_fpga_reinstall_details()
-  push.assert_called_once_with('maintenance-panel')
+  view.focus_fpga()
+  assert view._fpga_focus_pending
   support.selected.return_value = False
-  refresh(panel)
-  assert not panel._fpga_reinstall_button.is_visible
+  refresh(view)
+  card.set_visible.assert_called_with(False)
+  push.assert_not_called()
   state.update_screen_recording.assert_not_called()
 
 

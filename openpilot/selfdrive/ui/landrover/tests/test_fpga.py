@@ -26,7 +26,9 @@ def panel(tmp_path, monkeypatch):
   monkeypatch.setattr(fpga, 'wait_for_devices', lambda inventory: inventory())
   popen = Mock(return_value=SimpleNamespace(poll=lambda: None))
   monkeypatch.setattr(fpga.subprocess, 'Popen', popen)
-  view = fpga.FpgaUpdatePanel(params)
+  view = fpga.FpgaUpdateCard(params)
+  view.show_event()
+  view._attempted = True
   return view, state, popen, params
 
 
@@ -38,10 +40,10 @@ def finish_scan(view):
 def test_menu_open_is_read_only_with_visible_connection_help(panel):
   view, state, popen, params = panel
   view.show_event()
-  assert view._connection not in view.items  # Long help is opened on demand.
-  assert view._status in view.items and view._start not in view.items  # Fixed bottom action.
-  assert 'Micro USB (5-pin)' in view._connection.description
-  assert 'USB2' in view._connection.description and 'USB-C to USB-A' in view._connection.description
+  assert not hasattr(view, 'scroller') and not hasattr(view, '_back')
+  assert not hasattr(view, 'recovery_tools')
+  assert 'Micro USB (5-pin)' in fpga.connection_help()
+  assert 'USB2' in fpga.connection_help() and 'USB-C to USB-A' in fpga.connection_help()
   view._update_state()
   assert 'not connected' in view.details()
   assert view.device is None
@@ -298,10 +300,8 @@ def test_current_connection_is_separate_from_previous_failure_and_text_is_larger
   text = view.details()
   assert text.startswith('FPGA USB connected.')
   assert 'Last operation: Failed' in text and 'old failure' in text
-  from openpilot.system.ui.widgets.html_render import ElementType
-  assert all(item._html_renderer.styles[ElementType.P]['size'] == 52 for item in (view._status, view._firmware))
-  view._status._update_state()
-  assert sum(element.type == ElementType.BR for element in view._status._html_renderer.elements) == view.summary().count('\n')
+  assert view.stage_label() == 'Last operation: Failed · Checking FPGA'
+  assert view.progress_value() is None and view.action_text() == 'Retry'
 
 
 def test_primary_status_uses_short_reason_not_raw_bars_and_keeps_recovery_visible(panel):
@@ -359,7 +359,7 @@ def test_single_confirmation_has_no_connection_selector_and_cancel_is_read_only(
   finish_scan(view)
   dialog = push.call_args.args[0]
   assert isinstance(dialog, fpga.MaintenanceConfirmDialog) and not hasattr(dialog, 'mode_buttons')
-  assert len(view.items) == 3
+  assert not hasattr(view, 'items') and not hasattr(view, 'recovery_tools')
   dialog._callback(DialogResult.CANCEL)
   popen.assert_not_called()
   assert not params.get_bool('OffroadMode')
@@ -404,3 +404,144 @@ def test_status_does_not_request_park_cable_selection_or_can_reception(panel):
     view.status = status  # Old receipts still render without obsolete mode instructions.
     assert 'Park' not in view.summary() and 'cables disconnected' not in view.summary()
     assert 'Offroad' in view.summary()
+
+
+def test_settings_construction_and_hidden_card_never_enumerate_usb(panel, monkeypatch):
+  _, _, popen, params = panel
+  inventory = Mock(side_effect=AssertionError('hidden settings must not enumerate USB'))
+  monkeypatch.setattr(fpga, 'devices', inventory)
+  fresh = fpga.FpgaUpdateCard(params)
+  fresh._update_state()
+  fresh.show_event()
+  fresh._update_state()  # Collapsed idle card also needs no USB polling.
+  fresh.hide_event()
+  fresh.status = {'phase': 'failed'}
+  fresh.refresh_at = 0.
+  fresh._update_state()
+  inventory.assert_not_called()
+  popen.assert_not_called()
+
+
+@pytest.mark.parametrize('percent', [-1, 101, float('nan'), float('inf'), True, None, '40'])
+def test_invalid_percent_is_never_drawn_or_treated_as_overall_progress(panel, percent):
+  view, _, _, _ = panel
+  view.status = {'phase': 'programming', 'substage': 'writing', 'percent': percent}
+  assert view.progress_value() is None and view.progress_text() == 'Checking...'
+
+
+@pytest.mark.parametrize('phase', ['verifying', 'rebooting', 'awaiting_onroad', 'complete', 'failed', 'recovery_required'])
+def test_percent_from_a_previous_substage_is_not_reused_for_new_phases(panel, phase):
+  view, _, _, _ = panel
+  view.status = {'phase': 'programming', 'substage': 'writing', 'percent': 100}
+  assert view.progress_text() == '100.0%'
+  view.status['phase'] = phase
+  assert view.progress_value() is None and '%' not in view.progress_text()
+  if phase == 'awaiting_onroad':
+    assert view.progress_text() == 'Verified' and 'onroad' in view.footer_text()
+    assert 'identity confirmed' not in view.footer_text()
+
+
+@pytest.mark.parametrize('value', [0, 1, 42.3, 100])
+def test_percentage_is_centered_in_the_whole_track_with_large_text(panel, monkeypatch, value):
+  view, _, _, _ = panel
+  view.status = {'phase': 'programming', 'substage': 'writing', 'percent': value}
+  monkeypatch.setattr(fpga, 'measure_text_cached', lambda *args: rl.Vector2(500, 44))
+  monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, *args: [text])
+  labels = Mock()
+  monkeypatch.setattr(fpga, 'gui_label', labels)
+  monkeypatch.setattr(fpga.rl, 'draw_rectangle_rounded', Mock())
+  monkeypatch.setattr(fpga.rl, 'draw_rectangle_rec', Mock())
+  monkeypatch.setattr(view._start, 'render', Mock())
+  monkeypatch.setattr(view._details, 'render', Mock())
+  rect = rl.Rectangle(550, 25, 1560, 800)
+  bar = view.content_layout(rect)['bar']
+  view._render(rect)
+  calls = [c for c in labels.call_args_list if c.args[1] == f'{value:.1f}%']
+  assert len(calls) == 2  # Shadow and foreground.
+  foreground = calls[-1]
+  track = foreground.args[0]
+  assert (track.x, track.y, track.width, track.height) == (bar.x, bar.y, bar.width, bar.height)
+  assert foreground.args[2] == 64 and foreground.kwargs['alignment'] == fpga.TextAlignment.CENTER
+  assert foreground.kwargs['font_weight'] == fpga.FontWeight.BOLD
+
+
+def test_hiding_and_reopening_keeps_worker_and_rejects_duplicate_update(panel, monkeypatch):
+  view, _, popen, _ = panel
+  child = SimpleNamespace(poll=lambda: None, terminate=Mock(), kill=Mock())
+  view.child = child
+  view.hide_event()
+  assert view.child is child
+  view.show_event()
+  view.status = {'phase': 'programming', 'substage': 'writing', 'percent': 20}
+  view.confirm('program')
+  assert view.child is child and not view.can_program() and view.scan is None
+  child.terminate.assert_not_called()
+  child.kill.assert_not_called()
+  popen.assert_not_called()
+
+
+def test_pending_confirmation_cannot_start_a_job_after_page_was_hidden(panel, monkeypatch):
+  view, _, popen, _ = panel
+  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('1-2', 'synthetic', 1, 2)])
+  push = Mock()
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
+  view.confirm('program')
+  finish_scan(view)
+  dialog = push.call_args.args[0]
+  view.hide_event()
+  dialog._callback(DialogResult.CONFIRM)
+  popen.assert_not_called()
+
+
+def test_external_job_disables_start_and_hidden_recovery_operations_are_not_ui_actions(panel):
+  view, _, popen, _ = panel
+  view.status = {'phase': 'verifying'}
+  assert not view.available() and view.action_text() == 'Updating...'
+  view.status = {'phase': 'recovery_required', 'image_verified': True}
+  assert view.action_text() == 'Retry'
+  assert not hasattr(view, 'recovery_tools')
+  for operation in ('preflight', 'verify', 'reboot'):
+    view.confirm(operation)
+    view.start(operation)
+  assert view.scan is None
+  popen.assert_not_called()
+
+
+def test_start_click_can_expand_an_idle_card_during_its_own_render(panel, monkeypatch):
+  view, _, popen, _ = panel
+  view.status = {'phase': 'idle'}
+  view._attempted = False
+  monkeypatch.setattr(fpga, 'measure_text_cached', lambda *args: rl.Vector2(500, 44))
+  monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, *args: [text])
+  monkeypatch.setattr(fpga, 'gui_label', Mock())
+  monkeypatch.setattr(fpga.rl, 'draw_rectangle_rounded', Mock())
+  monkeypatch.setattr(fpga.rl, 'draw_rectangle_rec', Mock())
+  monkeypatch.setattr(view._start, 'render', lambda rect: setattr(view, '_attempted', True))
+  monkeypatch.setattr(view._details, 'render', Mock())
+  rect = rl.Rectangle(0, 0, 1560, 800)
+  assert 'bar' not in view.content_layout(rect)
+  view._render(rect)  # Button changes state after geometry was measured.
+  assert 'bar' in view.content_layout(rect)
+  view._render(rect)
+  popen.assert_not_called()
+
+
+def test_inline_buttons_share_parent_scroll_touch_guard_and_clip(panel):
+  view, _, _, _ = panel
+  view.set_touch_valid_callback(lambda: False)
+  assert not view._start._touch_valid() and not view._details._touch_valid()
+  viewport = rl.Rectangle(550, 25, 1560, 1030)
+  view.set_parent_rect(viewport)
+  view._start.set_rect(rl.Rectangle(550, 1100, 300, 72))
+  assert view._start._hit_rect.height == 0
+
+
+def test_offscreen_inline_card_does_not_render_or_poll_buttons(panel, monkeypatch):
+  view, _, _, _ = panel
+  view._parent_rect = rl.Rectangle(550, 25, 1560, 1030)
+  draw = Mock(side_effect=AssertionError('offscreen controls should not render'))
+  monkeypatch.setattr(view._start, 'render', draw)
+  monkeypatch.setattr(view._details, 'render', draw)
+  view._render(rl.Rectangle(550, 1100, 1560, 200))
+  draw.assert_not_called()

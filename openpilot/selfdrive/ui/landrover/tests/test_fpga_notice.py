@@ -54,7 +54,7 @@ def test_matching_disabled_or_other_vehicle_never_show_a_notice(monkeypatch):
   m.acknowledge.assert_not_called()
 
 
-def test_offroad_card_is_independent_and_view_opens_existing_manual_panel(monkeypatch):
+def test_offroad_card_view_uses_registered_settings_callback_without_a_second_updater(monkeypatch):
   monkeypatch.setattr(module.gui_app, 'font', lambda *args: rl.Font())
   m = monitor(False)
   notice = module.OffroadFpgaNotice()
@@ -64,15 +64,14 @@ def test_offroad_card_is_independent_and_view_opens_existing_manual_panel(monkey
   notice._dismiss()
   m.acknowledge.assert_called_once_with('offroad')
   m.acknowledge.reset_mock()
-  from openpilot.selfdrive.ui.landrover import fpga
-  panel = Mock(return_value='manual-panel')
-  monkeypatch.setattr(fpga, 'FpgaUpdatePanel', panel)
+  open_settings = Mock()
+  notice.set_open_callback(open_settings)
   push = Mock()
   monkeypatch.setattr(module.gui_app, 'push_widget', push)
   notice._open()
   m.acknowledge.assert_called_once_with('offroad')
-  panel.assert_called_once_with(m.params)
-  push.assert_called_once_with('manual-panel')
+  open_settings.assert_called_once_with()
+  push.assert_not_called()
   m.view = replace(m.view, offroad_due=False)
   assert not notice.render_if_needed(rect, m)
 
@@ -86,3 +85,29 @@ def test_details_distinguish_current_historical_and_unknown_reception():
   previous = replace(view, age=None, state='waiting')
   assert 'Previous session' in module.firmware_details(previous)
   assert 'Waiting' in module.firmware_details(None)
+
+
+def test_offroad_notice_selects_existing_land_rover_and_focuses_inline_card(monkeypatch):
+  from enum import IntEnum
+  key = IntEnum('Panel', ['DEVICE', 'LANDROVER'])
+  focus = Mock()
+  panel = SimpleNamespace(focus_fpga=focus)
+  settings = SimpleNamespace(_panels={key.DEVICE: object(), key.LANDROVER: SimpleNamespace(instance=panel)})
+  notice = SimpleNamespace(set_open_callback=Mock())
+  home = SimpleNamespace(_fpga_notice=notice)
+  events = []
+  open_settings = Mock(side_effect=lambda target: events.append(('open', target)))
+  focus.side_effect = lambda: events.append(('focus',))
+  module.connect_fpga_notice(home, settings, open_settings)
+  callback = notice.set_open_callback.call_args.args[0]
+  callback()
+  assert events == [('open', key.LANDROVER), ('focus',)]
+  assert settings._panels[key.LANDROVER].instance is panel
+
+
+def test_notice_without_navigation_does_not_dismiss_or_construct_updater(monkeypatch):
+  monkeypatch.setattr(module.gui_app, 'font', lambda *args: rl.Font())
+  notice = module.OffroadFpgaNotice()
+  notice.monitor = monitor(False)
+  notice._open()
+  notice.monitor.acknowledge.assert_not_called()

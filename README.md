@@ -255,7 +255,8 @@ warnings take priority. The result is labeled as a drive-start observation with
 its age, rather than continuous live version confirmation. Unknown builds need
 compatibility confirmation and are not automatically recommended for replacement.
 After the actual offroad transition, an unfinished recommendation has a separate
-**View / Later** reminder. **View** opens the manual update page without programming.
+**View / Later** reminder. **View** opens the existing Land Rover settings and
+scrolls to its inline FPGA update controls without programming.
 A newly checked matching identity or a fresh onroad-confirmed update receipt clears
 the reminder. Cached identities never become fresh evidence after a UI restart.
 This checks reported identity, not cryptographic proof of the running image.
@@ -270,12 +271,16 @@ no effect on the automatic drive-start check or capture path. Actual C3 notifica
 behavior and resource use remain unverified after these changes.
 
 The explicitly confirmed operation follows **Program → Verify → full flash readback → FPGA
-reboot → fresh expected firmware identity → Complete**. The verify-only option
-does not write the image but also loads a helper and reboots the FPGA, interrupting
-normal operation. Same-version reinstall is supported. Tool percentages apply
+reboot → fresh expected firmware identity → Complete**. The Land Rover page
+shows versions and a single **Start update** action, expanding in place for
+connection, elapsed time, stage and a centered progress-bar percentage. There is
+no separate update page or recovery-tools menu. On failure, **Retry** reruns the
+full update, including programming and independent verification; it can rewrite
+the flash even if only the previous boot failed. Internal guarded verify/reboot
+commands remain available for maintenance. Same-version reinstall is supported. Tool percentages apply
 to individual stages; 100% alone does not mean the entire operation succeeded.
 
-The single **Start FPGA update** action works while the comma is **Offroad**.
+The single **Start update** action works while the comma is **Offroad**.
 Onroad attempts only show an instruction to switch Offroad. There is no
 vehicle/USB mode selector. Missing CAN, gear, wheel or firmware-identity data
 does not block a manual update, including a same-version reinstall.
@@ -301,12 +306,10 @@ reload occurs inside a failed job. The tool refuses reused flash access if the
 expected v2 helper protocol is missing. Fewer software reconfigurations do not
 guarantee a particular number of physical relay clicks or uninterrupted contacts.
 
-Interface **A/JTAG** programs the flash using the pinned relay0-repeater-v1
-SRAM helper. Once configured and clock-locked, it holds relay output at 0 and
-forwards unmodified FlexRay bits in both directions. It performs no MITM, logging
-or CAN transmission/ACK. Initial reconfiguration and final application boot still
-interrupt forwarding; relay contact behavior and external timing remain unmeasured.
-The earlier relay1 helper is retained for provenance, without automatic fallback.
+Interface **A/JTAG** programs the flash using the selected relay1-v1 SRAM
+helper. It holds relay output at 1 and disables FlexRay forwarding and CAN
+transmission while loaded. Relay contact behavior and reconfiguration-time I/O
+remain unmeasured. The relay0 repeater is retained without automatic fallback.
 Interface **B/SPI** is released by the logger and is not an update transport.
 CAN1 update traffic, new FPGA protocols and control firmware changes are not added.
 
@@ -622,8 +625,11 @@ Vehicle selection, model selection and standard sunnypilot settings stay in plac
 - Radar/gear display and live screen recording appear only in the C3 TICI
   FlexRay WIP where those features are integrated.
 - Data recording contains the three FlexRay options only in FlexRay branches.
-- FPGA maintenance appears for the selected Defender on this C3 WIP. Opening the
-  page is read-only; hardware operations require explicit confirmation and all prerequisites.
+- FPGA maintenance appears inline for the selected Defender on this C3 WIP.
+  Opening Land Rover settings is read-only. Start/retry searches for USB again
+  and requires one confirmation before the guarded update. Page changes do not
+  stop a running job; reopening shows its status. Detailed connection help and
+  recorded errors remain available from **Details**.
 
 Existing saved values are retained. The lane editor is shared with the driving
 screen; moving the menu does not change lane offsets, steering or logging formats.

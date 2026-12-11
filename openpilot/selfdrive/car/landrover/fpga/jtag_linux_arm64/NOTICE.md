@@ -8,14 +8,12 @@ src/xilinx.cpp: reused bridge access must report SpiOverJtag v2 before issuing
 SPI flash commands. The unmodified upstream source remains in sources.tar.xz;
 rebuild.py checks and applies the patch. All original license notices remain.
 
-The selected relay0-repeater-v1 helper adds a board wrapper, plain FlexRay
-forwarding and constraints from flexray-interceptor commit
-9552042e9f22d84e9e2e994490482b9a87902c0e. Its original upstream HDL and Apache-2.0
-text remain unchanged in helper_source/. The delivery metadata, source inputs
-and build/test scripts are included with their provenance. The forwarding subset
-comes from that project's operating design with override disabled; no MITM,
-logging or CAN protocol logic is included. The retained, inactive relay1-v1
-artifact and its metadata identify source 31eda9f70c6189825e812d329edab09614f335bc.
+The selected relay1-v1 helper adds a board wrapper and constraints from
+flexray-interceptor commit 31eda9f70c6189825e812d329edab09614f335bc. Its original
+upstream HDL and Apache-2.0 text remain unchanged in helper_source/. Delivery
+metadata, source inputs and build/test scripts retain their provenance. The
+inactive relay0-repeater-v1 artifact and inputs from source
+9552042e9f22d84e9e2e994490482b9a87902c0e are also retained without automatic fallback.
 These board modifications apply to the helper, not the ARM tool's source.
 
 Linked materials: libusb 1.0.27 (LGPL-2.1-or-later), libftdi 1.5 (library source

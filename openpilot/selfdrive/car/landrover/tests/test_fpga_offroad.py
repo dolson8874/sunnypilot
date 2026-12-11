@@ -148,11 +148,11 @@ def test_worker_freezes_the_delivered_relay_helper_before_tool_calls(job_setup):
   def programmer_factory(frozen, device, check):
     data = frozen.bridge.read_bytes()
     observed.append(hashlib.sha256(data).hexdigest())
-    assert len(data) == 319097 and frozen.bridge != profile.bridge
+    assert len(data) == 271931 and frozen.bridge != profile.bridge
     return original(frozen, device, check)
   job.programmer_factory = programmer_factory
   job.run('program', '1-2', programmer.Device('1-2', 'test', 1, 3).token)
-  assert observed == ['af30bb157318a69effa7dfc5217b2e93ef402a302bc99fc05d3e909e0def089d']
+  assert observed == ['70990acdfbc1cb1f692b59e31032ef2ede515e85229d4d16d2b7e4632478c9ab']
   assert maintenance.read_status(job.directory)['helper_sha256'] == observed[0]
 
 
