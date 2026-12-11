@@ -11,8 +11,8 @@ from openpilot.selfdrive.car.landrover.fpga import programmer, tool_bundle, work
 
 
 ROOT = programmer.BUNDLED_TOOL_ROOT
-NAME = 'spiOverJtag_xa7s50csga324_relay1_v1.bit'
-DIGEST = '70990acdfbc1cb1f692b59e31032ef2ede515e85229d4d16d2b7e4632478c9ab'
+NAME = 'spiOverJtag_xa7s50csga324_relay0_repeater_v1.bit'
+DIGEST = 'af30bb157318a69effa7dfc5217b2e93ef402a302bc99fc05d3e909e0def089d'
 
 
 def recipe():
@@ -24,16 +24,20 @@ def recipe():
 
 def test_delivered_relay_helper_and_source_provenance_match_independent_pins():
   data = (ROOT / NAME).read_bytes()
-  assert len(data) == tool_bundle.HELPER_BYTES == 271931
+  assert len(data) == tool_bundle.HELPER_BYTES == 319097
   assert hashlib.sha256(data).hexdigest() == tool_bundle.HELPER_SHA256 == DIGEST
   info = json.loads((ROOT / 'helper_info.json').read_text())
-  assert info['source_commit'] == tool_bundle.HELPER_SOURCE_COMMIT == '31eda9f70c6189825e812d329edab09614f335bc'
+  assert info['source_commit'] == tool_bundle.HELPER_SOURCE_COMMIT == '9552042e9f22d84e9e2e994490482b9a87902c0e'
   assert info['upstream_commit'] == tool_bundle.SOURCE_COMMIT == '65b656e4f0b3a85bcf28e30702d0311abfb798d9'
-  assert info['fpga_part'] == 'xa7s50csga324-1Q' and info['relay_level'] == 1
+  assert info['fpga_part'] == 'xa7s50csga324-1Q' and info['relay_level'] == 0
   assert info['flash'] == 'MT25QL128' and info['host_jtag_hz'] == 1000000
   assert info['flash_program_width'] == 1 and info['application_boot_width'] == 4
-  assert not info['hardware_programming_tested'] and not info['flexray_forwarding']
-  assert len(info['inputs_sha256']) == 12
+  assert not info['hardware_programming_tested'] and info['flexray_forwarding']
+  assert not info['frame_modification'] and not info['logging'] and not info['can_protocol_transmit_or_ack']
+  assert info['can_tx_level'] == info['can_standby_level'] == 1
+  assert info['board_clock_hz'] == 12000000 and info['forwarding_clock_hz'] == 80000000
+  assert not info['physical_can_noninterference_measured']
+  assert len(info['inputs_sha256']) == 16
   for rel, expected in info['inputs_sha256'].items():
     path = Path(rel)
     assert not path.is_absolute() and '..' not in path.parts
@@ -68,13 +72,13 @@ def test_tool_metadata_keeps_helper_source_separate_and_build2_unchanged():
   assert metadata['patches'][0]['sha256'] == tool_bundle.TOOL_PATCH_SHA256
   assert metadata['helper']['source_commit'] == tool_bundle.HELPER_SOURCE_COMMIT
   assert metadata['helper']['source_modified'] and not metadata['helper']['hardware_tested']
-  assert metadata['files'][NAME] == {'bytes': 271931, 'sha256': DIGEST}
+  assert metadata['files'][NAME] == {'bytes': 319097, 'sha256': DIGEST}
   _, release, profile = worker.load_release()
-  assert profile.bridge.name == NAME and profile.bridge_bytes == 271931 and profile.frequency == 1000000
+  assert profile.bridge.name == NAME and profile.bridge_bytes == 319097 and profile.frequency == 1000000
   assert release['firmware_version'] == '2.0.0' and release['build_id'] == 2
   assert release['boot_interface'] == 'SPIx4' and release['image_bytes'] == 1541500
   with pytest.raises(ValueError, match='length'):
-    programmer.validate_profile(replace(profile, bridge_bytes=271932), release)
+    programmer.validate_profile(replace(profile, bridge_bytes=319098), release)
 
 
 def test_tool_rebuild_copies_only_the_pinned_board_helper_and_sources(tmp_path):
@@ -91,3 +95,27 @@ def test_rebuild_refuses_corrupt_helper_instead_of_using_an_upstream_fallback(tm
   with pytest.raises(ValueError, match='integrity'):
     recipe().copy_helper(inputs, output)
   assert not list(output.iterdir())
+
+
+def test_relay1_is_retained_but_missing_active_repeater_never_falls_back(tmp_path):
+  legacy = ROOT / 'spiOverJtag_xa7s50csga324_relay1_v1.bit'
+  assert legacy.stat().st_size == 271931
+  assert hashlib.sha256(legacy.read_bytes()).hexdigest() == '70990acdfbc1cb1f692b59e31032ef2ede515e85229d4d16d2b7e4632478c9ab'
+  legacy_info = json.loads((ROOT / 'helper_info-relay1.json').read_text())
+  assert legacy_info['helper_revision'] == 'relay1-v1' and legacy_info['relay_level'] == 1
+  for rel, expected in legacy_info['inputs_sha256'].items():
+    assert hashlib.sha256((ROOT / 'helper_source' / rel).read_bytes()).hexdigest() == expected
+  _, _, profile = worker.load_release()
+  assert profile.bridge.name == NAME and profile.bridge != legacy
+  with pytest.raises(FileNotFoundError):
+    worker.load_release(profiles={profile.name: replace(profile, bridge=tmp_path / NAME)})
+
+
+@pytest.mark.parametrize('same_size', [False, True])
+def test_corrupt_active_helper_is_rejected_even_with_valid_legacy_present(tmp_path, same_size):
+  _, _, profile = worker.load_release()
+  damaged = tmp_path / NAME
+  data = profile.bridge.read_bytes()
+  damaged.write_bytes(bytes([data[0] ^ 1]) + data[1:] if same_size else data[:-1])
+  with pytest.raises(ValueError):
+    worker.load_release(profiles={profile.name: replace(profile, bridge=damaged)})

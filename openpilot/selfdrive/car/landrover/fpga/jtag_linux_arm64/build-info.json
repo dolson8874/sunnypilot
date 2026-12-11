@@ -33,6 +33,10 @@
     "spiOverJtag_xa7s50csga324_relay1_v1.bit": {
       "bytes": 271931,
       "sha256": "70990acdfbc1cb1f692b59e31032ef2ede515e85229d4d16d2b7e4632478c9ab"
+    },
+    "spiOverJtag_xa7s50csga324_relay0_repeater_v1.bit": {
+      "bytes": 319097,
+      "sha256": "af30bb157318a69effa7dfc5217b2e93ef402a302bc99fc05d3e909e0def089d"
     }
   },
   "target_executed": false,
@@ -167,20 +171,38 @@
     }
   },
   "helper": {
-    "revision": "relay1-v1",
-    "source_commit": "31eda9f70c6189825e812d329edab09614f335bc",
+    "revision": "relay0-repeater-v1",
+    "source_commit": "9552042e9f22d84e9e2e994490482b9a87902c0e",
     "upstream_commit": "65b656e4f0b3a85bcf28e30702d0311abfb798d9",
     "source_modified": true,
     "info": "helper_info.json",
     "inputs": "helper_source/",
     "loaded_into": "FPGA SRAM; not the flash boot image",
-    "hardware_tested": false
+    "hardware_tested": false,
+    "relay_level": 0,
+    "flexray_forwarding": true,
+    "can_protocol_transmit_or_ack": false
   },
   "patches": [
     {
       "file": "patches/require-v2-helper-reuse.patch",
       "sha256": "be1ed85d78bf068086d4ab7aea41bf11aa60742a2e0b8178b7e4214565b07369",
       "purpose": "Reject skip-load reuse before flash access unless SpiOverJtag v2 is present"
+    }
+  ],
+  "retained_helpers": [
+    {
+      "revision": "relay1-v1",
+      "source_commit": "31eda9f70c6189825e812d329edab09614f335bc",
+      "upstream_commit": "65b656e4f0b3a85bcf28e30702d0311abfb798d9",
+      "source_modified": true,
+      "info": "helper_info-relay1.json",
+      "inputs": "helper_source/",
+      "loaded_into": "FPGA SRAM; not the flash boot image",
+      "hardware_tested": false,
+      "file": "spiOverJtag_xa7s50csga324_relay1_v1.bit",
+      "active": false,
+      "automatic_fallback": false
     }
   ]
 }

@@ -130,6 +130,6 @@ if __name__ == '__main__':
   parser.add_argument('--output', required=True, type=Path)
   parser.add_argument('--sources', type=Path, default=Path(__file__).with_name('sources.tar.xz'))
   parser.add_argument('--helper-dir', type=Path, default=Path(__file__).parent,
-                      help='Pinned relay1 helper, metadata and helper_source directory')
+                      help='Pinned active helper, metadata and helper_source directory')
   args = parser.parse_args()
   build(args.cross_root, args.work_dir, args.output, args.sources, args.helper_dir)
