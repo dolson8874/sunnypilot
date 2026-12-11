@@ -1726,3 +1726,51 @@ msgstr "상세"
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Onroad confirmation pending"
 msgstr "온로드 확인 대기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB not checked"
+msgstr "USB 확인 전"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update complete"
+msgstr "업데이트 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update successful"
+msgstr "업데이트 성공"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update failed"
+msgstr "업데이트 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Ready to reboot"
+msgstr "재부팅 준비"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Image written and verified"
+msgstr "기록·검증됨"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Switch onroad to confirm the running firmware."
+msgstr "온로드에서 실행 버전 확인 대기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Running firmware matches the installed release."
+msgstr "실행 버전이 설치 버전과 일치합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Firmware confirmed"
+msgstr "실행 버전 확인됨"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Confirmation pending"
+msgstr "실행 확인 대기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Confirmation failed"
+msgstr "실행 확인 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Offroad - Keep power and USB connected until finished."
+msgstr "오프로드 · 완료까지 전원과 USB 연결을 유지하세요."

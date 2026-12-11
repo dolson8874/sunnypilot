@@ -103,12 +103,12 @@ def test_program_requires_confirmation_offroad_and_configuration(panel, monkeypa
 
 
 @pytest.mark.parametrize('phase,label', [('verifying', 'Verifying'), ('rebooting', 'Rebooting FPGA'),
-                                        ('checking_boot', 'Checking boot response'), ('complete', 'Complete'),
+                                        ('checking_boot', 'Checking boot response'), ('complete', 'Update successful'),
                                         ('recovery_required', 'Recovery required')])
 def test_verify_boot_and_failure_have_distinct_visible_stages(panel, phase, label):
   view, _, popen, _ = panel
   view.status = {'phase': phase, 'elapsed': 12., 'percent': 40.}
-  assert label in view.details() and '40.0%' in view.details() and '12 s' in view.details()
+  assert label in view.details() and '40.0%' in view.details() and 'Elapsed' not in view.details() and '12 s' not in view.details()
   if phase != 'complete':
     assert 'Complete' not in view.details()
   popen.assert_not_called()
@@ -300,7 +300,7 @@ def test_current_connection_is_separate_from_previous_failure_and_text_is_larger
   text = view.details()
   assert text.startswith('FPGA USB connected.')
   assert 'Last operation: Failed' in text and 'old failure' in text
-  assert view.stage_label() == 'Last operation: Failed · Checking FPGA'
+  assert view.stage_label() == 'Last operation: Failed - Checking FPGA'
   assert view.progress_value() is None and view.action_text() == 'Retry'
 
 
@@ -331,7 +331,7 @@ def test_detail_help_is_read_only_escaped_and_separate_from_start(panel, monkeyp
 def test_verified_reboot_failure_is_not_labeled_as_unverified_flash(panel):
   view, _, popen, _ = panel
   view.status = {'phase': 'recovery_required', 'image_verified': True, 'failed_phase': 'rebooting', 'elapsed': 10.}
-  assert 'Verified; reboot required' in view.summary()
+  assert 'Image written and verified' in view.summary() and view.progress_text() == 'Update failed'
   assert 'unverified' not in view.summary()
   popen.assert_not_called()
 
@@ -437,7 +437,7 @@ def test_percent_from_a_previous_substage_is_not_reused_for_new_phases(panel, ph
   view.status['phase'] = phase
   assert view.progress_value() is None and '%' not in view.progress_text()
   if phase == 'awaiting_onroad':
-    assert view.progress_text() == 'Verified' and 'onroad' in view.footer_text()
+    assert view.progress_text() == 'Update complete' and 'onroad' in view.footer_text()
     assert 'identity confirmed' not in view.footer_text()
 
 
@@ -556,7 +556,7 @@ def test_confirmation_shows_description_and_lsusb_address_without_topology_or_se
   monkeypatch.setattr(fpga, 'MaintenanceConfirmDialog', lambda label, callback: labels.append(label) or object())
   monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
   view.confirm_selected('program')
-  assert labels == ['003:002 · Xilinx Flexray Gateway Board']
+  assert labels == ['003:002 - Xilinx Flexray Gateway Board']
   assert '3-1' not in labels[0] and device.serial not in labels[0]
   popen.assert_not_called()
 
@@ -570,7 +570,7 @@ def test_same_description_on_two_boards_selects_by_address_then_preserves_worker
   monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
   view.confirm_selected = Mock()
   view.confirm('program'); finish_scan(view)
-  assert view.dialog.options == ['003:002 · Xilinx Flexray Gateway Board', '003:003 · Xilinx Flexray Gateway Board']
+  assert view.dialog.options == ['003:002 - Xilinx Flexray Gateway Board', '003:003 - Xilinx Flexray Gateway Board']
   view.dialog.selection = view.dialog.options[1]
   view.dialog._callback(DialogResult.CONFIRM)
   assert view.device is second and view.port == '3-2'
@@ -579,7 +579,7 @@ def test_same_description_on_two_boards_selects_by_address_then_preserves_worker
 
 
 def test_unknown_description_falls_back_without_guessing_board_name_or_showing_topology():
-  assert fpga.device_label(programmer.Device('3-1', 'synthetic-private', 3, 2)) == '003:002 · FTDI USB (0403:6011)'
+  assert fpga.device_label(programmer.Device('3-1', 'synthetic-private', 3, 2)) == '003:002 - FTDI USB (0403:6011)'
 
 
 def test_device_description_in_rich_confirmation_is_escaped(panel, monkeypatch):
@@ -589,3 +589,65 @@ def test_device_description_in_rich_confirmation_is_escaped(panel, monkeypatch):
   monkeypatch.setattr(fpga.MaintenanceConfirmDialog, 'set_text', lambda self, text: captured.append(text))
   fpga.MaintenanceConfirmDialog(fpga.device_label(device), lambda result: None)
   assert '&lt;board&gt; &amp; test' in captured[0] and '<board>' not in captured[0]
+
+
+@pytest.mark.parametrize('width', [1100, 1560, 2100])
+def test_usb_status_shares_the_version_row_without_overlap_or_elapsed_row(panel, monkeypatch, width):
+  view, _, _, _ = panel
+  monkeypatch.setattr(fpga, 'measure_text_cached', lambda font, text, size: rl.Vector2(len(text) * 22, size))
+  monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, *args: [text])
+  monkeypatch.setattr(view, 'firmware_values', lambda: ('255.255.255 / build 4294967295', '255.255.255 / build 4294967295'))
+  view.status = {'phase': 'programming', 'substage': 'writing', 'percent': 25, 'elapsed': 12345}
+  layout = view.content_layout(rl.Rectangle(550, 25, width, 900))
+  versions, usb = layout['versions'], layout['usb']
+  assert versions.y == usb.y and versions.x + versions.width + 32 <= usb.x + .01
+  assert usb.x + usb.width <= 550 + width
+  assert len(layout['version_lines']) == 2
+  assert 'elapsed' not in layout and not hasattr(view, 'elapsed_text')
+  assert layout['stage'].y == versions.y + versions.height + 20
+
+
+def test_elapsed_is_absent_from_main_and_details_but_receipt_is_unchanged(panel):
+  view, _, _, _ = panel
+  view.status = {'phase': 'programming', 'substage': 'writing', 'percent': 42.3, 'elapsed': 9876.5}
+  assert 'Elapsed' not in view.summary() + view.details()
+  assert '9876' not in view.summary() + view.details()
+  assert view.status['elapsed'] == 9876.5
+
+
+def test_connection_is_unknown_before_a_fresh_check_and_after_reopening(panel):
+  view, _, _, _ = panel
+  assert view.connection_text() == 'USB not checked'
+  view._usb_checked = True
+  view.usb_message = 'FPGA USB connected.'
+  assert view.connection_text() == 'USB connected'
+  view.hide_event(); view.show_event()
+  assert view.connection_text() == 'USB not checked'
+
+
+@pytest.mark.parametrize('phase,label', [
+  ('awaiting_onroad', 'Update complete'), ('complete', 'Update successful'),
+  ('boot_unconfirmed', 'Confirmation pending'), ('boot_mismatch', 'Confirmation failed'),
+  ('failed', 'Update failed'), ('recovery_required', 'Update failed'),
+])
+def test_completion_copy_distinguishes_finished_work_from_confirmed_running_firmware(panel, phase, label):
+  view, _, _, _ = panel
+  view.status = {'phase': phase, 'image_verified': True, 'boot_verified': phase == 'complete',
+                 'substage': 'writing', 'percent': 100}
+  assert view.progress_text() == label and view.progress_value() is None
+  if phase == 'awaiting_onroad':
+    assert 'onroad' in view.footer_text() and not view.status['boot_verified']
+    assert 'matches' not in view.footer_text()
+  elif phase == 'complete':
+    assert 'matches the installed release' in view.footer_text()
+  elif phase in ('failed', 'recovery_required'):
+    assert 'Update complete' not in view.progress_text() and 'Update successful' not in view.progress_text()
+
+
+def test_substage_hundred_percent_is_not_update_complete_before_the_boot_request(panel):
+  view, _, _, _ = panel
+  for phase, substage in [('programming', 'writing'), ('programming', 'tool_verify'), ('verifying', 'readback')]:
+    view.status = {'phase': phase, 'substage': substage, 'percent': 100}
+    assert view.progress_text() == '100.0%'
+  view.status = {'phase': 'rebooting', 'image_verified': True}
+  assert view.progress_text() == 'Checking...'

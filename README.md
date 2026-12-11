@@ -273,7 +273,11 @@ behavior and resource use remain unverified after these changes.
 The explicitly confirmed operation follows **Program → Verify → full flash readback → FPGA
 reboot → fresh expected firmware identity → Complete**. The Land Rover page
 shows versions and a single **Start update** action, expanding in place for
-connection, elapsed time, stage and a centered progress-bar percentage. There is
+USB state beside the versions, the current stage and a centered progress-bar
+percentage. Elapsed time is kept in diagnostic receipts rather than displayed.
+**Update complete** means programming, verification and the reboot command
+finished; running-firmware confirmation remains pending until onroad.
+**Update successful** is shown after the expected firmware identity is received. There is
 no separate update page or recovery-tools menu. On failure, **Retry** reruns the
 full update, including programming and independent verification; it can rewrite
 the flash even if only the previous boot failed. Internal guarded verify/reboot
