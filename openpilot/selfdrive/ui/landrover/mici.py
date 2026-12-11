@@ -49,6 +49,8 @@ class FlexraySettingsMici(NavScroller):
                                  description=tr("Keep recording sources 4 and 6. Takes effect when capture next starts."))
     self._status.set_enabled(lambda: ui_state.params.get_bool("FlexrayLoggingEnabled"))
     self._skip5.set_enabled(lambda: ui_state.is_offroad() and ui_state.params.get_bool("FlexrayLoggingEnabled"))
+    for item in (self._record, self._status, self._skip5):
+      item.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
     self._scroller.add_widgets([self._record, self._status, self._skip5])
 
   def _update_state(self):
@@ -76,6 +78,7 @@ class LandRoverSettingsMici(NavScroller):
     if FEATURES.flexray:
       self._flexray_page = FlexraySettingsMici()
       self._recording_button = BigButton(tr("Data recording"))
+      self._recording_button.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self._recording_button.set_click_callback(lambda: gui_app.push_widget(self._flexray_page))
       self._scroller.add_widgets([self._recording_button])
     self._fpga_support = None

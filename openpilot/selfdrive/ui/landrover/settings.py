@@ -122,6 +122,8 @@ class LandRoverLayout(Widget):
       )
       rows = [self._record_flexray_toggle, self._show_flexray_status_toggle, self._skip_flexray_source5_toggle]
       self._bindings.extend(zip(("FlexrayLoggingEnabled", "FlexrayShowStatus", "FlexraySkipSource5Recording"), rows, strict=True))
+      for row in rows:
+        row.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self.items.extend(rows)
     if FEATURES.recording:
       from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode, RecordingState

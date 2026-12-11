@@ -316,16 +316,46 @@ def test_primary_status_uses_short_reason_not_raw_bars_and_keeps_recovery_visibl
   popen.assert_not_called()
 
 
-def test_detail_help_is_read_only_escaped_and_separate_from_start(panel, monkeypatch):
+def test_detail_help_is_read_only_plain_text_and_separate_from_start(panel, monkeypatch):
   view, _, popen, _ = panel
   view.status = {'phase': 'failed', 'error': '<untrusted tool output>'}
-  captured = {}
-  monkeypatch.setattr(fpga.gui_app, 'push_widget', lambda item: None)
-  monkeypatch.setattr(fpga, 'ConfirmDialog', lambda text, *a, **kw: captured.update(text=text, options=kw))
+  pushed = Mock()
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', pushed)
   view.show_details()
-  assert '&lt;untrusted tool output&gt;' in captured['text']
-  assert 'Micro USB' in captured['text'] and captured['options']['cancel_text'] == ''
+  dialog = pushed.call_args.args[0]
+  assert isinstance(dialog, fpga.FpgaDetailsDialog)
+  assert '<untrusted tool output>' in dict(dialog.rows)['Result / cause']
+  assert 'Micro USB' in dict(dialog.rows)['Connection']
+  assert dialog._cancel_text == '' and not dialog._rich
   popen.assert_not_called()
+
+
+def test_detail_summary_bounds_original_errors_and_omits_raw_json(panel):
+  view, _, popen, _ = panel
+  error = 'FIRST_ERROR ' + 'repeat ' * 10000 + ' FINAL_ERROR'
+  view.status = {'phase': 'failed', 'failed_phase': 'programming', 'error': error,
+                 'usb_kernel': {'raw': 'large kernel log'}, 'usb_evidence': {'raw': 'raw USB JSON'}}
+  rows = view.detail_rows()
+  summary = dict(rows)['Result / cause']
+  assert len(summary) <= 240 and 'FIRST_ERROR' in summary and 'FINAL_ERROR' in summary
+  assert 'large kernel log' not in str(rows) and 'raw USB JSON' not in str(rows)
+  assert view.status['error'] == error
+  popen.assert_not_called()
+
+
+def test_detail_dialog_fits_c3_and_uses_left_aligned_rows(panel, monkeypatch):
+  view, _, _, _ = panel
+  monkeypatch.setattr(fpga, 'measure_text_cached', lambda font, text, size: SimpleNamespace(x=len(text) * size / 2))
+  monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, size, width: [text] * 8)
+  dialog = fpga.FpgaDetailsDialog(view.detail_rows())
+  layout = dialog.content_layout(rl.Rectangle(0, 0, 2160, 1080))
+  assert len(layout['rows']) == 5
+  for _, label, value, lines in layout['rows']:
+    assert label.x < value.x and len(lines) <= 2
+    assert value.y + 108 <= layout['button'].y
+    assert value.x + value.width <= 2100
+  assert layout['button'].y + layout['button'].height <= 1045
+
 
 
 def test_verified_reboot_failure_is_not_labeled_as_unverified_flash(panel):
@@ -651,3 +681,12 @@ def test_substage_hundred_percent_is_not_update_complete_before_the_boot_request
     assert view.progress_text() == '100.0%'
   view.status = {'phase': 'rebooting', 'image_verified': True}
   assert view.progress_text() == 'Checking...'
+
+
+@pytest.mark.parametrize('age, expected', [(None, 'Previous session'), (12., '12 s ago')])
+def test_compact_firmware_details_preserve_observation_age(panel, monkeypatch, age, expected):
+  view, state, _, _ = panel
+  state.defender_fpga = SimpleNamespace(view=SimpleNamespace(enabled=True, current='observed', target='target',
+                                                            age=age, historical=True))
+  monkeypatch.setattr(fpga, 'version_text', lambda identity: identity)
+  assert 'Last drive observation: observed (' + expected + ')' in dict(view.detail_rows())['Firmware']

@@ -1774,3 +1774,39 @@ msgstr "실행 확인 실패"
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Offroad - Keep power and USB connected until finished."
 msgstr "오프로드 · 완료까지 전원과 USB 연결을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Full diagnostics remain in the local update logs."
+msgstr "진단 기록은 업데이트 로그에 보존됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "No recorded operation"
+msgstr "저장된 작업 없음"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "The connected board has not been verified. Confirm the running firmware onroad."
+msgstr "연결 보드 미확인 · 온로드에서 실행 버전을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Firmware"
+msgstr "펌웨어"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB connection"
+msgstr "USB 연결"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Operation record"
+msgstr "작업 기록"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Result / cause"
+msgstr "결과·원인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Connection"
+msgstr "연결 방법"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB2 -> USB-C to USB-A adapter -> Micro USB (5-pin) data cable. Keep power and USB connected."
+msgstr "USB2 → USB-C/A 어댑터 → Micro USB 5핀 데이터 케이블. 전원·USB 연결을 유지하세요."

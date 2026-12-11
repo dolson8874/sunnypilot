@@ -15,7 +15,7 @@ from openpilot.selfdrive.car.landrover.fpga.maintenance import ACTIVE_PHASES, ST
 from openpilot.selfdrive.car.landrover.fpga.programmer import devices, usb_present, wait_for_devices
 from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, defender_selected, readiness, programming_configured
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.ui.landrover.fpga_notice import firmware_details, version_text
+from openpilot.selfdrive.ui.landrover.fpga_notice import version_text
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget, DialogResult
@@ -62,6 +62,47 @@ class MaintenanceConfirmDialog(ConfirmDialog):
       self._confirm_button_callback()
     elif rl.is_key_pressed(rl.KeyboardKey.KEY_ESCAPE):
       self._cancel_button_callback()
+
+
+class FpgaDetailsDialog(ConfirmDialog):
+  """Brand-only, one-screen summary; original diagnostics stay in the receipt."""
+  def __init__(self, rows):
+    super().__init__('', tr('OK'), cancel_text='')
+    self.rows = rows
+
+  def content_layout(self, rect):
+    box = rl.Rectangle(rect.x + 60, rect.y + 35, rect.width - 120, rect.height - 70)
+    x, width = box.x + 36, box.width - 72
+    font = gui_app.font(FontWeight.NORMAL)
+    label_width = min(width * .28, max(measure_text_cached(font, title, 40).x for title, _ in self.rows) + 28)
+    row_height = (box.height - 256) / len(self.rows)
+    rows = []
+    for i, (title, text) in enumerate(self.rows):
+      y = box.y + 116 + i * row_height
+      label = rl.Rectangle(x, y, label_width, 56)
+      value = rl.Rectangle(x + label_width + 24, y, width - label_width - 24, row_height - 12)
+      lines = [line for part in text.splitlines() for line in wrap_text(font, part, 46, max(1, int(value.width)))]
+      # Keep the beginning and final cause visible without dumping tool bars/JSON.
+      if len(lines) > 2:
+        lines = [lines[0] + ' ...', '... ' + lines[-1]]
+      rows.append((title, label, value, lines))
+    return {'box': box, 'rows': rows, 'button': rl.Rectangle(x + width - 360, box.y + box.height - 112, 360, 84),
+            'note': rl.Rectangle(x, box.y + box.height - 112, width - 392, 84)}
+
+  def _render(self, rect):
+    layout = self.content_layout(rect)
+    box = layout['box']
+    rl.draw_rectangle_rounded(box, .03, 10, rl.Color(27, 27, 27, 255))
+    gui_label(rl.Rectangle(box.x + 36, box.y + 22, box.width - 72, 70), tr('FPGA Firmware Update'), 54,
+              font_weight=FontWeight.BOLD)
+    for title, label, value, lines in layout['rows']:
+      gui_label(label, title, 40, color=rl.Color(175, 185, 200, 255))
+      for i, line in enumerate(lines):
+        gui_label(rl.Rectangle(value.x, value.y + i * 54, value.width, 54), line, 46)
+    gui_label(layout['note'], tr('Full diagnostics remain in the local update logs.'), 34)
+    self._confirm_button.render(layout['button'])
+    if rl.is_key_pressed(rl.KeyboardKey.KEY_ENTER) or rl.is_key_pressed(rl.KeyboardKey.KEY_ESCAPE):
+      self._confirm_button_callback()
 
 
 STAGES = {'loading_helper': 'Loading flash helper', 'erasing': 'Erasing flash', 'writing': 'Writing flash',
@@ -243,10 +284,47 @@ class FpgaUpdateCard(Widget):
   def summary(self):
     return '\n'.join((self.connection_text(), self.stage_label(), self.footer_text()))
 
-  def show_details(self):
+  def detail_rows(self):
     view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
-    text = firmware_details(view) + '\n\n' + self.details() + '\n\n' + connection_help()
-    gui_app.push_widget(ConfirmDialog(escape(text).replace('\n', '<br>'), tr('OK'), cancel_text='', rich=True))
+    current, target = self.firmware_values()
+    origin = 'Last drive observation' if view is not None and getattr(view, 'historical', False) else 'Received firmware'
+    age = getattr(view, 'age', None)
+    if view is not None and getattr(view, 'current', None) is not None:
+      current += ' (' + (tr('{} s ago').format(int(age)) if type(age) in (int, float) and math.isfinite(age) and age >= 0
+                        else tr('Previous session')) + ')'
+    firmware = tr(origin) + ': ' + current + '\n' + tr('Bundled firmware: {}').format(target)
+    usb = self.connection_text()
+    if self.device is not None and self._usb_checked and self.usb_message == 'FPGA USB connected.':
+      usb += '\n' + device_label(self.device)
+    phase = self.status.get('phase', 'idle')
+    record = self.stage_label() if phase != 'idle' else tr('No recorded operation')
+    reported_at = self.status.get('reported_at')
+    if type(reported_at) in (int, float) and math.isfinite(reported_at) and reported_at > 0:
+      try:
+        record += '\n' + time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(reported_at))
+      except (OverflowError, OSError, ValueError):
+        pass
+    error = str(self.status.get('error') or '')
+    if error:
+      # Bound work before wrapping; receipts retain the unmodified first/final errors.
+      if len(error) > 6144:
+        error = error[:3072] + ' ... ' + error[-3072:]
+      error = ' '.join(error.split())
+      result = error if len(error) <= 240 else error[:115] + ' ... ' + error[-115:]
+      reason = self.failure_summary()
+      if reason and reason != tr('The update failed. Open details for the recorded cause.'):
+        result = reason + '\n' + result
+    elif phase == 'idle':
+      result = tr('The connected board has not been verified. Confirm the running firmware onroad.')
+    else:
+      result = self.status_guidance()
+    return [(tr('Firmware'), firmware), (tr('USB connection'), usb), (tr('Operation record'), record),
+            (tr('Result / cause'), result), (tr('Connection'), tr(
+              'USB2 -> USB-C to USB-A adapter -> Micro USB (5-pin) data cable. Keep power and USB connected.'))]
+
+  def show_details(self):
+    # Opening information must never enumerate USB, load a helper or start a worker.
+    gui_app.push_widget(FpgaDetailsDialog(self.detail_rows()))
 
   def available(self):
     return selected(self.params) and self.scan is None and not self.busy()

@@ -2,12 +2,15 @@
 import time
 import pyray as rl
 
+from opendbc.car.landrover.values import CAR
+
 from openpilot.cereal import log
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.alert_renderer import ALERT_HEIGHTS
 from openpilot.selfdrive.ui.onroad.driver_state import BTN_SIZE
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.landrover.steering import selected_platform
 from openpilot.system.flexray_logd.status import display_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight, font_fallback
 from openpilot.system.ui.lib.multilang import tr, tr_noop
@@ -59,7 +62,8 @@ class FlexrayStatusRenderer(Widget):
     self._font = gui_app.font(FontWeight.MEDIUM)
 
   def _render(self, rect):
-    if not ui_state.flexray_show_status or ui_state.sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.full:
+    if (selected_platform(ui_state) != CAR.LANDROVER_DEFENDER_2023 or not ui_state.flexray_show_status
+        or ui_state.sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.full):
       return
     font = font_fallback(self._font)
     sm = ui_state.sm

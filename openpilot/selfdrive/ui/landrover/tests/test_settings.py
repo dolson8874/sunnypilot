@@ -264,3 +264,22 @@ def test_fpga_focus_uses_final_row_heights_once_without_resetting_user_scroll(pa
   assert not view._fpga_focus_pending
   view._render(rl.Rectangle(550, 25, 1560, 500))
   offset.assert_called_once_with(-201)
+
+
+@pytest.mark.parametrize('platform', [CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017, 'OTHER_CAR', None])
+def test_flexray_menu_is_visible_only_for_supported_defender(panel, platform):
+  view, state = panel
+  state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+  if FEATURES.flexray:
+    for item in (view._record_flexray_toggle, view._show_flexray_status_toggle, view._skip_flexray_source5_toggle):
+      assert item.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+
+
+@pytest.mark.parametrize('platform', [CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017, 'OTHER_CAR'])
+def test_compact_flexray_menu_is_visible_only_for_supported_defender(compact, platform):
+  view, state, _ = compact
+  state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+  if FEATURES.flexray:
+    assert view._recording_button.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+    for item in (view._flexray_page._record, view._flexray_page._status, view._flexray_page._skip5):
+      assert item.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
