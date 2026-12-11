@@ -10,6 +10,7 @@ import time
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, boot_id, read_status, write_json
+from openpilot.selfdrive.car.landrover.fpga.confirmation import PENDING_PHASES, confirm_pending
 from openpilot.selfdrive.car.landrover.fpga.update_policy import UpdatePolicy, FRESH_SECONDS, classify
 from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, TRUSTED_IMAGE_SHA256, load_release, defender_selected
 from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity, decode_firmware
@@ -36,6 +37,7 @@ class NoticeView:
   cycle: int = 0
   error: str = ''
   check_state: str = 'idle'
+  update_phase: str = ''
 
 
 class IdentityReceiver:
@@ -48,6 +50,7 @@ class IdentityReceiver:
     self.events = deque(maxlen=16)
     self.dropped = 0
     self.pending_save = None
+    self.pending_confirmation = None
     self.saved = None
     self.receipt = {}
     self.manifest_hash = ''
@@ -66,6 +69,10 @@ class IdentityReceiver:
       self.events.clear()
     return events
 
+  def confirm(self, onroad_since, observation=None):
+    with self.lock:
+      self.pending_confirmation = (onroad_since, observation)
+
   def stop(self):
     self.active = False
     self.stop_event.set()
@@ -73,11 +80,20 @@ class IdentityReceiver:
   def _flush(self):
     with self.lock:
       value, self.pending_save = self.pending_save, None
+      confirmation, self.pending_confirmation = self.pending_confirmation, None
     if value is not None:
       try:
         write_json(self.directory / 'identity-observation.json', value)
       except (OSError, ValueError):
         cloudlog.exception('Defender FPGA identity history could not be saved')
+    if confirmation is not None:
+      try:
+        since, observation = confirmation
+        confirm_pending(self.directory, self.manifest_hash, self.bus, boot_id(), time.monotonic(), since, observation)
+      except BlockingIOError:
+        pass  # A new explicit maintenance job owns the receipt.
+      except (OSError, ValueError, TypeError):
+        cloudlog.exception('Defender FPGA onroad confirmation could not be saved')
 
   def _run(self):
     sock = None
@@ -122,8 +138,8 @@ class IdentityReceiver:
           sock = None  # Reopen at the next drive; do not consume old offroad backlog.
         now = time.monotonic()
         if now-last_io >= 1.:
-          self.receipt = read_status(self.directory)
           self._flush()
+          self.receipt = read_status(self.directory)
           last_io = now
         self.stop_event.wait(.05 if observing else 1.)
     except Exception as error:
@@ -144,7 +160,8 @@ def verified_completion(receipt, manifest_hash, bus, boot, now):
       or type(receipt.get('diagnostic_bus')) is not int or receipt['diagnostic_bus'] != bus or receipt.get('boot_id') != boot
       or type(stamp) not in (int, float) or not math.isfinite(stamp) or not 0 <= stamp <= now):
     return None
-  return stamp
+  after = receipt.get('observation_after', stamp)
+  return after if type(after) in (int, float) and math.isfinite(after) and 0 <= after <= stamp else None
 
 
 class FirmwareMonitor:
@@ -162,6 +179,7 @@ class FirmwareMonitor:
     self.retry_delay = 1.
     self.check_until = None
     self.check_state = 'idle'
+    self.check_started = 0.
 
   def stop(self):
     if self.receiver is not None:
@@ -199,6 +217,7 @@ class FirmwareMonitor:
           self.check_state = 'interrupted'
       elif self.check_until is None:
         self.check_until, self.check_state = now + CHECK_SECONDS, 'checking'
+        self.check_started = now
       if self.receiver is None and now >= self.retry_at and (not onroad or self.check_state == 'checking'):
         self.receiver = self.receiver_factory(bus, self.directory)
       worker = self.receiver
@@ -206,6 +225,8 @@ class FirmwareMonitor:
         self.policy = UpdatePolicy(TARGET, bus, self.boot, worker.saved)
         self.restored = True
       self.policy.transition(onroad, now)
+      if onroad:
+        self.policy.started_at = max(self.policy.started_at, self.check_started)
       error = worker.error if worker is not None else ''
       if worker is not None:
         worker.until = self.check_until
@@ -225,6 +246,15 @@ class FirmwareMonitor:
       if onroad and self.check_state == 'checking' and now >= self.check_until:
         self.check_state = 'expired'
         cloudlog.info('Defender FPGA drive-start check timed out; firmware not confirmed')
+      update_phase = worker.receipt.get('phase', '') if worker is not None else ''
+      if update_phase == 'complete' and worker.receipt.get('verified_identity_at', 0.) < self.check_started:
+        update_phase = ''  # Do not repeat a previous drive's completion notice.
+      if onroad and update_phase in PENDING_PHASES and not error:
+        # Persist receipts on the existing I/O worker, never on the UI thread.
+        if self.check_state == 'complete' and self.policy.record is not None:
+          worker.confirm(self.check_started, (self.policy.record.identity, self.policy.record.stamp))
+        elif self.check_state == 'expired':
+          worker.confirm(self.check_started)
       if error:
         self.stop()
         self.retry_at = now + self.retry_delay
@@ -241,6 +271,7 @@ class FirmwareMonitor:
         onroad=onroad, onroad_due=bool(checked and onroad and self.policy.pending is not None and not self.policy.onroad_shown),
         offroad_due=bool(ready and self.policy.offroad_due()), cycle=self.policy.cycle, error=error,
         check_state=self.check_state,
+        update_phase=update_phase,
       )
       self._save()
     except Exception:

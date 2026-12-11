@@ -44,6 +44,13 @@ def firmware_details(view):
            tr('CAN bus: {}').format(view.bus), tr(STATE_LABELS[view.state])]
   if check is not None:
     lines.append(tr(check))
+  if view.update_phase in ('awaiting_onroad', 'boot_unconfirmed', 'boot_mismatch', 'complete'):
+    lines.append(tr({
+      'awaiting_onroad': 'Verified; switch to onroad for confirmation',
+      'boot_unconfirmed': 'Firmware reception not confirmed',
+      'boot_mismatch': 'Firmware identity mismatch',
+      'complete': 'FPGA firmware identity confirmed onroad.',
+    }[view.update_phase]))
   return '\n'.join(lines)
 
 
@@ -55,23 +62,31 @@ class OnroadFpgaNotice:
 
   def render(self, rect, monitor, *, allowed=True):
     view = monitor.view if monitor is not None else None
-    if view is None or not view.enabled or not view.onroad or view.state != 'recommended':
+    post_update = view is not None and view.update_phase in ('boot_unconfirmed', 'boot_mismatch', 'complete')
+    if view is None or not view.enabled or not view.onroad or (view.state != 'recommended' and not post_update):
       self.key, self.until = None, 0.
       return
     now = self.clock()
-    key = (view.bus, view.current, view.target, view.cycle)
-    if allowed and view.onroad_due and key != self.key:
+    key = (view.bus, view.current, view.target, view.cycle, view.update_phase)
+    if allowed and (view.onroad_due or post_update) and key != self.key:
       self.key, self.until = key, now + 8.
-      monitor.acknowledge('onroad')
+      if view.onroad_due:
+        monitor.acknowledge('onroad')
     if not allowed or key != self.key or now >= self.until:
       return
     bounds = rl.Rectangle(rect.x + rect.width - 964., rect.y + 24., 940., 184.)
     rl.draw_rectangle_rounded(bounds, .1, 8, rl.Color(30, 40, 55, 230))
+    title = {'complete': 'FPGA firmware identity confirmed onroad.',
+             'boot_unconfirmed': 'Firmware reception not confirmed', 'boot_mismatch': 'Firmware identity mismatch'}.get(
+               view.update_phase, 'FPGA firmware update available.')
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 12., bounds.width - 40., 54.),
-              tr('FPGA firmware update available.'), 42, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
+              tr(title), 42, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 70., bounds.width - 40., 48.),
-              tr('Drive-start check') + ': ' + f'{view.current.version} #{view.current.build_id} -> {view.target.version} #{view.target.build_id}', 36)
-    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 122., bounds.width - 40., 48.), tr(UPDATE_GUIDANCE), 36)
+              tr('Drive-start check') + ': ' + f'{version_text(view.current)} -> {version_text(view.target)}', 36)
+    hint = 'Check the board/CAN connection; retry confirmation on the next drive.' if view.update_phase == 'boot_unconfirmed' else UPDATE_GUIDANCE
+    if view.update_phase == 'complete':
+      hint = 'Reported firmware matches the bundled release.'
+    gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 122., bounds.width - 40., 48.), tr(hint), 36)
 
 
 class OffroadFpgaNotice(Widget):

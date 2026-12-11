@@ -41,6 +41,8 @@ PHASES = {
   'probing': 'Checking FPGA', 'programming': 'Programming', 'verifying': 'Verifying',
   'verified_reboot_required': 'Verified; reboot required', 'rebooting': 'Rebooting FPGA',
   'checking_boot': 'Checking boot response', 'complete': 'Complete', 'failed': 'Failed', 'recovery_required': 'Recovery required',
+  'awaiting_onroad': 'Verified; switch to onroad for confirmation',
+  'boot_unconfirmed': 'Firmware reception not confirmed', 'boot_mismatch': 'Firmware identity mismatch',
 }
 
 
@@ -76,13 +78,8 @@ class FpgaUpdatePanel(Widget):
     )
     self.items = [self._firmware,
       self._connection, self._status,
-      button_item_sp(lambda: tr('Select FPGA device'), lambda: self.port or tr('Select'), callback=self.choose_device, enabled=self.available),
-      button_item_sp(lambda: tr('Local preflight'), lambda: tr('Check'), callback=lambda: self.start('preflight'), enabled=self.available),
-      button_item_sp(lambda: tr('Program, verify and boot'), lambda: tr('Start'), callback=lambda: self.confirm('program'), enabled=self.can_program),
-      button_item_sp(lambda: tr('Verify and boot (no writing)'), lambda: tr('Start'), callback=lambda: self.confirm('verify'), enabled=self.can_program),
-      button_item_sp(lambda: tr('Reboot FPGA'), lambda: tr('Reboot'), callback=lambda: self.confirm('reboot'),
-                     enabled=lambda: self.can_program() and self.status.get('phase') in ('verified_reboot_required', 'recovery_required', 'failed')
-                                    and self.status.get('image_verified') is True),
+      button_item_sp(lambda: tr('Start FPGA update'), lambda: tr('Start'), callback=lambda: self.confirm('program'), enabled=self.can_program),
+      button_item_sp(lambda: tr('FPGA recovery tools'), lambda: tr('Open'), callback=self.recovery_tools, enabled=self.can_program),
       button_item_sp(lambda: tr('Back'), lambda: tr('Back'), callback=gui_app.pop_widget),
     ]
     self.scroller = Scroller(self.items, line_separator=True, spacing=0)
@@ -98,7 +95,8 @@ class FpgaUpdatePanel(Widget):
   def details(self):
     phase = tr(PHASES.get(self.status.get('phase'), 'Idle'))
     stage = self.status.get('substage')
-    labels = {'erasing': 'Erasing flash', 'writing': 'Writing flash', 'tool_verify': 'Programmer verify', 'readback': 'Reading flash'}
+    labels = {'erasing': 'Erasing flash', 'writing': 'Writing flash', 'tool_verify': 'Programmer verify', 'readback': 'Reading flash',
+              'files': 'Checking bundled files', 'maintenance': 'Checking maintenance conditions'}
     if stage in labels:
       phase += ': ' + tr(labels[stage])
     percent = self.status.get('percent')
@@ -117,8 +115,46 @@ class FpgaUpdatePanel(Widget):
     failed = self.status.get('failed_phase')
     if failed in PHASES:
       error = f'{tr("Failed stage")}: {tr(PHASES[failed])}\n{error}'
+      failed_stage = self.status.get('failed_substage')
+      if failed_stage in labels:
+        error = f'{tr(labels[failed_stage])}\n{error}'
     previous = tr('Last operation') if self.child is None or self.child.poll() is not None else tr('Current operation')
-    return f'{tr(self.usb_message)}\n{previous}: {phase}\n{tr("Elapsed")}: {elapsed:.0f} s\n{tr(readiness(self.params))}\n{error}'
+    guidance = self.status_guidance()
+    evidence = self.status.get('maintenance_evidence', {})
+    power = ('\n' + tr('Reported voltage: {} mV (informational)').format(evidence['voltage_mV'])
+             if isinstance(evidence, dict) and 'voltage_mV' in evidence else '')
+    return f'{tr(self.usb_message)}\n{previous}: {phase}\n{tr("Elapsed")}: {elapsed:.0f} s\n{guidance}{power}\n{error}'
+
+  def status_guidance(self):
+    phase = self.status.get('phase')
+    if phase == 'awaiting_onroad':
+      return tr('Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception.')
+    if phase == 'complete':
+      return tr('FPGA firmware identity confirmed onroad.')
+    if phase == 'boot_unconfirmed':
+      return tr('No fresh FPGA identity received. Check the board/CAN connection; retry confirmation on the next onroad transition.')
+    if phase == 'boot_mismatch':
+      return tr('FPGA firmware identity does not match the verified release. Check the board and retry from the Land Rover menu while offroad.')
+    if phase == 'ready':
+      return tr('Files and current maintenance conditions passed. Start update rechecks both before writing.')
+    if phase in ('preflight', 'waiting_for_usb', 'probing', 'programming', 'verifying', 'rebooting'):
+      return tr('Keep the vehicle in Park and maintain stable power until verification and reboot finish.')
+    if self.status.get('files_verified') and not self.status.get('maintenance_verified'):
+      return tr('Bundled files passed verification. Maintenance conditions did not pass; review the actual error before retrying.')
+    return tr(readiness(self.params))
+
+  def recovery_tools(self):
+    if not self.can_program():
+      return
+    options = {tr('Verify and boot (no writing)'): 'verify'}
+    if self.status.get('image_verified') is True and blocked():
+      options[tr('Reboot FPGA')] = 'reboot'
+    def choose(result):
+      if result == DialogResult.CONFIRM and self.dialog.selection in options:
+        self.confirm(options[self.dialog.selection])
+    self.dialog = MultiOptionDialog(tr('FPGA recovery tools'), list(options), '', callback=choose)
+    self.dialog.selection = next(iter(options))
+    gui_app.push_widget(self.dialog)
 
   def choose_device(self):
     self.begin_scan()
@@ -160,10 +196,8 @@ class FpgaUpdatePanel(Widget):
       gui_app.push_widget(alert_dialog(tr(self.usb_message)))
       return
     self.usb_message = 'FPGA USB connected.'
-    previous = self.device or self.last_device
-    matches = [d for d in found if previous is not None and d.identity == previous.identity]
-    if operation is not None and len(matches) == 1:
-      self.device = self.last_device = matches[0]
+    if operation is not None and len(found) == 1:
+      self.device = self.last_device = found[0]
       self.port = self.device.port
       self.confirm_selected(operation)
       return
@@ -174,7 +208,8 @@ class FpgaUpdatePanel(Widget):
         self.device = self.last_device = found[options.index(self.port)]
         if operation is not None:
           self.confirm_selected(operation)
-    # No current selection: even one detected board must be confirmable.
+    # A single board is shown in the following confirmation. Ambiguous
+    # inventories always require an explicit selection before confirmation.
     self.dialog = MultiOptionDialog(tr('Select FPGA device'), options, '', callback=choose)
     self.dialog.selection = self.port if self.port in options else options[0]
     gui_app.push_widget(self.dialog)

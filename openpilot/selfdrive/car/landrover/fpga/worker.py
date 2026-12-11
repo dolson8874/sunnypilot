@@ -75,7 +75,7 @@ def readiness(params) -> str:
     return 'The expected FPGA image SHA-256 must be configured.'
   if not BOARD_PROFILES:
     return 'The bundled C3 JTAG programmer, helper and board configuration are required.'
-  return 'Bundled files are prepared; C3 hardware validation is pending. Run the local preflight. Manual Offroad, Park and stable power are required.'
+  return 'Start update to check the files, selected device and maintenance conditions together. Manual Offroad, Park and stable power are required.'
 
 
 class Job:
@@ -106,7 +106,7 @@ class Job:
              'phase_elapsed': now - self.phase_at, 'boot_id': self.job_boot_id, 'stages': list(self.trace),
              'recovery_required': blocked(self.directory), 'updated_at': now, 'started_at': self.started, **self.meta, **fields}
     write_json(self.directory / 'status.json', value)
-    if phase in ('complete', 'failed', 'recovery_required'):
+    if phase in ('awaiting_onroad', 'complete', 'failed', 'recovery_required'):
       # A bounded local receipt survives UI restarts; every retry also gets a fresh status.
       write_json(self.directory / 'last-result.json', value)
     cloudlog.info('Defender FPGA: ' + json.dumps(value, sort_keys=True))
@@ -133,29 +133,39 @@ class Job:
   def _run(self, operation, port, device_token):
     if not defender_selected(self.params):
       raise ValueError('FPGA maintenance is limited to the selected Defender')
-    self.report('preflight', operation=operation)
+    self.report('preflight', operation=operation, substage='files')
     assets, manifest, profile = self.loader()
     digest = hashlib.sha256(assets[0]).hexdigest()
-    self.meta = {'manifest_sha256': digest, 'firmware_version': manifest['firmware_version'], 'build_id': manifest['build_id']}
-    if operation == 'preflight':
-      self.report('ready', operation=operation, devices=len(self.inventory()))
-      return
+    self.meta = {'manifest_sha256': digest, 'firmware_version': manifest['firmware_version'], 'build_id': manifest['build_id'],
+                 'files_verified': True, 'maintenance_verified': False}
     present = self.inventory()
     if not present:
       if usb_present():
         raise ValueError('FPGA USB detected, but its identity cannot be read. Check permissions and the data cable, then retry.')
       raise ValueError('FPGA USB is not connected. Connect the data cable to USB2 and retry.')
     selected = [d for d in present if d.port == port]
-    if len(selected) != 1:
-      raise ValueError('Select exactly one present FPGA USB device and retry.')
-    if selected[0].token != device_token:
-      raise ValueError('Selected FPGA USB changed. Reselect the device and retry.')
-    self.meta['device_identity'] = selected[0].identity
+    if operation != 'preflight':
+      if len(selected) != 1:
+        raise ValueError('Select exactly one present FPGA USB device and retry.')
+      if selected[0].token != device_token:
+        raise ValueError('Selected FPGA USB changed. Reselect the device and retry.')
+      self.meta['device_identity'] = selected[0].identity
+    self.report('preflight', substage='maintenance')
     guard = self.guard_factory(self.params, profile.diagnostic_bus)
     def check():
       if self.cancelled:
         raise RuntimeError('FPGA maintenance interrupted; reprogram from the beginning if writing started')
-      guard.check()
+      try:
+        guard.check()
+      except RuntimeError:
+        self.meta['maintenance_verified'] = False
+        raise
+      else:
+        self.meta['maintenance_verified'] = True
+      finally:
+        evidence = getattr(guard, 'last_evidence', None)
+        if evidence is not None:
+          self.meta['maintenance_evidence'] = evidence
     # Wait only for fresh evidence, never infer Park from a cached CarState.
     deadline = time.monotonic() + 4.
     while True:
@@ -166,6 +176,11 @@ class Job:
         if self.cancelled or time.monotonic() >= deadline:
           raise
         time.sleep(.05)
+    self.meta['maintenance_verified'] = True
+    if operation == 'preflight':
+      self.report('ready', operation=operation, devices=len(present),
+                  note='Files and current maintenance conditions passed. Start update rechecks both before writing.')
+      return
     if operation == 'reboot':
       # report(preflight) above intentionally does not supply boot authorization:
       # use the durable maintenance marker written after successful readback.
@@ -217,20 +232,16 @@ class Job:
         after = time.monotonic()
         programmer.progress = None
         programmer.reboot()
-        self.report('checking_boot', operation=operation)
-        expected = tuple(int(v) for v in manifest['firmware_version'].split('.'))
-        deadline = time.monotonic() + 15.
-        while time.monotonic() < deadline:
-          check()
-          if guard.boot_matches(after, expected, manifest['build_id']):
-            check()
-            (self.directory / 'maintenance.json').unlink()
-            sync_dir(self.directory)
-            self.report('complete', operation=operation, image_verified=True, boot_verified=True, diagnostic_bus=profile.diagnostic_bus,
-                        note='Manual Offroad remains selected; capture resumes on the next allowed onroad transition.')
-            return
-          time.sleep(.05)
-        raise RuntimeError('No fresh expected FPGA firmware identity after reboot')
+        # Do not change Panda power saving or safety settings to receive CAN
+        # offroad. Readback and reboot have finished; confirm identity only
+        # after the user explicitly returns to normal onroad operation.
+        self.meta.update(image_verified=True, boot_verified=False, diagnostic_bus=profile.diagnostic_bus,
+                         rebooted_at=after)
+        pending = {**self.meta, 'operation': operation, 'boot_id': self.job_boot_id, 'started_at': self.started}
+        write_json(self.directory / 'pending-boot.json', pending)
+        self.report('awaiting_onroad', note='Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception.')
+        (self.directory / 'maintenance.json').unlink()
+        sync_dir(self.directory)
 
 
 def main():

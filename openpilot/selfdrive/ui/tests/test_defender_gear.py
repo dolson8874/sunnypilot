@@ -15,7 +15,7 @@ START = 1_000_000_000
 
 
 @pytest.mark.parametrize('selector,compact', [('D', 'D'), ('S Auto', 'SA'), ('P', 'P'), ('R', 'R'), ('N', 'N')]
-                              + [(f'S{i}', str(i)) for i in range(1, 9)])
+                              + [(f'S{i}', f'S{i}') for i in range(1, 9)])
 def test_one_line_readout_preserves_selector_and_candidate(selector, compact):
   observation = GearObservation(4, START, selector, START + 100)
   assert gear.readout_text(observation, START + 100) == f'{compact} / 4'
@@ -95,7 +95,7 @@ def test_panel_uses_large_text_and_stays_inside_c3_bounds(monkeypatch, right_deb
   assert bounds.y + bounds.height + 12 <= status.y
   assert bounds.x + bounds.width <= rect.x + rect.width - (224 if right_debug else 0)
   assert bounds.y + bounds.height < rect.y + rect.height
-  assert [c.args[1] for c in text.call_args_list] == ['5 / 4']
+  assert [c.args[1] for c in text.call_args_list] == ['S5 / 4']
   assert all(c.args[3] == gear.FONT_SIZE for c in text.call_args_list)
 
 

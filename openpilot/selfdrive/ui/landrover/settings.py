@@ -6,7 +6,7 @@ from opendbc.car.landrover.values import CAR
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.landrover.features import FEATURES
-from openpilot.selfdrive.ui.landrover.steering import INDEPENDENT_PARAM, independent_item, selected_platform
+from openpilot.selfdrive.ui.landrover.steering import selected_platform
 from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                         lane_preference_label, save_lane_preference)
@@ -55,23 +55,12 @@ class LandRoverLayout(Widget):
     self._refresh_at = 0.
     self._bindings = []
     self.items = []
-    self._independent_lkas = independent_item()
-    self._bindings.append((INDEPENDENT_PARAM, self._independent_lkas))
-    self._rr2017_toggle = toggle_item(
-      lambda: tr("Range Rover Vogue 2017 MADS"),
-      description=lambda: tr("Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."),
-      initial_state=bool(self._params.get("RR2017Mads", return_default=True)),
-      callback=lambda enabled: self._params.put_bool("RR2017Mads", enabled, block=True),
-      enabled=ui_state.is_offroad,
-    )
-    self._rr2017_toggle.set_visible(rr2017_selected)
-    self._bindings.append(("RR2017Mads", self._rr2017_toggle))
     self._mads_guidance = ListItemSP(
       title=lambda: tr("MADS / UEM"), description=mads_settings_guidance, description_visible=True,
     )
     self._mads_guidance.set_visible(landrover_selected)
     self._mads_guidance.set_enabled(False)
-    self.items.extend([self._independent_lkas, self._rr2017_toggle, self._mads_guidance])
+    self.items.append(self._mads_guidance)
 
     self.lane_preference_control = OptionControlSP(
       PREFERENCE_PARAM, PREFERENCE_LEVELS.start, PREFERENCE_LEVELS.stop - 1,
@@ -90,8 +79,8 @@ class LandRoverLayout(Widget):
         initial_state=self._params.get_bool("DefenderLeadMarkers"), callback=self._on_lead_markers,
       )
       self._surrounding_markers_toggle = toggle_item(
-        lambda: tr("Surrounding radar markers"),
-        description=lambda: tr("Show up to four other radar candidates in orange on the driving screen."),
+        lambda: tr("Surrounding radar slot numbers"),
+        description=lambda: tr("Show only orange slot numbers for up to four other radar candidates."),
         initial_state=self._params.get_bool("DefenderSurroundingRadarMarkers"),
         callback=lambda enabled: self._params.put_bool("DefenderSurroundingRadarMarkers", enabled, block=True),
         enabled=self._lead_markers_toggle.action_item.get_state,
@@ -183,7 +172,7 @@ class LandRoverLayout(Widget):
     self._refresh_at = now + .5
     self.lane_preference_control.current_value = current_lane_preference()
     for key, item in self._bindings:
-      value = self._params.get(key, return_default=True) if key == "RR2017Mads" else self._params.get_bool(key)
+      value = self._params.get_bool(key)
       item.action_item.set_state(bool(value))
     if FEATURES.recording:
       self._screen_recording_mode.action_item.set_selected_button(self._recording_modes.index(ui_state.ui_recording_mode))

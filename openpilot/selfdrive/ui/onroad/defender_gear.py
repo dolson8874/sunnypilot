@@ -16,7 +16,7 @@ from opendbc.car.landrover.values import CanBus
 
 
 FONT_SIZE = 72.
-SELECTOR_LABELS = {'S Auto': 'SA', **{f'S{i}': str(i) for i in range(1, 9)}}
+SELECTOR_LABELS = {'S Auto': 'SA'}
 
 
 def readout_text(observation, now_ns):

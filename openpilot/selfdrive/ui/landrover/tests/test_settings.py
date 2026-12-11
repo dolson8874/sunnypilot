@@ -94,8 +94,8 @@ def test_vehicle_controls_and_empty_steering_section_are_gated(panel, platform):
   view, state = panel
   state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
   refresh(view)
-  assert view._rr2017_toggle.is_visible == (platform == CAR.RANGEROVER_VOGUE_2017)
-  assert view._independent_lkas.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+  assert not hasattr(view, '_rr2017_toggle')
+  assert not hasattr(view, '_independent_lkas')
   assert view._mads_guidance.is_visible == (platform != "KIA_CARNIVAL")
   if FEATURES.fpga_info:
     assert not view._fpga_reinstall_button.is_visible
@@ -112,7 +112,7 @@ def test_same_lane_preference_api_and_offroad_independent_guard(panel, monkeypat
   monkeypatch.setattr(module, 'lane_preference_edit_allowed', lambda: False)
   assert not view.lane_preference_control.enabled
   state.is_offroad = lambda: False
-  assert not view._independent_lkas.action_item.enabled
+  assert not hasattr(view, '_independent_lkas')
 
 
 def test_guidance_replaces_shared_editors_without_writing_preferences(panel):
@@ -138,7 +138,7 @@ def test_guidance_replaces_shared_editors_without_writing_preferences(panel):
 def test_external_mads_choices_remain_unchanged_when_menu_reopens(panel):
   view, state = panel
   for independent, uem, brake in ((False, True, 0), (True, False, 1), (True, True, 2)):
-    state.params.put_bool(steering.INDEPENDENT_PARAM, independent, block=True)
+    state.params.put_bool('DefenderLkasIndependent', independent, block=True)
     state.params.put_bool("MadsUnifiedEngagementMode", uem, block=True)
     state.params.put("MadsSteeringMode", brake, block=True)
     before = stored(state.params)
@@ -146,7 +146,7 @@ def test_external_mads_choices_remain_unchanged_when_menu_reopens(panel):
     refresh(view)
     view.hide_event()
     assert stored(state.params) == before
-    assert view._independent_lkas.action_item.get_state() == independent
+    assert not hasattr(view, '_independent_lkas')
 
 
 def test_recording_callbacks_keep_immediate_state_updates(panel):
@@ -228,8 +228,8 @@ def test_compact_page_navigation_preserves_params_and_shows_sunnylink_guidance(c
   assert "sunnylink" in view._steering_page._mads_guidance.text
   assert stored(state.params) == before
   state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
-  assert not view._steering_page._independent.is_visible
-  assert view._steering_page._rr2017_mads.is_visible
+  assert not hasattr(view._steering_page, '_independent')
+  assert not hasattr(view._steering_page, '_rr2017_mads')
   assert "sunnylink" in view._steering_page._mads_guidance.text
 
 

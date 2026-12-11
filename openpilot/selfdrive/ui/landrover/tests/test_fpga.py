@@ -146,7 +146,7 @@ def test_diagnostic_bus_selector_is_removed_without_changing_saved_values(panel)
   popen.assert_not_called()
 
 
-def test_first_update_searches_and_single_device_can_be_selected(panel, monkeypatch):
+def test_first_update_selects_one_board_and_requires_one_confirmation(panel, monkeypatch):
   view, _, popen, _ = panel
   d = programmer.Device('1-2', 'test', 1, 2)
   monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
@@ -156,16 +156,33 @@ def test_first_update_searches_and_single_device_can_be_selected(panel, monkeypa
   assert view.can_program()  # Idle and unselected must still offer a search.
   view.confirm('program')
   finish_scan(view)
-  selection = view.dialog
-  assert selection.selection == d.port and selection.current == ''
   popen.assert_not_called()
-  selection._callback(DialogResult.CONFIRM)
   confirmation = push.call_args.args[0]
   assert isinstance(confirmation, fpga.ConfirmDialog)
   assert view.device == d
   popen.assert_not_called()
   confirmation._callback(DialogResult.CONFIRM)
   assert popen.call_args.args[0][-1] == d.token
+
+
+@pytest.mark.parametrize('phase,message', [
+  ('awaiting_onroad', 'Switch to onroad'), ('boot_unconfirmed', 'No fresh FPGA'),
+  ('boot_mismatch', 'does not match'), ('complete', 'confirmed onroad'),
+])
+def test_post_program_guidance_does_not_request_file_preflight_again(panel, phase, message):
+  view, _, popen, _ = panel
+  view.status = {'phase': phase, 'image_verified': True}
+  text = view.details()
+  assert message in text and 'Run the local preflight' not in text
+  popen.assert_not_called()
+
+
+def test_failed_park_evidence_is_not_reported_as_file_not_ready(panel):
+  view, _, _, _ = panel
+  view.status = {'phase': 'failed', 'failed_phase': 'preflight', 'files_verified': True, 'maintenance_verified': False,
+                 'maintenance_evidence': {'voltage_mV': 154}, 'error': 'Park has not been confirmed'}
+  text = view.details()
+  assert 'files passed' in text and '154 mV' in text and 'Park has not been confirmed' in text
 
 
 def test_update_refreshes_same_board_address_but_requires_confirmation(panel, monkeypatch):

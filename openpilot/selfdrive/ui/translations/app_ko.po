@@ -1003,8 +1003,8 @@ msgstr "레이더 후보"
 msgid "Defender Surrounding Radar Markers"
 msgstr "디펜더 주변 레이더 마커"
 
-msgid "Show up to four other radar candidates in orange on the driving screen."
-msgstr "주행 화면에 다른 레이더 후보를 주황색으로 최대 네 개 표시합니다."
+msgid "Show only orange slot numbers for up to four other radar candidates."
+msgstr "다른 레이더 후보는 주황색 슬롯 번호만 최대 네 개 표시합니다."
 
 msgid "UI Screen Recording"
 msgstr "UI 화면 녹화"
@@ -1080,21 +1080,6 @@ msgstr "FPGA 펌웨어 재설치"
 
 msgid "Manually reinstall the bundled FPGA firmware, including the same version."
 msgstr "동일 버전을 포함하여 제공된 FPGA 펌웨어를 수동으로 재설치합니다."
-
-msgid "Independent LKAS"
-msgstr "LKAS 독립 동작"
-
-msgid "Off (default): follow UEM. On: enable steering only with the LKAS button. With UEM linked, braking disengages steering; a new valid ACC activation can re-engage it. Brake release alone does not re-engage. Restart sunnypilot after changing this setting or UEM."
-msgstr "끔(기본): UEM 설정을 따릅니다. 켬: LKAS 버튼으로만 조향을 켭니다. UEM 연동 시 브레이크로 조향이 해제되며, 이후 유효한 ACC 재활성으로 조향을 다시 켤 수 있습니다. 발만 떼서는 재활성되지 않습니다. 이 설정이나 UEM 변경 후 써니파일럿을 재시작하세요."
-
-msgid "Defender ACC linking uses UEM and valid ACC activation, not the cruise main switch."
-msgstr "디펜더 ACC 연동은 UEM과 유효한 ACC 활성 전이를 사용합니다. 크루즈 메인 전원만으로는 조향을 켜지 않습니다."
-
-msgid "Defender follows UEM when Independent LKAS is off. Restart after changing UEM."
-msgstr "LKAS 독립 동작이 꺼져 있으면 디펜더는 UEM을 따릅니다. UEM 변경 후 재시작하세요."
-
-msgid "Defender ACC linking uses Disengage. Your saved brake setting is retained for independent LKAS."
-msgstr "디펜더 ACC 연동 중에는 브레이크 해제를 사용합니다. 기존 브레이크 설정은 LKAS 독립 동작용으로 보존합니다."
 
 msgid "Unified Engagement Mode (UEM)"
 msgstr "통합 활성 모드(UEM)"
@@ -1443,8 +1428,8 @@ msgid "Lead markers"
 msgstr "선행차 마커"
 
 #: openpilot/selfdrive/ui/landrover/settings.py
-msgid "Surrounding radar markers"
-msgstr "주변 레이더 마커"
+msgid "Surrounding radar slot numbers"
+msgstr "주변 레이더 슬롯 번호"
 
 #: openpilot/selfdrive/ui/landrover/settings.py
 msgid "FlexRay receive status"
@@ -1453,3 +1438,78 @@ msgstr "FlexRay 수신 표시"
 #: openpilot/selfdrive/ui/landrover/settings.py
 msgid "Skip source 5 recording"
 msgstr "FlexRay source 5 기록 제외"
+
+msgid "Changes take effect after restarting sunnypilot."
+msgstr "변경 사항은 서니파일럿 재시작 후 적용됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Start FPGA update"
+msgstr "FPGA 업데이트 시작"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA recovery tools"
+msgstr "FPGA 복구 도구"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Checking bundled files"
+msgstr "배포 파일 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Checking maintenance conditions"
+msgstr "정비 조건 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Verified; switch to onroad for confirmation"
+msgstr "검증 완료 · 온로드 전환 후 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware reception not confirmed"
+msgstr "펌웨어 수신 미확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware identity mismatch"
+msgstr "펌웨어 식별값 불일치"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception."
+msgstr "펌웨어 기록·검증 및 재부팅이 끝났습니다. 온로드로 전환하여 펌웨어 수신을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware identity confirmed onroad."
+msgstr "온로드에서 FPGA 펌웨어 식별값을 확인했습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "No fresh FPGA identity received. Check the board/CAN connection; retry confirmation on the next onroad transition."
+msgstr "새 FPGA 식별값이 수신되지 않았습니다. 보드와 CAN 연결을 확인한 후 다시 온로드로 전환하여 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware identity does not match the verified release. Check the board and retry from the Land Rover menu while offroad."
+msgstr "FPGA 식별값이 검증한 버전과 다릅니다. 보드를 확인하고 오프로드에서 Land Rover 메뉴를 통해 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Files and current maintenance conditions passed. Start update rechecks both before writing."
+msgstr "파일과 현재 정비 조건 확인을 통과했습니다. 업데이트 시작 시 기록 전에 다시 확인합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Keep the vehicle in Park and maintain stable power until verification and reboot finish."
+msgstr "검증과 재부팅이 끝날 때까지 P단과 안정적인 전원을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Bundled files passed verification. Maintenance conditions did not pass; review the actual error before retrying."
+msgstr "배포 파일 검증은 통과했습니다. 정비 조건을 통과하지 못했으므로 실제 오류를 확인하고 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Start update to check the files, selected device and maintenance conditions together. Manual Offroad, Park and stable power are required."
+msgstr "업데이트를 시작하면 파일·선택 장치·정비 조건을 함께 확인합니다. 수동 오프로드, P단, 안정적인 전원이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Reported voltage: {} mV (informational)"
+msgstr "전압 보고값: {} mV (참고용)"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Check the board/CAN connection; retry confirmation on the next drive."
+msgstr "보드와 CAN 연결을 확인하고 다음 온로드 전환 시 다시 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Reported firmware matches the bundled release."
+msgstr "수신된 펌웨어 식별값이 배포 버전과 일치합니다."

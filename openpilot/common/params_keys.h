@@ -213,8 +213,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     // MADS params
     {"Mads", {PERSISTENT | BACKUP, BOOL, "1"}},
+    // Legacy migration only; MADS/UEM now controls Defender engagement.
     {"DefenderLkasIndependent", {PERSISTENT | BACKUP, BOOL, "0"}},
-    {"RR2017Mads", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"RR2017Mads", {PERSISTENT | BACKUP, BOOL, "1"}},  // Legacy one-way migration to standard MADS.
     {"MadsMainCruiseAllowed", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"MadsSteeringMode", {PERSISTENT | BACKUP, INT, "0"}},
     {"MadsUnifiedEngagementMode", {PERSISTENT | BACKUP, BOOL, "1"}},

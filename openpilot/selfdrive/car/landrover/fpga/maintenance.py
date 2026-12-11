@@ -66,17 +66,20 @@ def read_status(directory: Path = STATE_DIR) -> dict:
     for key in ('substage', 'error', 'failed_phase', 'failed_substage'):
       if key in value and value[key] is not None and not isinstance(value[key], str):
         raise ValueError('Invalid FPGA status text')
-    interrupted = value.get('boot_id', boot_id()) != boot_id()
+    # A verified flash may wait across a comma reboot for a new onroad CAN
+    # observation. It is not an interrupted flash job.
+    pending_phases = ('awaiting_onroad', 'boot_unconfirmed', 'boot_mismatch')
+    interrupted = value.get('boot_id', boot_id()) != boot_id() and value['phase'] not in pending_phases
     if value['phase'] in ACTIVE_PHASES and not interrupted:
       try:
         with lease(directory / 'job.lock'):
           interrupted = True
       except BlockingIOError:
         pass
-    if interrupted or (blocked(directory) and value['phase'] == 'complete'):
+    if interrupted or (blocked(directory) and value['phase'] in ('complete', *pending_phases)):
       value = value | {'phase': 'recovery_required' if blocked(directory) else 'failed',
                        'failed_phase': value['phase'], 'error': 'The previous FPGA job was interrupted. Review recovery before retrying.'}
-    return value
+    return value | {'recovery_required': blocked(directory)}
   except (OSError, ValueError, TypeError):
     return {'phase': 'recovery_required' if blocked(directory) else 'idle'}
 

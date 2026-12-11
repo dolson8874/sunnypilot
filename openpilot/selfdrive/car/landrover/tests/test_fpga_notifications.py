@@ -137,6 +137,7 @@ class FakeReceiver:
     self.events = deque()
     self.saved_values = []
     self.stopped = False
+    self.confirmations = []
 
   def drain(self):
     result = tuple(self.events)
@@ -145,6 +146,9 @@ class FakeReceiver:
 
   def save(self, value):
     self.saved_values.append(value)
+
+  def confirm(self, onroad_since, observation=None):
+    self.confirmations.append((onroad_since, observation))
 
   def stop(self):
     self.stopped = True
@@ -372,3 +376,33 @@ def test_unknown_builds_are_not_ordered_and_legacy_target_rule_is_preserved():
   assert classify(OLD, legacy) == 'recommended'
   assert classify(TARGET, legacy) == 'different'
   assert classify(legacy, FirmwareIdentity(2, 0, 0, 100)) == 'different'
+
+
+def test_update_confirmation_is_queued_only_after_new_consistent_onroad_records(tmp_path, monkeypatch):
+  m, _, clock, _ = setup_monitor(tmp_path, monkeypatch)
+  m.update(False)
+  receiver = m.receiver
+  receiver.receipt = {'phase': 'awaiting_onroad'}
+  clock[0] = 20.
+  m.update(True)
+  receiver.events.append((TARGET, 19.9))
+  m.update(True, force=True)
+  assert not receiver.confirmations
+  receiver.events.append((TARGET, 20.))
+  m.update(True, force=True)
+  assert not receiver.confirmations
+  receiver.events.append((TARGET, 21.))
+  clock[0] = 21.
+  m.update(True)
+  assert receiver.confirmations == [(20., (TARGET, 21.))]
+
+
+def test_missing_post_update_identity_reports_timeout_without_reprogramming(tmp_path, monkeypatch):
+  m, _, clock, _ = setup_monitor(tmp_path, monkeypatch)
+  m.update(True)
+  receiver = m.receiver
+  receiver.receipt = {'phase': 'awaiting_onroad'}
+  clock[0] = 20.
+  m.update(True)
+  assert m.view.check_state == 'expired' and receiver.confirmations == [(10., None)]
+  assert not receiver.active

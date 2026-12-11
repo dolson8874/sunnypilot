@@ -1,5 +1,6 @@
 """Read-only maintenance evidence from existing Panda CAN and manager services."""
 import time
+import math
 from dataclasses import dataclass, field
 
 
@@ -19,11 +20,17 @@ class Evidence:
   wheel_time: float = 0.
   wheels: tuple[float, ...] = ()
 
+  def details(self) -> dict:
+    return {'voltage_mV': self.voltage if math.isfinite(self.voltage) else None, 'power_source': 'peripheralState.voltage',
+            'voltage_check_enabled': False,
+            'power_age_seconds': max(0., self.now - self.power_time) if math.isfinite(self.now - self.power_time) else None,
+            'park': self.park, 'stationary': len(self.wheels) == 4 and all(0 <= v <= .05 for v in self.wheels)}
+
   def require(self) -> None:
     if not self.offroad or not self.manual_offroad:
       raise RuntimeError('Select manual Offroad mode before FPGA maintenance')
     for name, stamp, limit in (('manager', self.manager_time, 2.5), ('Panda', self.panda_time, 2.5),
-                               ('power', self.power_time, 2.5), ('gear', self.gear_time, .5), ('wheels', self.wheel_time, .5)):
+                               ('gear', self.gear_time, .5), ('wheels', self.wheel_time, .5)):
       if not 0 <= self.now - stamp < limit:
         raise RuntimeError(f'Fresh {name} evidence is required for FPGA maintenance')
     required = ('card', 'controlsd', 'selfdrived', 'flexray_logd')
@@ -33,9 +40,8 @@ class Evidence:
       raise RuntimeError('Panda controls must be disabled')
     if not self.park or len(self.wheels) != 4 or any(not 0 <= v <= .05 for v in self.wheels):
       raise RuntimeError('Fresh Park and stationary wheel signals are required')
-    # Initial maintenance policy, not a flash/vehicle voltage specification.
-    if not 11000 <= self.voltage <= 16000:
-      raise RuntimeError('Stable vehicle supply evidence in 11–16 V is required')
+    # Voltage and its reception age are diagnostics only. The user maintains
+    # stable power; an unavailable DOS voltage report does not block this job.
 
 
 class LiveGuard:
@@ -50,6 +56,7 @@ class LiveGuard:
     self.seen = {}
     self.firmware = None
     self.diagnostic_bus = diagnostic_bus
+    self.last_evidence = None
 
   def poll(self) -> None:
     self.sm.update(0)
@@ -86,6 +93,9 @@ class LiveGuard:
       wheel_time=min(self.seen.get(237, 0.), self.seen.get(240, 0.)),
       wheels=(fronts['SpeedLeft'], fronts['SpeedRight'], rears['SpeedLeft'], rears['SpeedRight']),
     )
+    self.last_evidence = evidence.details()
+    self.last_evidence.update(panda_type=str(sm['peripheralState'].pandaType),
+                              panda_voltage_mV=[p.voltage for p in sm['pandaStates'] if p.pandaType != self.unknown_panda])
     evidence.require()
 
   def boot_matches(self, after: float, version: tuple[int, int, int], build: int) -> bool:

@@ -129,7 +129,7 @@ def test_close_unpaired_leads_keep_both_projected_tips(monkeypatch):
   assert all(rect.x <= bounds.x <= bounds.x + bounds.width <= rect.x + rect.width for bounds in occupied)
 
 
-def test_surrounding_marker_remains_when_numeric_label_does_not_fit(monkeypatch):
+def test_surrounding_is_hidden_when_slot_label_does_not_fit(monkeypatch):
   widget = markers.DefenderLeadMarkers()
   widget._surrounding = (Target(START, 35., 3., -2., slot=7),)
   draw_marker, draw_text = Mock(), Mock()
@@ -142,7 +142,7 @@ def test_surrounding_marker_remains_when_numeric_label_does_not_fit(monkeypatch)
 
   widget._draw_surrounding(START, rl.Rectangle(0., 0., 420., 350.), renderer, [], None)
 
-  draw_marker.assert_called_once_with((200., 200.), markers.SURROUNDING_COLOR, markers.SURROUNDING_COLOR, markers.SURROUNDING_MARKER_SIZE)
+  draw_marker.assert_not_called()
   draw_text.assert_not_called()
 
 
@@ -284,7 +284,7 @@ def test_metric_and_imperial_target_formats_preserve_internal_si_values():
   assert markers.DefenderLeadMarkers._format_target(target._replace(speed=0), metric=False) == '100 ft  +0.0 mph'
 
 
-def test_imperial_readout_and_surrounding_labels_use_same_units(monkeypatch):
+def test_imperial_readout_keeps_units_and_surrounding_shows_only_slot(monkeypatch):
   widget = markers.DefenderLeadMarkers()
   target = Target(START, 30.48, 3., -4.4704, slot=7)
   draw_text = Mock()
@@ -300,8 +300,67 @@ def test_imperial_readout_and_surrounding_labels_use_same_units(monkeypatch):
   draw_text.reset_mock()
   widget._surrounding = (target,)
   renderer = SimpleNamespace(project_defender_lead=lambda *args: (200., 200.))
-  widget._draw_surrounding(START, rl.Rectangle(0., 0., 1200., 700.), renderer, [], None, metric=False)
-  assert [call.args[1] for call in draw_text.call_args_list] == ['S07 100 ft  -10.0 mph'] * 2
+  widget._draw_surrounding(START, rl.Rectangle(0., 0., 1200., 700.), renderer, [], None)
+  assert [call.args[1] for call in draw_text.call_args_list] == ['S07']
+  assert draw_text.call_args.args[3] == markers.SURROUNDING_SLOT_SIZE
+  widget._draw_marker.assert_not_called()
+
+
+def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
+  widget = markers.DefenderLeadMarkers()
+  widget._targets = (Target(START, 30., 0., 0., slot=4), Target(START, 40., 3., 0., slot=7),
+                     Target(START, 50., -3., 0., slot=8))
+  monkeypatch.setattr(widget, '_start', Mock())
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: START)
+  monkeypatch.setattr(markers.gui_app, 'font', Mock())
+  monkeypatch.setattr(markers, 'font_fallback', lambda font: font)
+  monkeypatch.setattr(markers, 'measure_text_cached', lambda font, text, size: rl.Vector2(.42 * len(text) * size, size))
+  triangles, texts, backgrounds = Mock(), Mock(), Mock()
+  monkeypatch.setattr(rl, 'draw_triangle', triangles)
+  monkeypatch.setattr(rl, 'draw_text_ex', texts)
+  monkeypatch.setattr(rl, 'draw_rectangle_rounded', backgrounds)
+  model = SimpleNamespace(timestampEof=START, leadsV3=[SimpleNamespace(prob=.9, x=[31.52], y=[0.], v=[10.])],
+                          velocity=SimpleNamespace(x=[10.]), position=SimpleNamespace(x=[0., 100.], y=[0., 0.]))
+
+  class SM(dict):
+    valid = {'modelV2': True}
+    logMonoTime = {'modelV2': START}
+
+  renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral: (1000. + lateral * 100., 600. - distance * 2.))
+  widget.draw(rl.Rectangle(0., 0., 2160., 1080.), renderer, SM(modelV2=model), show_surrounding=True)
+  assert widget._markers[2]  # The model and radar pair share one filled marker.
+  assert triangles.call_count == 3  # Black outline and green/red halves; no surrounding triangles.
+  assert markers.LEAD_MARKER_SIZE == (56., 44.) and markers.MARKER_OUTLINE == 5.
+  labels = [c.args for c in texts.call_args_list if c.args[1] in ('S04', 'S07', 'S08')]
+  assert [(c[1], c[3]) for c in labels] == [('S04', 48.), ('S07', 42.), ('S08', 42.), ('S04', 42.)]
+  assert labels[0][5] == markers.RADAR_COLOR
+  assert labels[1][5] == labels[2][5] == markers.SURROUNDING_COLOR
+  assert all(c.args[3].a == 230 for c in backgrounds.call_args_list[:3])
+
+
+@pytest.mark.parametrize('slot', (None, -1, 40))
+def test_slot_label_does_not_invent_missing_or_invalid_indexes(slot, monkeypatch):
+  text = Mock()
+  monkeypatch.setattr(rl, 'draw_text_ex', text)
+  result = markers.DefenderLeadMarkers._draw_slot_label(Target(START, 30., 0., 0., slot=slot),
+    (500., 300.), rl.Rectangle(0., 0., 2160., 1080.), [], markers.RADAR_COLOR, markers.LEAD_SLOT_SIZE, lead=True)
+  assert result is None
+  text.assert_not_called()
+
+
+def test_surrounding_labels_yield_to_reserved_overlays_and_hide_stale_targets(monkeypatch):
+  widget = markers.DefenderLeadMarkers()
+  widget._surrounding = (Target(START, 30., 0., 0., slot=7),)
+  text = Mock()
+  monkeypatch.setattr(rl, 'draw_text_ex', text)
+  monkeypatch.setattr(markers.gui_app, 'font', Mock())
+  monkeypatch.setattr(markers, 'font_fallback', lambda font: font)
+  monkeypatch.setattr(markers, 'measure_text_cached', lambda font, text, size: rl.Vector2(70., size))
+  renderer = SimpleNamespace(project_defender_lead=lambda *args: (500., 300.))
+  rect = rl.Rectangle(0., 0., 2160., 1080.)
+  widget._draw_surrounding(START, rect, renderer, [rl.Rectangle(400., 200., 200., 200.)], None)
+  widget._draw_surrounding(START + SCAN_TIMEOUT_NS + 1, rect, renderer, [], None)
+  text.assert_not_called()
 
 
 # Execution deferred until the requested FPGA integration verification.

@@ -19,15 +19,17 @@ from opendbc.car.landrover.radar_dbc import RADAR_BUS, RADAR_SLOT_COUNT
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
-COMMA_COLOR = rl.Color(92, 235, 127, 255)
-RADAR_COLOR = rl.Color(255, 78, 78, 255)
-SURROUNDING_COLOR = rl.Color(255, 163, 63, 255)
+COMMA_COLOR = rl.Color(45, 255, 85, 255)
+RADAR_COLOR = rl.Color(255, 48, 48, 255)
+SURROUNDING_COLOR = rl.Color(255, 160, 25, 255)
 MAX_SURROUNDING_MARKERS = 4
-LEAD_MARKER_SIZE = (42., 32.)
-SURROUNDING_MARKER_SIZE = (34., 26.)
-MARKER_OUTLINE = 3.
+LEAD_MARKER_SIZE = (56., 44.)
+SURROUNDING_LABEL_BOUNDS = (112., 64.)
+LEAD_SLOT_SIZE = 48.
+SURROUNDING_SLOT_SIZE = 42.
+MARKER_OUTLINE = 5.
 READOUT_VALUE_SIZE = 48.
-READOUT_SLOT_SIZE = 30.
+READOUT_SLOT_SIZE = 42.
 
 
 class DefenderLeadMarkers:
@@ -192,11 +194,17 @@ class DefenderLeadMarkers:
     self._pending_audit = self._diagnostics.snapshot()
     occupied = self._draw_leads(rect, vision_point, radar_point, paired)
     readout_bounds = self._readout_bounds(rect) if occupied else None
+    if occupied and radar_point is not None:
+      anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
+      reserved = occupied + ([readout_bounds] if readout_bounds is not None else [])
+      label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True)
+      if label_bounds is not None:
+        occupied.append(label_bounds)
 
     if show_surrounding:
       if refresh:
         self._surrounding = self._visible_surrounding(targets, radar, occupied, now_ns, rect, renderer)
-      self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, metric=metric)
+      self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds)
     else:
       self._surrounding = ()
 
@@ -260,10 +268,10 @@ class DefenderLeadMarkers:
     visible = []
     reserved = list(occupied)
     for target in sorted(available, key=lambda t: t.distance):
-      point = cls._project(target, now_ns, rect, renderer, SURROUNDING_MARKER_SIZE)
+      point = cls._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS)
       if point is None:
         continue
-      bounds = cls._marker_bounds(point, SURROUNDING_MARKER_SIZE)
+      bounds = cls._marker_bounds(point, SURROUNDING_LABEL_BOUNDS)
       if not any(rl.check_collision_recs(bounds, other) for other in reserved):
         visible.append(target)
         reserved.append(bounds)
@@ -271,42 +279,44 @@ class DefenderLeadMarkers:
           break
     return tuple(visible)
 
-  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, metric=True):
+  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds):
     reserved = list(occupied)
     if readout_bounds is not None:
       reserved.append(readout_bounds)
 
-    markers = []
     for target in self._surrounding:
-      point = self._project(target, now_ns, rect, renderer, SURROUNDING_MARKER_SIZE)
+      point = self._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS)
       if point is None:
         continue
-      bounds = self._marker_bounds(point, SURROUNDING_MARKER_SIZE)
-      if any(rl.check_collision_recs(bounds, other) for other in reserved):
-        continue
-      self._draw_marker(point, SURROUNDING_COLOR, SURROUNDING_COLOR, SURROUNDING_MARKER_SIZE)
-      markers.append((target, bounds))
-      reserved.append(bounds)
+      bounds = self._draw_slot_label(target, point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE)
+      if bounds is not None:
+        reserved.append(bounds)
 
-    if not markers:
-      return
+  @classmethod
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False):
+    label = cls._slot_label(target)
+    if not label:
+      return None
     font = font_fallback(gui_app.font(FontWeight.BOLD))
-    size = 24.
-    for target, bounds in markers:
-      label = self._format_target(target, metric=metric)
-      text_size = measure_text_cached(font, label, size)
-      top = bounds.y + (bounds.height - text_size.y) / 2
-      for left in (bounds.x + bounds.width + 6., bounds.x - 6. - text_size.x):
-        if (left < rect.x + 4. or left + text_size.x > rect.x + rect.width - 4.
-            or top < rect.y + 4. or top + text_size.y > rect.y + rect.height - 4.):
-          continue
-        text_bounds = rl.Rectangle(left - 2., top - 2., text_size.x + 4., text_size.y + 4.)
-        if any(rl.check_collision_recs(text_bounds, other) for other in reserved):
-          continue
-        rl.draw_text_ex(font, label, rl.Vector2(left + 2., top + 2.), size, 0, rl.BLACK)
-        rl.draw_text_ex(font, label, rl.Vector2(left, top), size, 0, SURROUNDING_COLOR)
-        reserved.append(text_bounds)
-        break
+    text_size = measure_text_cached(font, label, size)
+    width, height = text_size.x + 12., text_size.y + 8.
+    x, y = point
+    if lead:
+      placements = ((x - width / 2, y - LEAD_MARKER_SIZE[1] - 6. - height),
+                    (x + LEAD_MARKER_SIZE[0] / 2 + 6., y - height),
+                    (x - LEAD_MARKER_SIZE[0] / 2 - 6. - width, y - height))
+    else:
+      placements = ((x - width / 2, y - height),)
+    for left, top in placements:
+      bounds = rl.Rectangle(left, top, width, height)
+      if (left < rect.x + 4. or left + width > rect.x + rect.width - 4.
+          or top < rect.y + 4. or top + height > rect.y + rect.height - 4.
+          or any(rl.check_collision_recs(bounds, other) for other in reserved)):
+        continue
+      rl.draw_rectangle_rounded(bounds, .12, 8, rl.Color(0, 0, 0, 230))
+      rl.draw_text_ex(font, label, rl.Vector2(left + 6., top + 4.), size, 0, color)
+      return bounds
+    return None
 
   @staticmethod
   def _slot_label(target):

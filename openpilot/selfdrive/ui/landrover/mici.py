@@ -5,8 +5,7 @@ import pyray as rl
 from opendbc.car.landrover.values import CAR
 
 from openpilot.selfdrive.ui.landrover.features import FEATURES
-from openpilot.selfdrive.ui.landrover.steering import (INDEPENDENT_PARAM, defender_selected,
-                                                    independent_description, landrover_selected, selected_platform)
+from openpilot.selfdrive.ui.landrover.steering import landrover_selected, selected_platform
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
 from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -26,27 +25,15 @@ def rr2017_selected():
 class SteeringSettingsMici(NavScroller):
   def __init__(self):
     super().__init__()
-    self._independent = BigParamControl(tr("Independent LKAS"), INDEPENDENT_PARAM,
-                                       description=independent_description())
-    self._rr2017_mads = BigParamControl(
-      tr("Range Rover MADS"), "RR2017Mads",
-      description=tr("Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."),
-    )
-    self._independent.set_visible(defender_selected)
-    self._independent.set_enabled(lambda: defender_selected() and ui_state.is_offroad())
-    self._rr2017_mads.set_visible(rr2017_selected)
-    self._rr2017_mads.set_enabled(ui_state.is_offroad)
     self._mads_guidance = UnifiedLabel(
       lambda: "MADS / UEM\n" + mads_settings_guidance(compact=True), font_size=26, text_padding=20, elide=False,
     )
     self._mads_guidance.set_rect(rl.Rectangle(0, 0, 400, 180))
     self._mads_guidance.set_visible(landrover_selected)
-    self._scroller.add_widgets([self._independent, self._rr2017_mads, self._mads_guidance])
+    self._scroller.add_widgets([self._mads_guidance])
 
   def _update_state(self):
     super()._update_state()
-    self._independent.refresh()
-    self._rr2017_mads.set_checked(bool(ui_state.params.get("RR2017Mads", return_default=True)))
 
 
 class FlexraySettingsMici(NavScroller):

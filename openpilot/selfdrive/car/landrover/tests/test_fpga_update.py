@@ -36,9 +36,9 @@ def good_evidence():
 
 @pytest.mark.parametrize('field,value', [
   ('offroad', False), ('manual_offroad', False), ('manager_time', 0.), ('manager_time', 11.),
-  ('panda_time', 0.), ('power_time', 0.), ('gear_time', 0.), ('wheel_time', 0.),
+  ('panda_time', 0.), ('gear_time', 0.), ('wheel_time', 0.),
   ('processes', {}), ('processes', {'card': True}), ('controls_allowed', ()), ('controls_allowed', (True,)),
-  ('park', False), ('wheels', (0., .1, 0., 0.)), ('wheels', (float('nan'),) * 4), ('voltage', 0.), ('voltage', 18000),
+  ('park', False), ('wheels', (0., .1, 0., 0.)), ('wheels', (float('nan'),) * 4),
 ])
 def test_maintenance_evidence_fails_closed(field, value):
   e = good_evidence()
@@ -46,6 +46,14 @@ def test_maintenance_evidence_fails_closed(field, value):
   setattr(e, field, value)
   with pytest.raises(RuntimeError):
     e.require()
+
+
+@pytest.mark.parametrize('voltage', [0., 154., 187., 12500., 18000., float('nan')])
+def test_voltage_value_and_missing_reception_do_not_gate_maintenance(voltage):
+  evidence = good_evidence()
+  evidence.voltage, evidence.power_time = voltage, 0.
+  evidence.require()
+  assert evidence.details()['voltage_check_enabled'] is False
 
 
 def test_lock_exclusion_and_durable_block_after_crash(tmp_path):
@@ -212,7 +220,7 @@ def job_setup(tmp_path):
   return new_job, events, meta, assets, MockProgrammer
 
 
-def test_job_program_verify_boot_are_one_complete_flow(job_setup):
+def test_job_program_verify_reboot_then_waits_for_manual_onroad(job_setup):
   factory, events, _, _, _ = job_setup
   job = factory()
   job.run('preflight')
@@ -222,8 +230,10 @@ def test_job_program_verify_boot_are_one_complete_flow(job_setup):
   assert [v for v in events if v != 'guard'] == ['probe', 'program', 'verify', 'reboot']
   assert not m.blocked(job.directory)
   status = m.read_status(job.directory)
-  assert status['phase'] == 'complete'
-  assert status['image_verified'] and status['boot_verified'] and status['diagnostic_bus'] == 1
+  assert status['phase'] == 'awaiting_onroad'
+  assert status['image_verified'] and not status['boot_verified'] and status['diagnostic_bus'] == 1
+  assert (job.directory / 'pending-boot.json').is_file()
+  assert 'Switch to onroad' in status['note']
 
 
 def test_verify_only_never_programs(job_setup):

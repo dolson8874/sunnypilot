@@ -15,6 +15,9 @@ public:
 
   static std::string get_serial() { return "cccccc"; }
 
+  static int get_voltage() { return -1; }
+  static int get_current() { return -1; }
+
   static std::map<std::string, std::string> get_init_logs(bool route_log = false) {
     return {};
   }
