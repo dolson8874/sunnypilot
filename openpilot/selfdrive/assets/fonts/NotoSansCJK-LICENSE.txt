@@ -12,6 +12,9 @@ characters needed by its UI translations. It is a modified subset, not the
 complete upstream font. Original copyright, authorship and license metadata
 are retained in the font. The font remains licensed under SIL OFL 1.1.
 
+Additional UI glyphs were included on 2026-12-11. Existing glyph outlines,
+metrics, and original font metadata remain unchanged.
+
 The original license text follows unchanged.
 
 -----------------------------------------------------------------------
