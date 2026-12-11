@@ -74,18 +74,38 @@ def usb_present(sysfs: Path = Path('/sys/bus/usb/devices')) -> bool:
   return False
 
 
+class DeviceInventory(list):
+  """List-compatible scan with bounded, serial-free sysfs failure evidence."""
+  def __init__(self):
+    super().__init__()
+    self.errors = []
+
+
 def devices(sysfs: Path = Path('/sys/bus/usb/devices')) -> list[Device]:
-  found = []
+  found = DeviceInventory()
   for p in sorted(sysfs.glob('*')):
+    if ':' in p.name:
+      continue  # USB interfaces do not have device descriptors.
+    attribute = 'idVendor'
     try:
-      if (p / 'idVendor').read_text().strip() != '0403' or (p / 'idProduct').read_text().strip() != '6011':
+      if (p / attribute).read_text().strip() != '0403':
         continue
-      serial = (p / 'serial').read_text().strip()
+      attribute = 'idProduct'
+      if (p / attribute).read_text().strip() != '6011':
+        continue
+      attribute = 'serial'
+      serial = (p / attribute).read_text().strip()
       if not serial or len(serial) > 128 or any(ord(c) < 32 for c in serial):
+        if len(found.errors) < 8:
+          found.errors.append({'port': p.name, 'attribute': attribute, 'reason': 'invalid'})
         continue
-      found.append(Device(p.name, serial, int((p / 'busnum').read_text()), int((p / 'devnum').read_text())))
-    except (OSError, ValueError):
-      continue
+      attribute = 'busnum'
+      bus = int((p / attribute).read_text())
+      attribute = 'devnum'
+      found.append(Device(p.name, serial, bus, int((p / attribute).read_text())))
+    except (OSError, ValueError) as error:
+      if len(found.errors) < 8:
+        found.errors.append({'port': p.name, 'attribute': attribute, 'errno': getattr(error, 'errno', None)})
   return found
 
 
@@ -97,6 +117,19 @@ def wait_for_devices(inventory=devices, *, timeout=3., clock=time.monotonic, sle
     if found or clock() >= deadline:
       return found
     sleep(min(.1, max(0., deadline - clock())))
+
+
+def device_descriptor(device: Device, sysfs: Path = Path('/sys/bus/usb/devices')) -> dict:
+  """Diagnostic descriptors only; do not infer the physical chip or rewrite EEPROM."""
+  result = {}
+  for name in ('idVendor', 'idProduct', 'bcdDevice', 'bNumInterfaces', 'speed'):
+    try:
+      value = (sysfs / device.port / name).read_text().strip()
+      if re.fullmatch(r'[0-9a-fA-F.]{1,16}', value):
+        result[name] = value
+    except OSError:
+      pass
+  return result
 
 
 def validate_profile(profile: Profile, manifest: dict) -> None:
@@ -130,7 +163,23 @@ class ToolResult:
 
 
 class ToolError(RuntimeError):
-  pass
+  def __init__(self, message, *, usb_evidence=None):
+    super().__init__(message)
+    self.usb_evidence = usb_evidence
+
+
+def require_device(expected: Device, present, last_seen=None):
+  matches = [d for d in present if d.port == expected.port]
+  if matches == [expected]:
+    return time.monotonic()
+  errors = getattr(present, 'errors', [])
+  reason = ('inventory_error' if any(e.get('port') == expected.port for e in errors) else
+            'missing' if not matches else 'ambiguous' if len(matches) != 1 else
+            'identity_changed' if matches[0].identity != expected.identity else 'address_changed')
+  evidence = {'reason': reason, 'expected': {'port': expected.port, 'bus': expected.bus, 'address': expected.address},
+              'observed': [{'port': d.port, 'bus': d.bus, 'address': d.address} for d in matches[:8]],
+              'read_errors': errors[:8], 'last_seen_age': None if last_seen is None else max(0., time.monotonic() - last_seen)}
+  raise ToolError('Selected FPGA USB disconnected or changed; reconnect and reselect before retrying', usb_evidence=evidence)
 
 
 class ProgressDecoder:
@@ -142,8 +191,9 @@ class ProgressDecoder:
 
   def feed(self, chunk: bytes):
     text = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', self.pending + chunk.decode('utf-8', 'replace'))[-8192:]
-    stages = {'Erasing': 'erasing', 'Writing': 'writing', 'Reading': 'tool_verify', 'Read flash': 'readback'}
-    for match in re.finditer(r'(Erasing|Writing|Reading|Read flash)\s*:\s*\[[^]\r\n]*\]\s*([0-9]+(?:\.[0-9]+)?)%', text):
+    stages = {'Load SRAM': 'loading_helper', 'Erasing': 'erasing', 'Writing': 'writing',
+              'Reading': 'tool_verify', 'Read flash': 'readback'}
+    for match in re.finditer(r'(Load SRAM|Erasing|Writing|Reading|Read flash)\s*:\s*\[[^]\r\n]*\]\s*([0-9]+(?:\.[0-9]+)?)%', text):
       progress = (stages[match[1]], float(match[2]))
       if 0 <= progress[1] <= 100 and progress != self.last:
         self.last = progress
@@ -156,7 +206,7 @@ def run_tool(argv: list[str], check: Callable[[], None], timeout: float = 600., 
   start = time.monotonic()
   process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True, env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'LC_ALL': 'C'})
-  decoder = ProgressDecoder(progress) if progress is not None else None
+  decoders = {pipe: ProgressDecoder(progress) for pipe in (process.stdout, process.stderr)} if progress is not None else {}
   selector = selectors.DefaultSelector()
   first = bytearray()
   tail = deque(maxlen=8)
@@ -188,8 +238,8 @@ def run_tool(argv: list[str], check: Callable[[], None], timeout: float = 600., 
         if not chunk:
           selector.unregister(key.fileobj)
         else:
-          if decoder is not None and key.fileobj is process.stdout:
-            decoder.feed(chunk)
+          if key.fileobj in decoders:
+            decoders[key.fileobj].feed(chunk)
           first.extend(chunk[:max(0, 8192 - len(first))])
           tail.append(chunk[-1024:])
       # Descendants holding pipe FDs must not prevent bounded shutdown/EOF.
@@ -201,7 +251,8 @@ def run_tool(argv: list[str], check: Callable[[], None], timeout: float = 600., 
     code = process.wait(timeout=1)
     result = ToolResult(code, first.decode('utf-8', 'replace'), b''.join(tail).decode('utf-8', 'replace'), time.monotonic() - start)
     if failure is not None:
-      raise ToolError(f'{failure}; returncode={code}; first={result.first[:1024]}; tail={result.tail[-2048:]}') from failure
+      raise ToolError(f'{failure}; returncode={code}; first={result.first[:1024]}; tail={result.tail[-2048:]}',
+                      usb_evidence=getattr(failure, 'usb_evidence', None)) from failure
     if code:
       raise ToolError(f'FPGA tool returncode={code}; first={result.first[:1024]}; tail={result.tail[-2048:]}')
     return result
@@ -221,20 +272,20 @@ class Programmer:
 
   def call(self, options: list[str]) -> ToolResult:
     self.check()
-    matches = [d for d in self.inventory() if d.port == self.device.port]
-    if matches != [self.device]:
-      raise ToolError('Selected FPGA USB identity/address changed; reselect the device')
+    last_seen = require_device(self.device, self.inventory())
     p, d = self.profile, self.device
     argv = [str(p.tool), '--cable', 'ft4232', '--ftdi-channel', '0', '--usb-serial-num', d.serial,
             '--busdev-num', f'{d.bus}:{d.address}', '--index-chain', '0', '--fpga-part', p.part,
             '--bridge', str(p.bridge), '--freq', str(p.frequency), '--skip-reset', '--force-terminal-mode', *options]
     def guarded():
+      nonlocal last_seen
       self.check()
-      if [d for d in self.inventory() if d.port == self.device.port] != [self.device]:
-        raise ToolError('Selected FPGA USB disconnected or changed; reconnect and reselect before retrying')
+      last_seen = require_device(self.device, self.inventory(), last_seen)
     try:
       return self.runner(argv, guarded, progress=self.progress)
     except ToolError as error:
+      if error.usb_evidence is not None:
+        raise  # A guard abort must retain its cause, not a secondary tool tail.
       text = str(error).lower()
       if any(term in text for term in ('libusb_error_access', 'permission denied', 'insufficient permissions')):
         raise ToolError(f'FPGA USB access denied. Check device permissions, then retry. {error}') from error

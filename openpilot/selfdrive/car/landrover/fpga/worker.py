@@ -5,8 +5,10 @@ from dataclasses import replace
 import json
 import os
 import signal
+import subprocess
 import tempfile
 import time
+import re
 from collections import deque
 from pathlib import Path
 
@@ -15,7 +17,7 @@ from opendbc.car.landrover.values import CAR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, USB_LOCK, blocked, boot_id, lease, sync_dir, write_json
-from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Programmer, devices, usb_present, validate_profile
+from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Programmer, device_descriptor, devices, usb_present, validate_profile
 from openpilot.selfdrive.car.landrover.fpga.vehicle import LiveGuard
 
 # User-approved hash-only integrity policy. Never trust only the adjacent manifest.
@@ -78,6 +80,22 @@ def readiness(params) -> str:
   return 'Start update to check the files, selected device and maintenance conditions together. Manual Offroad, Park and stable power are required.'
 
 
+def kernel_usb_evidence(started):
+  """Best-effort bounded local evidence, after the tool has already stopped."""
+  try:
+    result = subprocess.run(['dmesg', '-s', '65536'], capture_output=True, text=True, errors='replace', timeout=2.)
+  except (OSError, subprocess.TimeoutExpired):
+    return {'available': False}
+  if result.returncode:
+    return {'available': False, 'returncode': result.returncode}
+  lines = []
+  for line in result.stdout[-65536:].splitlines():
+    timestamp = re.match(r'\[\s*([0-9]+(?:\.[0-9]+)?)\]', line)
+    if timestamp and float(timestamp[1]) >= started - 1 and re.search(r'usb|ftdi|xhci', line, re.I):
+      lines.append(re.sub(r'(serialnumber[=: ]+).*', r'\1[redacted]', line, flags=re.I)[:256])
+  return {'available': True, 'lines': lines[-16:]}
+
+
 class Job:
   def __init__(self, params, directory: Path = STATE_DIR, usb_lock: Path = USB_LOCK,
                loader=load_release, inventory=devices, guard_factory=LiveGuard, programmer_factory=Programmer):
@@ -103,6 +121,7 @@ class Job:
     if 'substage' in fields:
       self.current_substage = fields['substage']
     value = {'phase': phase, 'operation': getattr(self, 'operation', None), 'pid': os.getpid(), 'elapsed': now - self.started,
+             'reported_at': time.time(),
              'phase_elapsed': now - self.phase_at, 'boot_id': self.job_boot_id, 'stages': list(self.trace),
              'recovery_required': blocked(self.directory), 'updated_at': now, 'started_at': self.started, **self.meta, **fields}
     write_json(self.directory / 'status.json', value)
@@ -126,8 +145,11 @@ class Job:
       try:
         self._run(operation, port, device_token)
       except Exception as error:
+        usb_evidence = getattr(error, 'usb_evidence', None)
         self.report('recovery_required' if blocked(self.directory) else 'failed', error=str(error)[:6144], operation=operation,
-                    failed_phase=self.phase, failed_substage=self.current_substage)
+                    failed_phase=self.phase, failed_substage=self.current_substage,
+                    usb_evidence=usb_evidence,
+                    usb_kernel=kernel_usb_evidence(self.started) if usb_evidence is not None else None)
         raise
 
   def _run(self, operation, port, device_token):
@@ -150,6 +172,7 @@ class Job:
       if selected[0].token != device_token:
         raise ValueError('Selected FPGA USB changed. Reselect the device and retry.')
       self.meta['device_identity'] = selected[0].identity
+      self.meta['usb_descriptor'] = device_descriptor(selected[0])
     self.report('preflight', substage='maintenance')
     guard = self.guard_factory(self.params, profile.diagnostic_bus)
     def check():

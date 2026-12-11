@@ -3,23 +3,27 @@ import subprocess
 import sys
 import threading
 import time
+import json
+from html import escape
 from concurrent.futures import Future
 
 import pyray as rl
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, blocked, lease, read_status
+from openpilot.selfdrive.car.landrover.fpga.maintenance import ACTIVE_PHASES, STATE_DIR, blocked, lease, read_status
 from openpilot.selfdrive.car.landrover.fpga.programmer import devices, usb_present, wait_for_devices
-from openpilot.selfdrive.car.landrover.fpga.worker import defender_selected, readiness, programming_configured
+from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, defender_selected, readiness, programming_configured
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.ui.landrover.fpga_notice import firmware_details
+from openpilot.selfdrive.ui.landrover.fpga_notice import firmware_details, version_text
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget, DialogResult
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.system.ui.widgets.button import Button, ButtonStyle
+from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.widgets.scroller_tici import Scroller
-from openpilot.system.ui.sunnypilot.widgets.list_view import ListItemSP, button_item_sp
+from openpilot.system.ui.sunnypilot.widgets.list_view import ListItemSP, dual_button_item_sp
 from openpilot.system.ui.widgets.html_render import HtmlRenderer, ElementType
 
 
@@ -34,6 +38,45 @@ class InstructionItem(ListItemSP):
   def _parse_description(self, new_desc):
     super()._parse_description(new_desc.replace('\n', '<br>'))
     self._prev_description = new_desc
+
+
+class StateCard(Widget):
+  """Brand-local compact status; no shared list row/title overhead."""
+  def __init__(self, text):
+    super().__init__()
+    self.text = text
+    self.previous = None
+    self._html_renderer = HtmlRenderer(text='', text_size={ElementType.P: 52},
+                                       text_color=rl.Color(235, 235, 235, 255))
+
+  @property
+  def description(self):
+    return self.text()
+
+  def _update_state(self):
+    super()._update_state()
+    text = self.description
+    if text != self.previous:
+      self._html_renderer.parse_html_content(escape(text).replace('\n', '<br>'))
+      self.previous = text
+      self._resize()
+
+  def _resize(self):
+    self._rect.height = self._html_renderer.get_total_height(max(1, int(self._rect.width - 32))) + 16
+
+  def set_parent_rect(self, rect):
+    super().set_parent_rect(rect)
+    self._rect.width = rect.width
+    self._update_state()
+    self._resize()
+
+  def _render(self, rect):
+    self._html_renderer.render(rl.Rectangle(rect.x + 16, rect.y + 8, rect.width - 32, rect.height - 16))
+
+
+STAGES = {'loading_helper': 'Loading flash helper', 'erasing': 'Erasing flash', 'writing': 'Writing flash',
+          'tool_verify': 'Programmer verify', 'readback': 'Reading flash',
+          'files': 'Checking bundled files', 'maintenance': 'Checking maintenance conditions'}
 
 
 PHASES = {
@@ -68,21 +111,85 @@ class FpgaUpdatePanel(Widget):
     self.job_started = 0.
     self.status = read_status()
     self.dialog = None
-    self._firmware = InstructionItem(lambda: tr('FPGA firmware identity'),
-                                     lambda: firmware_details(getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)))
-    self._status = InstructionItem(lambda: tr('FPGA Firmware Update'), self.details)
+    self._firmware = StateCard(self.firmware_summary)
+    self._status = StateCard(self.summary)
     self._connection = InstructionItem(
       lambda: tr('Cable connection'), lambda: tr(
         'Connect the FPGA board with a Micro USB (5-pin) data cable to the comma USB2 port using a USB-C to USB-A adapter. '
         + 'A charge-only cable cannot program the FPGA.'),
     )
-    self.items = [self._firmware,
-      self._connection, self._status,
-      button_item_sp(lambda: tr('Start FPGA update'), lambda: tr('Start'), callback=lambda: self.confirm('program'), enabled=self.can_program),
-      button_item_sp(lambda: tr('FPGA recovery tools'), lambda: tr('Open'), callback=self.recovery_tools, enabled=self.can_program),
-      button_item_sp(lambda: tr('Back'), lambda: tr('Back'), callback=gui_app.pop_widget),
+    self._start = Button(lambda: tr('Start FPGA update'), lambda: self.confirm('program'),
+                         font_size=52, button_style=ButtonStyle.PRIMARY)
+    self._start.set_rect(rl.Rectangle(0, 0, 0, 132))
+    self._start.set_enabled(self.can_program)
+    self._back = Button(lambda: tr('Back'), gui_app.pop_widget, font_size=44)
+    self.items = [self._firmware, self._status,
+      dual_button_item_sp(lambda: tr('Details and connection help'), lambda: tr('FPGA recovery tools'),
+                          self.show_details, self.recovery_tools),
     ]
-    self.scroller = Scroller(self.items, line_separator=True, spacing=0)
+    self.scroller = Scroller(self.items, line_separator=False, spacing=16)
+
+  def firmware_summary(self):
+    view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
+    current = version_text(view.current) if view is not None and view.enabled else tr('Unknown')
+    target = (version_text(view.target) if view is not None and view.enabled else
+              f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}')
+    return tr('Last observed: {}').format(current) + '\n' + tr('Bundled firmware: {}').format(target)
+
+  def failure_summary(self):
+    evidence = self.status.get('usb_evidence') or {}
+    reason = evidence.get('reason') if isinstance(evidence, dict) else None
+    labels = {
+      'missing': 'FPGA USB disappeared. Check the cable and power; reconnect and retry.',
+      'inventory_error': 'FPGA USB identity could not be read. Check the connection and retry.',
+      'address_changed': 'FPGA USB reconnected with a different address. Search and confirm again.',
+      'identity_changed': 'The selected FPGA USB device changed. Search and confirm again.',
+      'ambiguous': 'More than one FPGA USB device matched. Search and select again.',
+    }
+    if isinstance(reason, str) and reason in labels:
+      return tr(labels[reason])
+    error = str(self.status.get('error', ''))
+    if 'Selected FPGA USB disconnected or changed' in error:
+      return tr('FPGA USB disappeared or changed. Check the connection and retry.')
+    if error:
+      # Keep untranslated tool output and progress bars in the detail dialog.
+      return tr('The update failed. Open details for the recorded cause.')
+    return ''
+
+  def summary(self):
+    phase = tr(PHASES.get(self.status.get('phase'), 'Idle'))
+    if self.status.get('phase') == 'recovery_required':
+      verified = self.status.get('image_verified') is True
+      phase += ' - ' + tr('Verified; reboot required' if verified else 'Flash unverified')
+    stage = self.status.get('substage')
+    if stage in STAGES:
+      phase += ': ' + tr(STAGES[stage])
+    percent = self.status.get('percent')
+    if isinstance(percent, int | float) and 0 <= percent <= 100:
+      phase += f' {percent:.1f}%'
+    if self.status.get('phase') != 'idle':
+      label = 'Current operation' if self.status.get('phase') in ACTIVE_PHASES else 'Last operation'
+      phase = tr(label) + ': ' + phase
+    elapsed = self.status.get('elapsed', 0.)
+    if self.child is not None and self.child.poll() is None and self.status.get('started_at') is not None:
+      elapsed = max(0., time.monotonic() - self.status['started_at'])
+    lines = [tr(self.usb_message), f'{phase} | {tr("Elapsed")}: {elapsed:.0f} s']
+    failed = self.status.get('failed_substage') or self.status.get('failed_phase')
+    if failed in STAGES or failed in PHASES:
+      lines.append(tr('Failed stage') + ': ' + tr(STAGES.get(failed, PHASES.get(failed))))
+    reason = self.failure_summary()
+    if reason:
+      lines.append(reason)
+    if self.status.get('phase') in ('awaiting_onroad', 'boot_unconfirmed', 'boot_mismatch', 'complete'):
+      lines.append(self.status_guidance())
+    elif self.status.get('phase') != 'recovery_required':
+      lines.append(tr('Park / Manual Offroad / Maintain power'))
+    return '\n'.join(lines)
+
+  def show_details(self):
+    view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
+    text = firmware_details(view) + '\n\n' + self.details() + '\n\n' + self._connection.description
+    gui_app.push_widget(ConfirmDialog(escape(text).replace('\n', '<br>'), tr('OK'), cancel_text='', rich=True))
 
   def available(self):
     return selected(self.params) and ui_state.is_offroad() and self.scan is None and (self.child is None or self.child.poll() is not None)
@@ -95,8 +202,7 @@ class FpgaUpdatePanel(Widget):
   def details(self):
     phase = tr(PHASES.get(self.status.get('phase'), 'Idle'))
     stage = self.status.get('substage')
-    labels = {'erasing': 'Erasing flash', 'writing': 'Writing flash', 'tool_verify': 'Programmer verify', 'readback': 'Reading flash',
-              'files': 'Checking bundled files', 'maintenance': 'Checking maintenance conditions'}
+    labels = STAGES
     if stage in labels:
       phase += ': ' + tr(labels[stage])
     percent = self.status.get('percent')
@@ -105,7 +211,7 @@ class FpgaUpdatePanel(Widget):
     elapsed = self.status.get('elapsed', 0.)
     if self.child is not None and self.child.poll() is None and self.status.get('started_at') is not None:
       elapsed = max(0., time.monotonic() - self.status['started_at'])
-    error = str(self.status.get('error', ''))[:1000]
+    error = str(self.status.get('error', ''))[:6144]
     for hint in (
       'FPGA USB access denied. Check device permissions, then retry.',
       'FPGA USB interface could not be claimed. Close the process using it, then retry.',
@@ -118,6 +224,15 @@ class FpgaUpdatePanel(Widget):
       failed_stage = self.status.get('failed_substage')
       if failed_stage in labels:
         error = f'{tr(labels[failed_stage])}\n{error}'
+    reported_at = self.status.get('reported_at')
+    if isinstance(reported_at, int | float) and reported_at > 0:
+      error = tr('Recorded at') + ': ' + time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(reported_at)) + '\n' + error
+    evidence = self.status.get('usb_evidence')
+    if isinstance(evidence, dict):
+      error += '\n' + json.dumps(evidence, ensure_ascii=False, sort_keys=True)
+    kernel = self.status.get('usb_kernel')
+    if isinstance(kernel, dict):
+      error += '\n' + json.dumps(kernel, ensure_ascii=False, sort_keys=True)
     previous = tr('Last operation') if self.child is None or self.child.poll() is not None else tr('Current operation')
     guidance = self.status_guidance()
     evidence = self.status.get('maintenance_evidence', {})
@@ -254,9 +369,6 @@ class FpgaUpdatePanel(Widget):
   def show_event(self):
     super().show_event()
     self.scroller.show_event()
-    self._firmware.show_description(True)
-    self._connection.show_description(True)
-    self._status.show_description(True)
 
   def hide_event(self):
     super().hide_event()
@@ -291,4 +403,8 @@ class FpgaUpdatePanel(Widget):
         }
 
   def _render(self, rect):
-    self.scroller.render(rect)
+    self._back.render(rl.Rectangle(rect.x, rect.y, 190, 80))
+    gui_label(rl.Rectangle(rect.x + 218, rect.y, rect.width - 218, 80), tr('FPGA Firmware Update'), font_size=52)
+    self.scroller.render(rl.Rectangle(rect.x, rect.y + 96, rect.width, max(1, rect.height - 244)))
+    # Keep the single primary action reachable even when failure details wrap.
+    self._start.render(rl.Rectangle(rect.x, rect.y + rect.height - 132, rect.width, 132))

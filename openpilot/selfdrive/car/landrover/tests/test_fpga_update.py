@@ -306,6 +306,113 @@ def test_stale_job_retains_failure_phase_and_recovery_marker(tmp_path):
   assert 'interrupted' in status['error']
 
 
+@pytest.mark.parametrize('phase', ['failed', 'recovery_required'])
+def test_terminal_failure_survives_comma_reboot_without_losing_cause(tmp_path, phase):
+  if phase == 'recovery_required':
+    m.write_json(tmp_path / 'maintenance.json', {'verified': False})
+  saved = {'phase': phase, 'boot_id': 'previous-boot', 'failed_phase': 'programming',
+           'failed_substage': 'loading_helper', 'error': 'Selected FPGA USB disconnected or changed', 'elapsed': 5.46}
+  m.write_json(tmp_path / 'status.json', saved)
+  assert m.read_status(tmp_path) == saved | {'recovery_required': phase == 'recovery_required'}
+  assert json.loads((tmp_path / 'status.json').read_text()) == saved
+
+
+def test_sram_progress_on_both_pipes_preserves_separate_partial_lines():
+  changes = []
+  code = ("import os,time; os.write(1,b'Load SR'); time.sleep(.05); "
+          "os.write(2,b'Writing: [==] 12.00%\\r'); time.sleep(.05); os.write(1,b'AM: [==] 90.97%\\r')")
+  result = p.run_tool([sys.executable, '-c', code], lambda: None, timeout=3., progress=lambda *a: changes.append(a))
+  assert result.code == 0
+  assert ('loading_helper', 90.97) in changes and ('writing', 12.) in changes
+
+
+@pytest.mark.parametrize('kind', ['missing', 'address_changed', 'identity_changed', 'ambiguous', 'inventory_error'])
+def test_usb_abort_reason_is_precise_bounded_and_serial_free(kind):
+  expected = p.Device('3-1', 'private-serial', 3, 2)
+  present = p.DeviceInventory()
+  if kind == 'address_changed':
+    present.append(replace(expected, address=3))
+  elif kind == 'identity_changed':
+    present.append(replace(expected, serial='other-private-serial'))
+  elif kind == 'ambiguous':
+    present.extend([expected, expected])
+  elif kind == 'inventory_error':
+    present.errors.append({'port': '3-1', 'attribute': 'serial', 'errno': 5})
+  with pytest.raises(p.ToolError) as error:
+    p.require_device(expected, present, time.monotonic())
+  evidence = error.value.usb_evidence
+  assert evidence['reason'] == kind and evidence['last_seen_age'] >= 0
+  assert 'private-serial' not in json.dumps(evidence)
+
+
+def test_sysfs_read_failure_is_not_silently_reported_as_absence(tmp_path):
+  device = tmp_path / '3-1'
+  device.mkdir()
+  (device / 'idVendor').write_text('0403')
+  (device / 'idProduct').write_text('6011')
+  found = p.devices(tmp_path)
+  assert found == [] and found.errors == [{'port': '3-1', 'attribute': 'serial', 'errno': 2}]
+
+
+def test_descriptor_diagnostics_preserve_reported_version_without_claiming_a_chip(tmp_path):
+  device = p.Device('3-1', 'private-serial', 3, 2)
+  path = tmp_path / device.port
+  path.mkdir()
+  expected = {'idVendor': '0403', 'idProduct': '6011', 'bcdDevice': '3600', 'bNumInterfaces': '4', 'speed': '480'}
+  for name, value in expected.items():
+    (path / name).write_text(value)
+  (path / 'serial').write_text(device.serial)
+  assert p.device_descriptor(device, tmp_path) == expected
+
+
+def test_tool_termination_retains_usb_evidence_for_the_worker():
+  evidence = {'reason': 'address_changed', 'observed': [{'port': '3-1', 'bus': 3, 'address': 3}]}
+  def check():
+    raise p.ToolError('Selected FPGA USB disconnected or changed', usb_evidence=evidence)
+  with pytest.raises(p.ToolError) as error:
+    p.run_tool([sys.executable, '-c', 'import time; time.sleep(5)'], check, timeout=2.)
+  assert error.value.usb_evidence == evidence and 'returncode=' in str(error.value)
+
+
+def test_usb_abort_evidence_and_helper_stage_reach_durable_result(job_setup, monkeypatch):
+  factory, events, _, _, programmer = job_setup
+  evidence = {'reason': 'missing', 'observed': []}
+  def fail(self, path):
+    self.progress('loading_helper', 90.97)
+    raise p.ToolError('Selected FPGA USB disconnected or changed', usb_evidence=evidence)
+  monkeypatch.setattr(programmer, 'program', fail)
+  monkeypatch.setattr(w, 'kernel_usb_evidence', lambda started: {'available': False})
+  job = factory()
+  with pytest.raises(p.ToolError):
+    job.run('program', '1-2', p.Device('1-2', 'test', 1, 3).token)
+  saved = json.loads((job.directory / 'last-result.json').read_text())
+  assert saved['usb_evidence'] == evidence and saved['failed_substage'] == 'loading_helper'
+  assert saved['failed_phase'] == 'programming' and saved['reported_at'] > 0
+  assert m.blocked(job.directory) and 'verify' not in events and 'reboot' not in events
+
+
+def test_usb_kernel_evidence_is_bounded_timed_and_redacts_serial(monkeypatch):
+  text = '[   1.0] usb old event\n'
+  text += ''.join(f'[  12.0] usb event {i}\n' for i in range(30))
+  text += '[  12.0] usb SerialNumber: private-serial\n'
+  seen = []
+  def run(args, **kwargs):
+    seen.append((args, kwargs))
+    return SimpleNamespace(returncode=0, stdout=text)
+  monkeypatch.setattr(w.subprocess, 'run', run)
+  result = w.kernel_usb_evidence(10.)
+  assert result['available'] and len(result['lines']) == 16
+  assert '[redacted]' in result['lines'][-1]
+  assert 'private-serial' not in json.dumps(result) and 'old event' not in json.dumps(result)
+  assert seen[0][0] == ['dmesg', '-s', '65536'] and seen[0][1]['timeout'] == 2.
+  monkeypatch.setattr(w.subprocess, 'run', lambda *a, **k: SimpleNamespace(returncode=1, stdout=''))
+  assert w.kernel_usb_evidence(10.) == {'available': False, 'returncode': 1}
+  def timeout(*args, **kwargs):
+    raise w.subprocess.TimeoutExpired('dmesg', 2.)
+  monkeypatch.setattr(w.subprocess, 'run', timeout)
+  assert w.kernel_usb_evidence(10.) == {'available': False}
+
+
 def test_device_token_binds_selection_and_replug(job_setup):
   factory, events, *_ = job_setup
   d = p.Device('1-2', 'test', 1, 3)

@@ -38,7 +38,8 @@ def finish_scan(view):
 def test_menu_open_is_read_only_with_visible_connection_help(panel):
   view, state, popen, params = panel
   view.show_event()
-  assert view._connection.description_visible and view._status.description_visible
+  assert view._connection not in view.items  # Long help is opened on demand.
+  assert view._status in view.items and view._start not in view.items  # Fixed bottom action.
   assert 'Micro USB (5-pin)' in view._connection.description
   assert 'USB2' in view._connection.description and 'USB-C to USB-A' in view._connection.description
   view._update_state()
@@ -298,6 +299,38 @@ def test_current_connection_is_separate_from_previous_failure_and_text_is_larger
   assert text.startswith('FPGA USB connected.')
   assert 'Last operation: Failed' in text and 'old failure' in text
   from openpilot.system.ui.widgets.html_render import ElementType
-  assert all(item._html_renderer.styles[ElementType.P]['size'] == 48 for item in (view._connection, view._status, view._firmware))
+  assert all(item._html_renderer.styles[ElementType.P]['size'] == 52 for item in (view._status, view._firmware))
   view._status._update_state()
-  assert sum(element.type == ElementType.BR for element in view._status._html_renderer.elements) == text.count('\n')
+  assert sum(element.type == ElementType.BR for element in view._status._html_renderer.elements) == view.summary().count('\n')
+
+
+def test_primary_status_uses_short_reason_not_raw_bars_and_keeps_recovery_visible(panel):
+  view, _, popen, _ = panel
+  view.status = {'phase': 'recovery_required', 'failed_phase': 'programming', 'failed_substage': 'loading_helper',
+                 'error': 'Selected FPGA USB disconnected or changed; first=Load SRAM: [====] 90.97%; tail=repeated',
+                 'usb_evidence': {'reason': 'missing'}, 'elapsed': 5.46}
+  text = view.summary()
+  assert 'Loading flash helper' in text and 'USB disappeared' in text and 'unverified' in text
+  assert 'first=' not in text and 'tail=' not in text and '[====]' not in text
+  assert 'first=' in view.details()
+  popen.assert_not_called()
+
+
+def test_detail_help_is_read_only_escaped_and_separate_from_start(panel, monkeypatch):
+  view, _, popen, _ = panel
+  view.status = {'phase': 'failed', 'error': '<untrusted tool output>'}
+  captured = {}
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', lambda item: None)
+  monkeypatch.setattr(fpga, 'ConfirmDialog', lambda text, *a, **kw: captured.update(text=text, options=kw))
+  view.show_details()
+  assert '&lt;untrusted tool output&gt;' in captured['text']
+  assert 'Micro USB' in captured['text'] and captured['options']['cancel_text'] == ''
+  popen.assert_not_called()
+
+
+def test_verified_reboot_failure_is_not_labeled_as_unverified_flash(panel):
+  view, _, popen, _ = panel
+  view.status = {'phase': 'recovery_required', 'image_verified': True, 'failed_phase': 'rebooting', 'elapsed': 10.}
+  assert 'Verified; reboot required' in view.summary()
+  assert 'unverified' not in view.summary()
+  popen.assert_not_called()

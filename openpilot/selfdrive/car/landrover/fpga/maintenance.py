@@ -60,7 +60,7 @@ def read_status(directory: Path = STATE_DIR) -> dict:
       raise ValueError('Invalid FPGA status')
     if not isinstance(value.get('phase'), str):
       raise ValueError('Invalid FPGA phase')
-    for key in ('elapsed', 'updated_at', 'started_at', 'phase_elapsed', 'percent'):
+    for key in ('elapsed', 'updated_at', 'started_at', 'phase_elapsed', 'percent', 'reported_at'):
       if key in value and (type(value[key]) not in (int, float) or not math.isfinite(value[key]) or value[key] < 0):
         raise ValueError('Invalid FPGA status number')
     for key in ('substage', 'error', 'failed_phase', 'failed_substage'):
@@ -69,7 +69,9 @@ def read_status(directory: Path = STATE_DIR) -> dict:
     # A verified flash may wait across a comma reboot for a new onroad CAN
     # observation. It is not an interrupted flash job.
     pending_phases = ('awaiting_onroad', 'boot_unconfirmed', 'boot_mismatch')
-    interrupted = value.get('boot_id', boot_id()) != boot_id() and value['phase'] not in pending_phases
+    # A terminal failure is already a durable result. A comma reboot must not
+    # replace its original failed stage/tool cause with a generic interruption.
+    interrupted = value.get('boot_id', boot_id()) != boot_id() and value['phase'] in ACTIVE_PHASES
     if value['phase'] in ACTIVE_PHASES and not interrupted:
       try:
         with lease(directory / 'job.lock'):
