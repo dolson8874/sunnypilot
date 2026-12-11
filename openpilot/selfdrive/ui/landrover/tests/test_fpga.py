@@ -220,7 +220,7 @@ def test_multiple_boards_and_replacement_board_require_selection(panel, monkeypa
   monkeypatch.setattr(view, 'confirm_selected', confirm)
   view.confirm('program')
   finish_scan(view)
-  assert set(view.dialog.options) == {replacement.port, other.port}
+  assert set(view.dialog.options) == {fpga.device_label(replacement), fpga.device_label(other)}
   view.dialog._callback(DialogResult.CANCEL)
   confirm.assert_not_called()
   popen.assert_not_called()
@@ -545,3 +545,47 @@ def test_offscreen_inline_card_does_not_render_or_poll_buttons(panel, monkeypatc
   monkeypatch.setattr(view._details, 'render', draw)
   view._render(rl.Rectangle(550, 1100, 1560, 200))
   draw.assert_not_called()
+
+
+def test_confirmation_shows_description_and_lsusb_address_without_topology_or_serial(panel, monkeypatch):
+  view, _, popen, _ = panel
+  device = programmer.Device('3-1', 'synthetic-private', 3, 2, description='Xilinx Flexray Gateway Board')
+  view.device, view.port = device, device.port
+  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  labels = []
+  monkeypatch.setattr(fpga, 'MaintenanceConfirmDialog', lambda label, callback: labels.append(label) or object())
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
+  view.confirm_selected('program')
+  assert labels == ['003:002 · Xilinx Flexray Gateway Board']
+  assert '3-1' not in labels[0] and device.serial not in labels[0]
+  popen.assert_not_called()
+
+
+def test_same_description_on_two_boards_selects_by_address_then_preserves_worker_binding(panel, monkeypatch):
+  view, _, popen, _ = panel
+  first = programmer.Device('3-1', 'synthetic-first', 3, 2, description='Xilinx Flexray Gateway Board')
+  second = programmer.Device('3-2', 'synthetic-second', 3, 3, description=first.description)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'devices', lambda: [first, second])
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
+  view.confirm_selected = Mock()
+  view.confirm('program'); finish_scan(view)
+  assert view.dialog.options == ['003:002 · Xilinx Flexray Gateway Board', '003:003 · Xilinx Flexray Gateway Board']
+  view.dialog.selection = view.dialog.options[1]
+  view.dialog._callback(DialogResult.CONFIRM)
+  assert view.device is second and view.port == '3-2'
+  view.confirm_selected.assert_called_once_with('program')
+  popen.assert_not_called()
+
+
+def test_unknown_description_falls_back_without_guessing_board_name_or_showing_topology():
+  assert fpga.device_label(programmer.Device('3-1', 'synthetic-private', 3, 2)) == '003:002 · FTDI USB (0403:6011)'
+
+
+def test_device_description_in_rich_confirmation_is_escaped(panel, monkeypatch):
+  view, _, _, _ = panel
+  device = programmer.Device('3-1', 'synthetic-private', 3, 2, description='<board> & test')
+  captured = []
+  monkeypatch.setattr(fpga.MaintenanceConfirmDialog, 'set_text', lambda self, text: captured.append(text))
+  fpga.MaintenanceConfirmDialog(fpga.device_label(device), lambda result: None)
+  assert '&lt;board&gt; &amp; test' in captured[0] and '<board>' not in captured[0]

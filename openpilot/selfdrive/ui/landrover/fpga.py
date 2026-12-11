@@ -32,11 +32,16 @@ def connection_help():
             + 'A charge-only cable cannot program the FPGA.')
 
 
+def device_label(device):
+  # USB address matches lsusb; topology remains an internal worker argument.
+  return f'{device.bus:03d}:{device.address:03d} · {device.description or "FTDI USB (0403:6011)"}'
+
+
 class MaintenanceConfirmDialog(ConfirmDialog):
   """One confirmation for every manually requested Offroad update."""
-  def __init__(self, port, callback):
+  def __init__(self, device_name, callback):
     super().__init__('', tr('Continue'), rich=True, callback=callback)
-    text = tr('Selected USB device: {}').format(port) + '\n\n' + tr(
+    text = tr('Selected USB device: {}').format(device_name) + '\n\n' + tr(
       'The comma will remain Offroad during the update. Keep stable power until verification and FPGA reboot finish. '
       'An interrupted write may require recovery. Continue?')
     self.set_text(escape(text).replace('\n', '<br>'))
@@ -361,17 +366,17 @@ class FpgaUpdateCard(Widget):
       self.port = self.device.port
       self.confirm_selected(operation)
       return
-    options = [d.port for d in found]
+    options = [device_label(d) for d in found]
     def choose(result):
       if result == DialogResult.CONFIRM and self.dialog.selection in options:
-        self.port = self.dialog.selection
-        self.device = self.last_device = found[options.index(self.port)]
+        self.device = self.last_device = found[options.index(self.dialog.selection)]
+        self.port = self.device.port
         if operation is not None:
           self.confirm_selected(operation)
     # A single board is shown in the following confirmation. Ambiguous
     # inventories always require an explicit selection before confirmation.
     self.dialog = MultiOptionDialog(tr('Select FPGA device'), options, '', callback=choose)
-    self.dialog.selection = self.port if self.port in options else options[0]
+    self.dialog.selection = next((label for device, label in zip(found, options, strict=True) if device.port == self.port), options[0])
     gui_app.push_widget(self.dialog)
 
   def offroad_ready(self):
@@ -391,7 +396,7 @@ class FpgaUpdateCard(Widget):
     def confirmed(result):
       if result == DialogResult.CONFIRM:
         self.start(operation)
-    dialog = MaintenanceConfirmDialog(self.device.port, confirmed)
+    dialog = MaintenanceConfirmDialog(device_label(self.device), confirmed)
     gui_app.push_widget(dialog)
 
   def start(self, operation):

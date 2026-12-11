@@ -8,7 +8,7 @@ import stat
 import subprocess
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from collections.abc import Callable
 
@@ -55,6 +55,7 @@ class Device:
   serial: str
   bus: int
   address: int
+  description: str = field(default="", compare=False, repr=False)
 
   @property
   def identity(self) -> str:
@@ -83,6 +84,21 @@ class DeviceInventory(list):
     self.errors = []
 
 
+def usb_description(path: Path) -> str:
+  """Optional display text only; never used for device ownership or matching."""
+  def text(name):
+    try:
+      with (path / name).open(encoding='utf-8', errors='replace') as f:
+        value = f.read(256)
+      return ' '.join(''.join(c if c.isprintable() else ' ' for c in value).split())[:96]
+    except OSError:
+      return ''
+  product, manufacturer = text('product'), text('manufacturer')
+  if product:
+    return product if not manufacturer or manufacturer.casefold() in product.casefold() else f'{manufacturer} {product}'[:128]
+  return f'{manufacturer} USB (0403:6011)' if manufacturer else ''
+
+
 def devices(sysfs: Path = Path('/sys/bus/usb/devices')) -> list[Device]:
   found = DeviceInventory()
   for p in sorted(sysfs.glob('*')):
@@ -104,7 +120,7 @@ def devices(sysfs: Path = Path('/sys/bus/usb/devices')) -> list[Device]:
       attribute = 'busnum'
       bus = int((p / attribute).read_text())
       attribute = 'devnum'
-      found.append(Device(p.name, serial, bus, int((p / attribute).read_text())))
+      found.append(Device(p.name, serial, bus, int((p / attribute).read_text()), description=usb_description(p)))
     except (OSError, ValueError) as error:
       if len(found.errors) < 8:
         found.errors.append({'port': p.name, 'attribute': attribute, 'errno': getattr(error, 'errno', None)})

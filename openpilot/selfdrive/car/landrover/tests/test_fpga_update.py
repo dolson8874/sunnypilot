@@ -502,3 +502,38 @@ def test_installed_build2_bundle_matches_host_pins_and_existing_jtag_profile():
   assert release['image_sha256'] == w.TRUSTED_IMAGE_SHA256 == 'ddbd005e4d6b08360d9a99b6dc00e8ea9dfd916d3d563b8592351a46a7f1aa7f'
   assert release['write_region'] == [0, profile.region_end] == [0, 0x180000]
   assert profile.flash_program_width == 1 and release['boot_interface'] == 'SPIx4'
+
+
+@pytest.mark.parametrize('product,manufacturer,expected', [
+  ('Flexray Gateway Board', 'Xilinx', 'Xilinx Flexray Gateway Board'),
+  ('Xilinx Flexray Gateway Board', 'Xilinx', 'Xilinx Flexray Gateway Board'),
+  ('Flexray Gateway Board', None, 'Flexray Gateway Board'),
+  (None, 'Xilinx', 'Xilinx USB (0403:6011)'),
+  (None, None, ''),
+  ('  Flexray\nGateway\x00Board\u202e  ', ' Xilinx\t', 'Xilinx Flexray Gateway Board'),
+])
+def test_optional_usb_description_is_bounded_and_does_not_change_binding(tmp_path, product, manufacturer, expected):
+  path = tmp_path / '3-1'; path.mkdir()
+  for name, value in {'idVendor':'0403', 'idProduct':'6011', 'serial':'synthetic-private', 'busnum':'3', 'devnum':'2'}.items():
+    (path / name).write_text(value)
+  for name, value in (('product', product), ('manufacturer', manufacturer)):
+    if value is not None: (path / name).write_text(value)
+  found = p.devices(tmp_path)
+  assert len(found) == 1 and found.errors == []
+  device = found[0]
+  assert (device.bus, device.address, device.port, device.description) == (3, 2, '3-1', expected)
+  original = p.Device('3-1', 'synthetic-private', 3, 2)
+  assert device == original and hash(device) == hash(original)
+  assert device.token == original.token and device.identity == original.identity
+  assert device.description not in repr(device) if device.description else True
+
+
+def test_oversized_or_unreadable_display_descriptors_do_not_reject_a_board(tmp_path):
+  path = tmp_path / '3-1'; path.mkdir()
+  for name, value in {'idVendor':'0403', 'idProduct':'6011', 'serial':'synthetic-private', 'busnum':'3', 'devnum':'2',
+                      'product':'Z' * 10000, 'manufacturer':'Y' * 10000}.items():
+    (path / name).write_text(value)
+  device = p.devices(tmp_path)[0]
+  assert len(device.description) <= 128
+  (path / 'product').unlink(); (path / 'product').mkdir()  # Optional unreadable text.
+  assert p.devices(tmp_path)[0].token == device.token
