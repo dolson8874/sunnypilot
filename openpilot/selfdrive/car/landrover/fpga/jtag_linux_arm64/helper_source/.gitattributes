@@ -1,0 +1,2 @@
+# Retain delivered source bytes so helper_info input hashes survive checkout.
+* -text whitespace=cr-at-eol

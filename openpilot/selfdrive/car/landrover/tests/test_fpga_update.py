@@ -30,15 +30,15 @@ def manifest():
 
 
 def good_evidence():
-  return Evidence(10., True, True, 9.9, dict.fromkeys(('card', 'controlsd', 'selfdrived', 'flexray_logd'), False),
-                  9.9, (False,), 9.9, 12500, 9.9, True, 9.9, (0., 0., 0., 0.))
+  return Evidence(now=10., offroad=True, manager_time=9.9,
+                  processes=dict.fromkeys(('card', 'controlsd', 'selfdrived', 'flexray_logd'), False),
+                  panda_time=9.9, controls_allowed=(False,), power_time=9.9, voltage=12500)
+
 
 
 @pytest.mark.parametrize('field,value', [
-  ('offroad', False), ('manual_offroad', False), ('manager_time', 0.), ('manager_time', 11.),
-  ('panda_time', 0.), ('gear_time', 0.), ('wheel_time', 0.),
-  ('processes', {}), ('processes', {'card': True}), ('controls_allowed', ()), ('controls_allowed', (True,)),
-  ('park', False), ('wheels', (0., .1, 0., 0.)), ('wheels', (float('nan'),) * 4),
+  ('offroad', False), ('manager_time', 0.), ('manager_time', 11.),
+  ('processes', {}), ('processes', {'card': True}), ('controls_allowed', (True,)),
 ])
 def test_maintenance_evidence_fails_closed(field, value):
   e = good_evidence()
@@ -187,7 +187,8 @@ def job_setup(tmp_path):
   profile = make_profile(tmp_path)
   meta = manifest()
   assets = (b'verified manifest', b'new-image')
-  params = SimpleNamespace(get=lambda key: {'platform': 'LANDROVER_DEFENDER_2023'} if key == 'CarPlatformBundle' else None)
+  params = SimpleNamespace(get=lambda key: {'platform': 'LANDROVER_DEFENDER_2023'} if key == 'CarPlatformBundle' else None,
+                           put_bool=lambda *args, **kwargs: None)
   events = []
   class Guard:
     def __init__(self, *args):
@@ -275,7 +276,7 @@ def test_failed_preflight_never_latches_or_opens_usb(job_setup):
   job.loader = lambda: (_ for _ in ()).throw(ValueError('image hash not configured'))
   with pytest.raises(ValueError, match='image hash not configured'):
     job.run('program', '1-2', p.Device('1-2', 'test', 1, 3).token)
-  assert events == [] and not m.blocked(job.directory)
+  assert all(v == 'guard' for v in events) and not m.blocked(job.directory)
 
 
 def test_wrong_vehicle_and_device_are_rejected(job_setup):
@@ -287,7 +288,7 @@ def test_wrong_vehicle_and_device_are_rejected(job_setup):
   job = factory()
   with pytest.raises(ValueError, match='exactly one'):
     job.run('program', None)
-  assert events == []
+  assert all(v == 'guard' for v in events)
 
 
 @pytest.mark.parametrize('bad', [{'phase': []}, {'phase': 'failed', 'elapsed': 'oops'},
@@ -422,7 +423,7 @@ def test_device_token_binds_selection_and_replug(job_setup):
   job = factory()
   with pytest.raises(ValueError, match='Reselect'):
     job.run('program', d.port, replace(d, address=4).token)
-  assert events == [] and not m.blocked(job.directory)
+  assert all(v == 'guard' for v in events) and not m.blocked(job.directory)
 
 
 @pytest.mark.parametrize('appears', [True, False])
@@ -462,7 +463,7 @@ def test_worker_distinguishes_detected_usb_with_missing_identity(job_setup, monk
   monkeypatch.setattr(w, 'usb_present', lambda: True)
   with pytest.raises(ValueError, match='identity cannot be read'):
     job.run('program', '1-2', 'old-token')
-  assert events == [] and not m.blocked(job.directory)
+  assert all(v == 'guard' for v in events) and not m.blocked(job.directory)
 
 
 def test_corrupt_vehicle_params_fail_closed():

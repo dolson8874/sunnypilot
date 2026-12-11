@@ -110,18 +110,18 @@ def test_program_flow_does_not_wait_for_offroad_can_or_modify_panda(job_setup): 
   assert m.read_status(job.directory)['phase'] == 'complete'
 
 
-def test_file_preflight_does_not_claim_ready_when_park_is_unconfirmed(job_setup):  # noqa: F811 - imported shared pytest fixture
+def test_offroad_preparation_failure_does_not_claim_files_were_checked(job_setup):  # noqa: F811 - imported shared pytest fixture
   factory, events, *_ = job_setup
   job = factory()
   class BadGuard:
     last_evidence = {'voltage_mV': 154, 'power_source': 'peripheralState.voltage'}
     def check(self):
       # Stop immediately in this fixture; real transient evidence has a bounded wait.
-      raise ValueError('Park evidence is unconfirmed')
+      raise ValueError('Capture process state is unconfirmed')
   job.guard_factory = lambda *args: BadGuard()
   with pytest.raises(ValueError, match='unconfirmed'):
     job.run('preflight')
   status = m.read_status(job.directory)
-  assert status['files_verified'] and not status['maintenance_verified'] and status['phase'] == 'failed'
+  assert not status['files_verified'] and not status['maintenance_verified'] and status['phase'] == 'failed'
   assert status['maintenance_evidence']['voltage_mV'] == 154
   assert not events and not m.blocked(job.directory)

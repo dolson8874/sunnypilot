@@ -285,7 +285,7 @@ def test_onroad_transition_during_search_discards_confirmation(panel, monkeypatc
   state.is_offroad = lambda: False
   view._update_state()
   assert view.scan is None
-  push.assert_not_called()
+  assert push.call_count == 1  # Offroad guidance only; no update confirmation.
   popen.assert_not_called()
 
 
@@ -349,7 +349,7 @@ def test_matching_firmware_can_still_start_manual_reinstallation(panel, monkeypa
   popen.assert_not_called()
 
 
-def test_usb_connection_choice_is_inside_start_confirmation_and_not_saved(panel, monkeypatch):
+def test_single_confirmation_has_no_connection_selector_and_cancel_is_read_only(panel, monkeypatch):
   view, _, popen, params = panel
   monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('3-1', 'synthetic', 3, 2)])
@@ -358,24 +358,32 @@ def test_usb_connection_choice_is_inside_start_confirmation_and_not_saved(panel,
   view.confirm('program')
   finish_scan(view)
   dialog = push.call_args.args[0]
-  assert isinstance(dialog, fpga.MaintenanceConfirmDialog) and dialog.mode == 'vehicle'
-  assert len(view.items) == 3  # No new settings item or separate bench page.
-  dialog.choose('usb')
+  assert isinstance(dialog, fpga.MaintenanceConfirmDialog) and not hasattr(dialog, 'mode_buttons')
+  assert len(view.items) == 3
   dialog._callback(DialogResult.CANCEL)
   popen.assert_not_called()
   assert not params.get_bool('OffroadMode')
   view.confirm('program')
   finish_scan(view)
-  dialog = push.call_args.args[0]
-  assert dialog.mode == 'vehicle'
-  dialog.choose('usb')
-  dialog._callback(DialogResult.CONFIRM)
+  push.call_args.args[0]._callback(DialogResult.CONFIRM)
   argv = popen.call_args.args[0]
-  assert argv[-3:] == ['--maintenance-mode', 'usb', '--vehicle-disconnected']
-  assert not params.get_bool('OffroadMode')  # Only the checked worker holds Offroad.
+  assert '--maintenance-mode' not in argv and '--vehicle-disconnected' not in argv
+  assert not params.get_bool('OffroadMode')
 
 
-def test_onroad_transition_after_usb_confirmation_never_starts_worker(panel, monkeypatch):
+def test_onroad_start_only_shows_guidance_and_does_not_scan_or_launch(panel, monkeypatch):
+  view, state, popen, _ = panel
+  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  push = Mock()
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
+  state.is_offroad = lambda: False
+  assert view.can_program()  # The enabled action explains why Offroad is needed.
+  view.confirm('program')
+  assert view.scan is None and push.call_count == 1
+  popen.assert_not_called()
+
+
+def test_onroad_transition_after_confirmation_never_starts_worker(panel, monkeypatch):
   view, state, popen, _ = panel
   monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('3-1', 'synthetic', 3, 2)])
@@ -384,17 +392,15 @@ def test_onroad_transition_after_usb_confirmation_never_starts_worker(panel, mon
   view.confirm('program')
   finish_scan(view)
   dialog = push.call_args.args[0]
-  dialog.choose('usb')
   state.is_offroad = lambda: False
   dialog._callback(DialogResult.CONFIRM)
+  assert push.call_count == 2
   popen.assert_not_called()
 
 
-def test_usb_status_does_not_request_park_and_shows_detected_can_reason(panel):
+def test_status_does_not_request_park_cable_selection_or_can_reception(panel):
   view, _, _, _ = panel
-  view.status = {'phase': 'programming', 'maintenance_mode': 'usb'}
-  assert 'Park' not in view.summary()
-  assert 'Keep vehicle cables disconnected' in view.summary()
-  view.status = {'phase': 'recovery_required', 'maintenance_mode': 'usb',
-                 'error': 'Vehicle CAN traffic detected. Use vehicle-connected maintenance.'}
-  assert 'Vehicle CAN traffic detected' in view.summary()
+  for status in ({'phase': 'programming'}, {'phase': 'programming', 'maintenance_mode': 'usb'}):
+    view.status = status  # Old receipts still render without obsolete mode instructions.
+    assert 'Park' not in view.summary() and 'cables disconnected' not in view.summary()
+    assert 'Offroad' in view.summary()

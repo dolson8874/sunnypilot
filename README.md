@@ -220,7 +220,7 @@ File integrity and maintenance readiness are separate results. The update does
 not gate on the reported voltage or its reception age. `peripheralState`
 voltage in **mV** is recorded for information only and does not confirm stable
 vehicle power. Keep stable power throughout programming and verification.
-Manual Offroad, Park, stationary wheels, stopped control/capture processes and
+Actual Offroad state, stopped control/capture processes and
 Panda controls disabled are still required. A failure shows its actual stage
 and reason rather than incorrectly asking for the image files again.
 
@@ -275,27 +275,29 @@ does not write the image but also loads a helper and reboots the FPGA, interrupt
 normal operation. Same-version reinstall is supported. Tool percentages apply
 to individual stages; 100% alone does not mean the entire operation succeeded.
 
-The existing start confirmation selects **Vehicle connected** or **USB only**;
-there is no separate settings menu or branch. Vehicle-connected maintenance
-requires manual **Offroad**, **Park** and fresh stationary wheel signals.
-USB-only maintenance is for a board disconnected from all vehicle-side CAN and
-FlexRay cables. It requires an already-Offroad comma and explicit disconnection
-confirmation, but does not require vehicle gear or wheel CAN. The worker checks
-fresh manager/Panda states, stopped control/capture processes and disabled Panda
-control permission in both cases. USB-only maintenance also observes a quiet CAN
-subscription before starting and aborts if vehicle CAN appears. Missing CAN alone
-never selects this mode or proves the physical cables are disconnected.
+The single **Start FPGA update** action works while the comma is **Offroad**.
+Onroad attempts only show an instruction to switch Offroad. There is no
+vehicle/USB mode selector. Missing CAN, gear, wheel or firmware-identity data
+does not block a manual update, including a same-version reinstall.
 
-After these checks, the USB-only worker latches the existing Offroad setting;
-you do not have to select it again. It keeps that hold after success or failure,
-and never modifies Panda configuration. Keep stable power throughout maintenance.
-After a verified update and reconnection to the vehicle, use
-**Settings → Device → Exit Always Offroad** to return to normal operation
-and confirm the reported firmware. A failed write requires recovery first.
-Vehicle control and FlexRay capture must be stopped and Panda control permission
-disabled. Interface **A/JTAG** programs the flash; interface
-**B/SPI** is released by the logger and is not an update transport. CAN1 update
-traffic, new FPGA protocols and control firmware changes are not added.
+The worker rechecks actual Offroad state and stopped control/capture processes,
+then holds the existing Offroad setting through the operation. It does not
+change Panda configuration or automatically return Onroad. USB ownership,
+device identity, bundled files and independent image/tool/helper hashes remain
+checked. Missing USB, busy interfaces or invalid files produce specific errors.
+Keep stable power until verification and FPGA reboot finish. A failed write
+requires recovery before normal operation.
+
+After successful write/readback/reboot, use **Settings → Device → Exit Always
+Offroad** when ready to return to normal operation and confirm the reported
+firmware. Without CAN, completion of flash verification remains recorded while
+firmware identity confirmation waits for onroad reception.
+
+Interface **A/JTAG** programs the flash using the board-specific relay1 SRAM
+helper. The helper fixes relay output to 1 and disables FlexRay/CAN transmission;
+it does not run the normal gateway or prove the physical relay contact state.
+Interface **B/SPI** is released by the logger and is not an update transport.
+CAN1 update traffic, new FPGA protocols and control firmware changes are not added.
 
 The assets and pure verifier live in `opendbc_repo/opendbc/car/landrover/`;
 the host worker lives in `openpilot/selfdrive/car/landrover/fpga/`. A SHA-256-pinned
@@ -321,7 +323,7 @@ Only the host-pinned/profile-configured erase region is allowed. Single-image wr
 have no A/B rollback or resume guarantee. Interruption may require JTAG
 reprogramming from the beginning. A durable maintenance marker prevents an
 automatic return to onroad while flash verification is incomplete. After write,
-independent readback and reboot, manual Offroad remains selected. Return to onroad
+independent readback and reboot, Offroad remains selected. Return to onroad
 to confirm the expected firmware from fresh CAN identity records. Local bounded
 status/last-result records and USB failure evidence are kept under
 `/data/fpga_updates/defender/`. The page keeps the primary action visible and

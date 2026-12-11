@@ -18,7 +18,7 @@ from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, USB_LOCK, blocked, boot_id, lease, sync_dir, write_json
 from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Programmer, device_descriptor, devices, usb_present, validate_profile
-from openpilot.selfdrive.car.landrover.fpga.vehicle import LiveGuard, MAINTENANCE_MODES
+from openpilot.selfdrive.car.landrover.fpga.vehicle import LiveGuard
 
 # User-approved hash-only integrity policy. Never trust only the adjacent manifest.
 # Values are from the shared 2.0.0/build2 delivery; hardware validation remains pending.
@@ -77,7 +77,7 @@ def readiness(params) -> str:
     return 'The expected FPGA image SHA-256 must be configured.'
   if not BOARD_PROFILES:
     return 'The bundled C3 JTAG programmer, helper and board configuration are required.'
-  return 'Start update to confirm the vehicle connection and check the files, device and maintenance conditions.'
+  return 'Start update while Offroad to check the files and USB device. Vehicle CAN reception is not required.'
 
 
 def kernel_usb_evidence(started):
@@ -103,7 +103,7 @@ class Job:
     self.loader, self.inventory, self.guard_factory, self.programmer_factory = loader, inventory, guard_factory, programmer_factory
     self.cancelled = False
     self.started = time.monotonic()
-    self.meta = {}
+    self.meta = {'files_verified': False, 'maintenance_verified': False}
     self.progress_at = 0.
     self.progress_stage = None
     self.phase = None
@@ -121,7 +121,6 @@ class Job:
     if 'substage' in fields:
       self.current_substage = fields['substage']
     value = {'phase': phase, 'operation': getattr(self, 'operation', None), 'pid': os.getpid(), 'elapsed': now - self.started,
-             'maintenance_mode': getattr(self, 'mode', 'vehicle'),
              'reported_at': time.time(),
              'phase_elapsed': now - self.phase_at, 'boot_id': self.job_boot_id, 'stages': list(self.trace),
              'recovery_required': blocked(self.directory), 'updated_at': now, 'started_at': self.started, **self.meta, **fields}
@@ -137,15 +136,9 @@ class Job:
       self.progress_stage, self.progress_at = stage, now
       self.report(phase, substage=stage, percent=percent)
 
-  def run(self, operation: str, port: str | None = None, device_token: str | None = None,
-          mode: str = 'vehicle', vehicle_disconnected: bool = False):
+  def run(self, operation: str, port: str | None = None, device_token: str | None = None):
     if operation not in OPERATIONS:
       raise ValueError('Unsupported FPGA operation')
-    if mode not in MAINTENANCE_MODES:
-      raise ValueError('Unsupported FPGA maintenance mode')
-    if mode == 'usb' and vehicle_disconnected is not True:
-      raise ValueError('Confirm that all vehicle CAN/FlexRay cables are disconnected before USB-only maintenance')
-    self.mode = mode
     self.operation = operation
     self.directory.mkdir(parents=True, exist_ok=True)
     with lease(self.directory / 'job.lock'):
@@ -159,14 +152,44 @@ class Job:
                     usb_kernel=kernel_usb_evidence(self.started) if usb_evidence is not None else None)
         raise
 
+  def check_guard(self, guard):
+    if self.cancelled:
+      raise RuntimeError('FPGA maintenance interrupted; reprogram from the beginning if writing started')
+    try:
+      guard.check()
+    except RuntimeError:
+      self.meta['maintenance_verified'] = False
+      raise
+    else:
+      self.meta['maintenance_verified'] = True
+    finally:
+      evidence = getattr(guard, 'last_evidence', None)
+      if evidence is not None:
+        self.meta['maintenance_evidence'] = evidence
+
+  def wait_for_idle(self, guard):
+    deadline = time.monotonic() + 4.
+    while True:
+      try:
+        self.check_guard(guard)
+        return
+      except RuntimeError:
+        if self.cancelled or time.monotonic() >= deadline:
+          raise
+        time.sleep(.05)
+
   def _run(self, operation, port, device_token):
     if not defender_selected(self.params):
       raise ValueError('FPGA maintenance is limited to the selected Defender')
-    self.report('preflight', operation=operation, substage='files')
+    self.report('preflight', operation=operation, substage='maintenance')
+    guard = self.guard_factory(self.params)
+    self.wait_for_idle(guard)
+    self.report('preflight', substage='files')
     assets, manifest, profile = self.loader()
     digest = hashlib.sha256(assets[0]).hexdigest()
-    self.meta = {'manifest_sha256': digest, 'firmware_version': manifest['firmware_version'], 'build_id': manifest['build_id'],
-                 'files_verified': True, 'maintenance_verified': False}
+    self.meta.update({'helper_file': profile.bridge.name, 'helper_sha256': profile.bridge_sha256,
+                 'manifest_sha256': digest, 'firmware_version': manifest['firmware_version'], 'build_id': manifest['build_id'],
+                 'files_verified': True, 'maintenance_verified': False})
     present = self.inventory()
     if not present:
       if usb_present():
@@ -181,33 +204,9 @@ class Job:
       self.meta['device_identity'] = selected[0].identity
       self.meta['usb_descriptor'] = device_descriptor(selected[0])
     self.report('preflight', substage='maintenance')
-    guard = (self.guard_factory(self.params, profile.diagnostic_bus, 'usb') if self.mode == 'usb' else
-             self.guard_factory(self.params, profile.diagnostic_bus))
     def check():
-      if self.cancelled:
-        raise RuntimeError('FPGA maintenance interrupted; reprogram from the beginning if writing started')
-      try:
-        guard.check()
-      except RuntimeError:
-        self.meta['maintenance_verified'] = False
-        raise
-      else:
-        self.meta['maintenance_verified'] = True
-      finally:
-        evidence = getattr(guard, 'last_evidence', None)
-        if evidence is not None:
-          self.meta['maintenance_evidence'] = evidence
-    # Wait only for fresh evidence, never infer Park from a cached CarState.
-    deadline = time.monotonic() + 4.
-    while True:
-      try:
-        check()
-        break
-      except RuntimeError:
-        if self.cancelled or time.monotonic() >= deadline:
-          raise
-        time.sleep(.05)
-    self.meta['maintenance_verified'] = True
+      self.check_guard(guard)
+    self.wait_for_idle(guard)
     if operation == 'preflight':
       self.report('ready', operation=operation, devices=len(present),
                   note='Files and current maintenance conditions passed. Start update rechecks both before writing.')
@@ -224,15 +223,13 @@ class Job:
         raise ValueError('Only the verified release/device can be rebooted by this operation')
     self.meta['image_verified'] = operation == 'reboot'
     marker = {'manifest_sha256': digest, 'port': port, 'device_identity': selected[0].identity,
-              'verified': operation == 'reboot', 'maintenance_mode': self.mode}
+              'verified': operation == 'reboot'}
     write_json(self.directory / 'maintenance.json', marker)
-    if self.mode == 'usb':
-      # Hold an already-Offroad device only after explicit USB confirmation
-      # and fresh idle/control checks. Never change Panda configuration.
-      # Keep the hold after success or failure; returning onroad is manual.
-      check()
-      self.params.put_bool('OffroadMode', True, block=True)
-      self.meta['offroad_hold'] = True
+    # Hold the already-Offroad device only after files and idle checks passed.
+    # Success/failure never automatically returns the device Onroad.
+    check()
+    self.params.put_bool('OffroadMode', True, block=True)
+    self.meta['offroad_hold'] = True
     self.report('waiting_for_usb', operation=operation)
     with lease(self.usb_lock):
       check()
@@ -276,8 +273,7 @@ class Job:
         # after the user explicitly returns to normal onroad operation.
         self.meta.update(image_verified=True, boot_verified=False, diagnostic_bus=profile.diagnostic_bus,
                          rebooted_at=after)
-        pending = {**self.meta, 'operation': operation, 'maintenance_mode': self.mode,
-                   'boot_id': self.job_boot_id, 'started_at': self.started}
+        pending = {**self.meta, 'operation': operation, 'boot_id': self.job_boot_id, 'started_at': self.started}
         write_json(self.directory / 'pending-boot.json', pending)
         self.report('awaiting_onroad', note='Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception.')
         (self.directory / 'maintenance.json').unlink()
@@ -289,8 +285,6 @@ def main():
   parser.add_argument('operation', choices=OPERATIONS)
   parser.add_argument('--port')
   parser.add_argument('--device-token')
-  parser.add_argument('--maintenance-mode', choices=MAINTENANCE_MODES, default='vehicle')
-  parser.add_argument('--vehicle-disconnected', action='store_true')
   args = parser.parse_args()
   from openpilot.common.hardware import HARDWARE, PC
   if PC or HARDWARE.get_device_type() != 'tici':
@@ -300,7 +294,7 @@ def main():
     job.cancelled = True
   signal.signal(signal.SIGINT, stop)
   signal.signal(signal.SIGTERM, stop)
-  job.run(args.operation, args.port, args.device_token, args.maintenance_mode, args.vehicle_disconnected)
+  job.run(args.operation, args.port, args.device_token)
 
 
 if __name__ == '__main__':

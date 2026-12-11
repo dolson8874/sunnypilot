@@ -1641,3 +1641,15 @@ msgstr "휠 속도 신호의 최신 수신이 필요합니다. 차량 CAN 연결
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "USB write, verification and reboot finished. Reconnect to the vehicle, then exit Offroad to confirm firmware reception."
 msgstr "USB 기록·검증·재부팅이 끝났습니다. 차량에 다시 연결한 뒤 오프로드를 해제해 펌웨어 수신을 확인하세요."
+
+msgid "Switch to Offroad before updating the FPGA."
+msgstr "FPGA 업데이트는 오프로드에서 진행하세요."
+
+msgid "Start update while Offroad to check the files and USB device. Vehicle CAN reception is not required."
+msgstr "오프로드에서 업데이트를 시작하면 파일과 USB 장치를 확인합니다. 차량 CAN 수신은 필요하지 않습니다."
+
+msgid "The comma will remain Offroad during the update. Keep stable power until verification and FPGA reboot finish. An interrupted write may require recovery. Continue?"
+msgstr "업데이트 중에는 오프로드 상태가 유지됩니다. 검증과 FPGA 재부팅이 끝날 때까지 전원을 유지하세요. 기록이 중단되면 복구가 필요할 수 있습니다. 계속하시겠습니까?"
+
+msgid "Keep the comma Offroad and maintain stable power until verification and reboot finish."
+msgstr "검증과 재부팅이 끝날 때까지 오프로드와 안정적인 전원을 유지하세요."

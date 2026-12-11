@@ -1,9 +1,15 @@
 # Third-party materials
 
-openFPGALoader and its selected spiOverJtag helper are from
+The unmodified openFPGALoader tool and underlying JTAG/SPI HDL are from
 https://github.com/trabucayre/openFPGALoader at commit
 65b656e4f0b3a85bcf28e30702d0311abfb798d9. Original source and Apache-2.0 text are
-included. No upstream source files were changed for this build.
+included. No upstream source files were changed for the executable build.
+
+The selected relay1-v1 helper adds a board wrapper and constraints from
+flexray-interceptor commit 31eda9f70c6189825e812d329edab09614f335bc. Its original
+upstream HDL and Apache-2.0 text remain unchanged in helper_source/. The delivery
+metadata, source inputs and build/test scripts are included with their provenance.
+This board modification applies to the helper, not the ARM tool's source.
 
 Linked materials: libusb 1.0.27 (LGPL-2.1-or-later), libftdi 1.5 (library source
 SPDX LGPL-2.1-only), zlib 1.3.1 (zlib license), Ubuntu glibc 2.39 and GCC runtime

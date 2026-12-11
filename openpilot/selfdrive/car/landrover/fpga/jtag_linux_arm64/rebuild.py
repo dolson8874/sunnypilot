@@ -5,7 +5,8 @@ Uses the included sources and an extracted Ubuntu ARM64 cross toolchain.
 This script never executes the target binary or opens a USB device.
 """
 import argparse
-import gzip
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -22,7 +23,32 @@ def unpack(archive, directory):
     source.extractall(directory, filter='data')
 
 
-def build(cross_root: Path, work: Path, output: Path, sources: Path):
+def copy_helper(helper_dir: Path, output: Path):
+  """Rebuilding the tool must not silently restore the generic upstream helper."""
+  # The development recipe uses the same independent pins as the host.
+  import runpy
+  pins = runpy.run_path(str(Path(__file__).resolve().parent.parent / 'tool_bundle.py'))
+  name = pins['HELPER_NAME']
+  data = (helper_dir / name).read_bytes()
+  if len(data) != pins['HELPER_BYTES'] or hashlib.sha256(data).hexdigest() != pins['HELPER_SHA256']:
+    raise ValueError('Pinned board helper integrity check failed')
+  info = json.loads((helper_dir / 'helper_info.json').read_text())
+  if (info['source_commit'] != pins['HELPER_SOURCE_COMMIT'] or info['upstream_commit'] != pins['SOURCE_COMMIT']
+      or info['file'] != {'name': name, 'bytes': len(data), 'sha256': pins['HELPER_SHA256']}):
+    raise ValueError('Pinned board helper provenance does not match')
+  for rel, expected in info['inputs_sha256'].items():
+    path = Path(rel)
+    if path.is_absolute() or '..' in path.parts:
+      raise ValueError('Invalid helper source path')
+    if hashlib.sha256((helper_dir / 'helper_source' / path).read_bytes()).hexdigest() != expected:
+      raise ValueError('Helper source integrity check failed')
+  (output / name).write_bytes(data)
+  (output / name).chmod(0o644)
+  shutil.copyfile(helper_dir / 'helper_info.json', output / 'helper_info.json')
+  shutil.copytree(helper_dir / 'helper_source', output / 'helper_source')
+
+
+def build(cross_root: Path, work: Path, output: Path, sources: Path, helper_dir: Path):
   work.mkdir(parents=True, exist_ok=False)
   output.mkdir(parents=True, exist_ok=False)
   cross_root = cross_root.resolve()
@@ -81,8 +107,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
   shutil.copyfile(loader_build / 'openFPGALoader', binary)
   run([compiler / 'aarch64-linux-gnu-strip', '--strip-unneeded', binary], cwd=work, env=env)
   binary.chmod(0o755)
-  helper = work / 'openFPGALoader/spiOverJtag/spiOverJtag_xc7s50csga324.bit.gz'
-  (output / 'spiOverJtag_xc7s50csga324.bit').write_bytes(gzip.decompress(helper.read_bytes()))
+  copy_helper(helper_dir, output)
   print(f'Prepared {output}. Target execution and final validation are separate.')
 
 
@@ -92,5 +117,7 @@ if __name__ == '__main__':
   parser.add_argument('--work-dir', required=True, type=Path)
   parser.add_argument('--output', required=True, type=Path)
   parser.add_argument('--sources', type=Path, default=Path(__file__).with_name('sources.tar.xz'))
+  parser.add_argument('--helper-dir', type=Path, default=Path(__file__).parent,
+                      help='Pinned relay1 helper, metadata and helper_source directory')
   args = parser.parse_args()
-  build(args.cross_root, args.work_dir, args.output, args.sources)
+  build(args.cross_root, args.work_dir, args.output, args.sources, args.helper_dir)

@@ -10,9 +10,18 @@ Preparing this bundle is not a hardware-success result.
   FTDI and Xilinx support are enabled; udev, USB scanning and unrelated backends
   are disabled. Windows, a system package installation and a compiler are not
   needed on the comma device.
-- `spiOverJtag_xc7s50csga324.bit`: the decompressed package-specific upstream
-  helper from that commit. This is the temporary JTAG-to-flash bridge, separate
-  from the Defender firmware image in opendbc. It was not rebuilt with Vivado.
+- `spiOverJtag_xa7s50csga324_relay1_v1.bit`: board-specific temporary SRAM
+  bridge, built from helper source `31eda9f70c6189825e812d329edab09614f335bc`.
+  It retains upstream USER1 v2 / USER4 `02.00`, fixes G16 relay to 1 and holds
+  FlexRay TXEN/TXD plus CAN standby/TXD at 1. Normal FlexRay forwarding, vehicle
+  control and logging are absent. This is not the operational flash BIN.
+- `helper_info.json` and `helper_source/`: delivered helper provenance and the
+  twelve hash-identified build/test/source inputs. Source bytes are preserved
+  through Git checkout. The helper is 271931 bytes, SHA-256
+  `70990acdfbc1cb1f692b59e31032ef2ede515e85229d4d16d2b7e4632478c9ab`.
+  The FPGA team's simulations/STA are recorded in metadata; this host integration
+  does not rerun them or establish relay contacts, reconfiguration behavior,
+  external I/O timing, physical flash access or USB reliability.
 - `build-info.json`: source/toolchain/material versions, file lengths and hashes.
   Artifact hashes were generated while packaging and independently checked
   during local software validation. This file does not grant trust: host code pins executable/helper
@@ -27,7 +36,7 @@ Preparing this bundle is not a hardware-success result.
 The host selects the configured FT4232H interface A and checks the single FPGA
 IDCODE `0x0362F093` plus flash JEDEC `0x20BA18` before programming. The production
 part reported by the FPGA project is `xa7s50csga324-1Q`; the backend/helper uses
-its `xc7s50csga324` package identifier. IDCODE does not prove package, speed grade,
+its existing `xc7s50csga324` alias; the delivered BIT header identifies `xa7s50csga324`. IDCODE does not prove package, speed grade,
 PCB revision or authenticity. The PCB revision remains unspecified in metadata.
 The flash is MT25QL128/16 MiB, image offset 0, erase end 0x180000. Its initial
 JTAG clock is 1 MHz, separate from the unchanged B/SPI logging clock of 7.5 MHz.
@@ -48,6 +57,12 @@ CMake, make and pkg-config:
 python3 rebuild.py --cross-root /path/to/extracted-toolchain \
   --work-dir /tmp/new-c3-jtag-build --output /tmp/new-c3-jtag-artifacts
 ```
+
+The helper directory defaults to this bundle; `--helper-dir` may specify another
+complete delivery matching the independent host pins. The recipe checks and
+copies the board helper, metadata and source inputs. It never restores the generic
+upstream helper as a fallback. Building the BIT itself requires the FPGA build
+recipe and Vivado; this script only rebuilds the ARM tool.
 
 Both output directories must be new. The command builds only; it does not run
 regression tests, execute the ARM tool, access hardware or replace host hash pins.

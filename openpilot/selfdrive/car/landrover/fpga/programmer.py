@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
 
-from openpilot.selfdrive.car.landrover.fpga.tool_bundle import TOOL_SHA256, HELPER_SHA256
+from openpilot.selfdrive.car.landrover.fpga.tool_bundle import TOOL_SHA256, HELPER_SHA256, HELPER_NAME, HELPER_BYTES
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class Profile:
   frequency: int
   diagnostic_bus: int = 1
   flash_program_width: int = 1
+  bridge_bytes: int | None = None
 
 
 # Host configuration for the known board, tool/helper hashes and erase range.
@@ -41,7 +42,7 @@ BOARD_PROFILES: dict[str, Profile] = {
     name='flexrayGateway-xa7s50-mt25ql128-v1', board='flexrayGateway', layout='mt25ql128-single-image-zero-v1',
     part='xc7s50csga324', idcode=0x0362f093, jedec=0x20ba18, region_end=0x180000,
     tool=BUNDLED_TOOL_ROOT / 'openFPGALoader-aarch64', tool_sha256=TOOL_SHA256,
-    bridge=BUNDLED_TOOL_ROOT / 'spiOverJtag_xc7s50csga324.bit', bridge_sha256=HELPER_SHA256,
+    bridge=BUNDLED_TOOL_ROOT / HELPER_NAME, bridge_sha256=HELPER_SHA256, bridge_bytes=HELPER_BYTES,
     frequency=1_000_000, diagnostic_bus=1, flash_program_width=1,
   ),
 }
@@ -144,6 +145,8 @@ def validate_profile(profile: Profile, manifest: dict) -> None:
     if not path.is_absolute() or path.is_symlink() or not re.fullmatch('[0-9a-f]{64}', expected):
       raise ValueError('Invalid configured FPGA tool/helper path or fingerprint')
     info = path.stat()
+    if path == profile.bridge and profile.bridge_bytes is not None and info.st_size != profile.bridge_bytes:
+      raise ValueError('FPGA helper length does not match the host pin')
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
       raise ValueError('FPGA programmer/helper must be regular and not writable by other users')
     with path.open('rb') as f:
