@@ -113,7 +113,7 @@ def test_verify_boot_and_failure_have_distinct_visible_stages(panel, phase, labe
 
 
 def test_missing_profile_or_manifest_cannot_enable_writes(panel, monkeypatch):
-  assert worker.TRUSTED_IMAGE_SHA256 == '4595c0cf4e1c790ec5d53f5b2e1b78b79728631ef48ffdbe5c32668be22996d7'
+  assert worker.TRUSTED_IMAGE_SHA256 == 'ddbd005e4d6b08360d9a99b6dc00e8ea9dfd916d3d563b8592351a46a7f1aa7f'
   assert 'flexrayGateway-xa7s50-mt25ql128-v1' in programmer.BOARD_PROFILES
   monkeypatch.setattr(worker, 'BOARD_PROFILES', {})
   assert not worker.programming_configured()
@@ -333,4 +333,17 @@ def test_verified_reboot_failure_is_not_labeled_as_unverified_flash(panel):
   view.status = {'phase': 'recovery_required', 'image_verified': True, 'failed_phase': 'rebooting', 'elapsed': 10.}
   assert 'Verified; reboot required' in view.summary()
   assert 'unverified' not in view.summary()
+  popen.assert_not_called()
+
+
+def test_matching_firmware_can_still_start_manual_reinstallation(panel, monkeypatch):
+  view, _, popen, _ = panel
+  view.status = {'phase': 'complete', 'image_verified': True}
+  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('3-1', 'synthetic', 3, 2)])
+  view.confirm_selected = Mock()
+  assert view.can_program()
+  view.confirm('program')
+  finish_scan(view)
+  view.confirm_selected.assert_called_once_with('program')
   popen.assert_not_called()

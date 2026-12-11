@@ -287,12 +287,12 @@ schema-2 BIN bundle and host-configured board/tool/helper profile are
 required. No release signature or public key is required. The host pins the
 expected image hash, version/build, source identifier, size, part and erase region
 from the shared release independently of the neighboring manifest. This verifies
-file integrity, not publisher authentication. The current 2.0.0/build1 image is
+file integrity, not publisher authentication. The current 2.0.0/build2 image is
 bundled with its manifest and C3 Linux/ARM programmer/helper configuration.
-Build 1 carries the display-unit flag and H together in CAN1 0x1FB format 1;
+Build 2 preserves the build1 display-unit flag and H pairing in CAN1 0x1FB format 1;
 install the compatible host and actual Panda firmware before programming it.
-The shared build0 image remains available for legacy recovery. Known build0
-observations receive a build1 update reminder; arbitrary build IDs are not
+The shared build0/build1 images remain available for legacy recovery. Known
+build0/build1 observations receive a build2 update reminder; arbitrary build IDs are not
 ordered numerically and do not trigger an automatic installation.
 Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
 linked and ships with its sources/licenses; no Windows or target-side build is
@@ -304,9 +304,12 @@ The present backend candidate uses x1 flash writes, separately from SPIx4 boot.
 Only the host-pinned/profile-configured erase region is allowed. Single-image writes
 have no A/B rollback or resume guarantee. Interruption may require JTAG
 reprogramming from the beginning. A durable maintenance marker prevents an
-automatic return to onroad until verification and a fresh expected boot response
-succeed. Local bounded status/last-result records are kept under
-`/data/fpga_updates/defender/`. Manual Offroad remains selected after completion.
+automatic return to onroad while flash verification is incomplete. After write,
+independent readback and reboot, manual Offroad remains selected. Return to onroad
+to confirm the expected firmware from fresh CAN identity records. Local bounded
+status/last-result records and USB failure evidence are kept under
+`/data/fpga_updates/defender/`. The page keeps the primary action visible and
+shows detailed tool output and cable instructions separately.
 Hardware validation, full application and ARM builds remain pending.
 
 ### KA4 CAN FD bench setup on C3

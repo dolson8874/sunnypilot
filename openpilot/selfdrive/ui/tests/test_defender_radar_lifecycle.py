@@ -55,6 +55,38 @@ def test_f_zero_does_not_remove_an_occupied_slot_when_q_and_r_change():
   assert outputs[0] == outputs[1]
 
 
+@pytest.mark.parametrize('flag', [0, 1])
+@pytest.mark.parametrize('q_values', [(1440, 480, 160), (1458, 648, 288), (1458, 972, 648), (0, 0, 0)])
+def test_raw_fqr_decay_patterns_do_not_invalidate_a_stable_display_candidate(flag, q_values):
+  # Preserve the observed raw patterns without interpreting Q as quality/time.
+  scans = RadarMarkerScans()
+  for i, q in enumerate(q_values):
+    members = scans.decoder.layout.slots[SLOT]
+    frames = []
+    for address, data, source in scan_frames(scans, i):
+      word = int.from_bytes(data, 'little')
+      if address == members[2]:
+        word = (word & ~(2047 << 17)) | (q << 17)
+      elif address == members[3]:
+        word = (word & ~(127 << 32)) | ((0, 127, 3)[i] << 32)
+      elif address == members[4]:
+        word = (word & ~(1 << 26)) | (flag << 26)
+      frames.append(CanData(address, word.to_bytes(len(data), 'little'), source))
+    scans.update(START + i * PERIOD, [CanData(*frame) for frame in seal_frames(frames, i)])
+  assert len(scans.targets) == 1 and scans.targets[0].stable
+  assert scans.targets[0].distance == 30. and scans.targets[0].speed == 0.
+
+
+@pytest.mark.parametrize('address,bit', [(0x191, 61), (0x192, 55)])
+def test_observed_header_bits_are_not_physical_validity_gates(address, bit):
+  scans = RadarMarkerScans()
+  for i in range(3):
+    frames = [CanData(a, (int.from_bytes(data, 'little') | (1 << bit)).to_bytes(len(data), 'little') if a == address else data, bus)
+              for a, data, bus in scan_frames(scans, i)]
+    scans.update(START + i * PERIOD, [CanData(*frame) for frame in seal_frames(frames, i)])
+  assert len(scans.targets) == 1 and scans.targets[0].stable
+
+
 def test_live_snapshot_survives_old_member_age_without_rewriting_measurement_time():
   scans = tracked_scan()
   target = scans.targets[0]

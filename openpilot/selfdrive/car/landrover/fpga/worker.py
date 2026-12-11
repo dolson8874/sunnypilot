@@ -21,11 +21,11 @@ from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Pr
 from openpilot.selfdrive.car.landrover.fpga.vehicle import LiveGuard
 
 # User-approved hash-only integrity policy. Never trust only the adjacent manifest.
-# Values are from the shared 2.0.0/build1 delivery; hardware validation remains pending.
-TRUSTED_IMAGE_SHA256 = '4595c0cf4e1c790ec5d53f5b2e1b78b79728631ef48ffdbe5c32668be22996d7'
+# Values are from the shared 2.0.0/build2 delivery; hardware validation remains pending.
+TRUSTED_IMAGE_SHA256 = 'ddbd005e4d6b08360d9a99b6dc00e8ea9dfd916d3d563b8592351a46a7f1aa7f'
 EXPECTED_RELEASE = {
-  'firmware_version': '2.0.0', 'build_id': 1, 'image_bytes': 1541056,
-  'source_commit': '15f86645fad200dff0e0a0a298694b15748b121d',
+  'firmware_version': '2.0.0', 'build_id': 2, 'image_bytes': 1541500,
+  'source_commit': 'ea80eb7557b6ea5ff08c25244b998d211eaacf6f',
   'fpga_part': 'xa7s50csga324-1Q', 'write_region': [0, 0x180000],
   'board_model': 'flexrayGateway', 'board_revision': None,
 }

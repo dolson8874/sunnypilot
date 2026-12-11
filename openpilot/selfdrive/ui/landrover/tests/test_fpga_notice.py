@@ -81,7 +81,7 @@ def test_details_distinguish_current_historical_and_unknown_reception():
   view = monitor(False).view
   assert 'Last drive observation' in module.firmware_details(view)
   assert '1.1.0 / build 6' in module.firmware_details(view)
-  assert '2.0.0 / build 1' in module.firmware_details(view)
+  assert '2.0.0 / build 2' in module.firmware_details(view)
   assert 'Received firmware' in module.firmware_details(replace(view, onroad=True, historical=False))
   previous = replace(view, age=None, state='waiting')
   assert 'Previous session' in module.firmware_details(previous)

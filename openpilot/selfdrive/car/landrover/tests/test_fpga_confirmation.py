@@ -10,12 +10,12 @@ from openpilot.selfdrive.car.landrover.fpga.programmer import Device
 from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 
 BOOT = 'test-boot'
-TARGET = FirmwareIdentity(2, 0, 0, 1)
+TARGET = FirmwareIdentity(2, 0, 0, 2)
 
 
 def pending(tmp_path, **fields):
   value = {'manifest_sha256': 'hash', 'image_verified': True, 'boot_verified': False, 'diagnostic_bus': 1,
-           'firmware_version': '2.0.0', 'build_id': 1, 'boot_id': BOOT, 'rebooted_at': 10., 'started_at': 5., **fields}
+           'firmware_version': '2.0.0', 'build_id': 2, 'boot_id': BOOT, 'rebooted_at': 10., 'started_at': 5., **fields}
   m.write_json(tmp_path / 'pending-boot.json', value)
   m.write_json(tmp_path / 'status.json', value | {'phase': 'awaiting_onroad', 'updated_at': 10.})
 
@@ -30,7 +30,7 @@ def test_fresh_consistent_onroad_observation_finishes_receipt(tmp_path):
   confirm(tmp_path)
   status = json.loads((tmp_path / 'status.json').read_text())
   assert status['phase'] == 'complete' and status['image_verified'] and status['boot_verified']
-  assert status['verified_identity_at'] == 21. and status['observed_identity'] == [2, 0, 0, 1]
+  assert status['verified_identity_at'] == 21. and status['observed_identity'] == [2, 0, 0, 2]
   assert not (tmp_path / 'pending-boot.json').exists() and not m.blocked(tmp_path)
 
 
@@ -81,6 +81,17 @@ def test_pending_confirmation_can_survive_comma_restart(tmp_path):
   assert m.read_status(tmp_path)['phase'] == 'awaiting_onroad'
   confirm(tmp_path, boot='new-boot')
   assert json.loads((tmp_path / 'status.json').read_text())['phase'] == 'complete'
+
+
+@pytest.mark.parametrize('recovery', [False, True])
+def test_build1_receipt_cannot_complete_build2_or_clear_recovery(tmp_path, recovery):
+  pending(tmp_path, build_id=1, manifest_sha256='build1-manifest')
+  if recovery:
+    m.write_json(tmp_path / 'maintenance.json', {'verified': False})
+  before = {p.name: p.read_bytes() for p in tmp_path.glob('*.json')}
+  confirm(tmp_path, manifest_hash='build2-manifest')
+  assert {p.name: p.read_bytes() for p in tmp_path.glob('*.json')} == before
+  assert m.blocked(tmp_path) == recovery
 
 
 def test_program_flow_does_not_wait_for_offroad_can_or_modify_panda(job_setup):  # noqa: F811 - imported shared pytest fixture

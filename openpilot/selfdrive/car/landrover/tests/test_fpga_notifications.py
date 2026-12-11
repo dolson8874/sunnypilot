@@ -25,7 +25,8 @@ def confirmed():
 @pytest.mark.parametrize('identity,state', [(OLD, 'recommended'), (FirmwareIdentity(1, 0, 0, 1), 'recommended'),
                                            (TARGET, 'matching'), (FirmwareIdentity(10, 0, 0, 0), 'newer'),
                                            (FirmwareIdentity(2, 0, 0, 0), 'recommended'),
-                                           (FirmwareIdentity(2, 0, 0, 2), 'different'),
+                                           (FirmwareIdentity(2, 0, 0, 1), 'recommended'),
+                                           (FirmwareIdentity(2, 0, 0, 3), 'different'),
                                            (FirmwareIdentity(1, 1, 0, 999), 'different')])
 def test_release_policy_does_not_order_manual_build_ids(identity, state):
   assert classify(identity, TARGET) == state
@@ -115,6 +116,13 @@ def test_identity_decoder_reuses_bus_id_dlc_and_format_checks():
   for address, bus, raw in [(0x1fb, 1, data), (0x1fa, 0, data), (0x1fa, 1, data[:7]),
                             (0x1fa, 1, b'\x27'+data[1:]), (0x1fa, 1, b'\x1f'+data[1:])]:
     assert decode_firmware(address, bus, raw, 1) is None
+
+
+def test_build2_identity_vector_matches_the_release_without_becoming_statistics():
+  data = bytes.fromhex('2F 02 00 00 02 00 00 00')
+  assert decode_firmware(0x1fa, 1, data, 1) == TARGET == FirmwareIdentity(2, 0, 0, 2)
+  assert decode_firmware(0x1fa, 0, data, 1) is None
+  assert classify(TARGET, TARGET) == 'matching'
 
 
 @pytest.mark.parametrize('field,value', [('bus', True), ('schema', 99), ('target', [2, 0, 0, False]),
@@ -352,11 +360,12 @@ def test_invalid_manual_selection_cannot_enable_automatic_maintenance(selection)
 
 
 
-def test_build1_target_and_explicit_build0_upgrade_remind_without_writes():
-  assert TARGET == FirmwareIdentity(2, 0, 0, 1)
+@pytest.mark.parametrize("old_build", [0, 1])
+def test_build2_target_and_explicit_predecessors_remind_without_writes(old_build):
+  assert TARGET == FirmwareIdentity(2, 0, 0, 2)
   p = UpdatePolicy(TARGET, 1, BOOT)
   p.transition(True, 10.)
-  legacy = FirmwareIdentity(2, 0, 0, 0)
+  legacy = FirmwareIdentity(2, 0, 0, old_build)
   assert not p.accept(legacy, 10., 10.)
   assert p.accept(legacy, 11., 11.) and p.onroad_due(11.)
   p.acknowledge('onroad')
