@@ -3,6 +3,9 @@ import time
 import math
 from dataclasses import dataclass, field
 
+MAINTENANCE_MODES = ('vehicle', 'usb')
+USB_QUIET_SECONDS = 1.
+
 
 @dataclass
 class Evidence:
@@ -19,18 +22,31 @@ class Evidence:
   park: bool = False
   wheel_time: float = 0.
   wheels: tuple[float, ...] = ()
+  monitored_since: float = 0.
+  vehicle_can_seen: bool = False
 
-  def details(self) -> dict:
+  def details(self, mode: str = 'vehicle') -> dict:
     return {'voltage_mV': self.voltage if math.isfinite(self.voltage) else None, 'power_source': 'peripheralState.voltage',
             'voltage_check_enabled': False,
+            'maintenance_mode': mode, 'offroad': self.offroad, 'manual_offroad': self.manual_offroad,
+            'vehicle_checks_required': mode == 'vehicle', 'vehicle_can_seen': self.vehicle_can_seen,
+            'gear_age_seconds': self.now - self.gear_time if self.gear_time else None,
+            'wheel_age_seconds': self.now - self.wheel_time if self.wheel_time else None,
             'power_age_seconds': max(0., self.now - self.power_time) if math.isfinite(self.now - self.power_time) else None,
-            'park': self.park, 'stationary': len(self.wheels) == 4 and all(0 <= v <= .05 for v in self.wheels)}
+            'park': self.park if mode == 'vehicle' else None,
+            'stationary': len(self.wheels) == 4 and all(0 <= v <= .05 for v in self.wheels) if mode == 'vehicle' else None}
 
-  def require(self) -> None:
-    if not self.offroad or not self.manual_offroad:
+  def require(self, mode: str = 'vehicle') -> None:
+    if mode not in MAINTENANCE_MODES:
+      raise ValueError('Unsupported FPGA maintenance mode')
+    if not self.offroad:
+      raise RuntimeError('The comma device must be Offroad before FPGA maintenance')
+    if mode == 'vehicle' and not self.manual_offroad:
       raise RuntimeError('Select manual Offroad mode before FPGA maintenance')
-    for name, stamp, limit in (('manager', self.manager_time, 2.5), ('Panda', self.panda_time, 2.5),
-                               ('gear', self.gear_time, .5), ('wheels', self.wheel_time, .5)):
+    freshness = [('manager', self.manager_time, 2.5), ('Panda', self.panda_time, 2.5)]
+    if mode == 'vehicle':
+      freshness += [('gear', self.gear_time, .5), ('wheels', self.wheel_time, .5)]
+    for name, stamp, limit in freshness:
       if not 0 <= self.now - stamp < limit:
         raise RuntimeError(f'Fresh {name} evidence is required for FPGA maintenance')
     required = ('card', 'controlsd', 'selfdrived', 'flexray_logd')
@@ -38,21 +54,37 @@ class Evidence:
       raise RuntimeError('Vehicle control and FlexRay capture processes must be stopped')
     if not self.controls_allowed or any(self.controls_allowed):
       raise RuntimeError('Panda controls must be disabled')
-    if not self.park or len(self.wheels) != 4 or any(not 0 <= v <= .05 for v in self.wheels):
+    if mode == 'vehicle' and (not self.park or len(self.wheels) != 4 or any(not 0 <= v <= .05 for v in self.wheels)):
       raise RuntimeError('Fresh Park and stationary wheel signals are required')
+    if mode == 'usb':
+      if self.vehicle_can_seen:
+        raise RuntimeError('Vehicle CAN traffic detected. Use vehicle-connected maintenance.')
+      if not 0 < self.monitored_since <= self.now - USB_QUIET_SECONDS:
+        raise RuntimeError('Checking for vehicle CAN traffic before USB-only maintenance')
     # Voltage and its reception age are diagnostics only. The user maintains
     # stable power; an unavailable DOS voltage report does not block this job.
 
 
 class LiveGuard:
-  def __init__(self, params, diagnostic_bus: int):
+  def __init__(self, params, diagnostic_bus: int, mode: str = 'vehicle'):
     from openpilot.cereal import messaging, log
     from opendbc.can.parser import CANParser
+    from opendbc.can.dbc import DBC
+    from opendbc.car.landrover.values import CAR, DBC as LANDROVER_DBC
+    from opendbc.car import Bus
+    if mode not in MAINTENANCE_MODES:
+      raise ValueError('Unsupported FPGA maintenance mode')
+    self.mode = mode
+    self.monitored_since = time.monotonic()
+    self.vehicle_can_seen = False
     self.messaging, self.params = messaging, params
     self.unknown_panda = log.PandaState.PandaType.unknown
     self.sm = messaging.SubMaster(['deviceState', 'managerState', 'pandaStates', 'peripheralState'])
     self.can = messaging.sub_sock('can', timeout=0)
-    self.parser = CANParser('landrover_defender_2023', [('GearPRND', 20), ('WheelSpeedFront', 100), ('WheelSpeedRear', 100)], 0)
+    dbc_name = LANDROVER_DBC[CAR.LANDROVER_DEFENDER_2023][Bus.pt]
+    layout = DBC(dbc_name)
+    self.addresses = {name: layout.name_to_msg[name].address for name in ('GearPRND', 'WheelSpeedFront', 'WheelSpeedRear')}
+    self.parser = CANParser(dbc_name, [('GearPRND', 20), ('WheelSpeedFront', 100), ('WheelSpeedRear', 100)], 0)
     self.seen = {}
     self.firmware = None
     self.diagnostic_bus = diagnostic_bus
@@ -66,6 +98,10 @@ class LiveGuard:
       if msg is None:
         break
       stamp = msg.logMonoTime / 1e9
+      # A quiet subscription supplements the explicit cable-disconnection
+      # confirmation; absence of CAN alone never selects USB maintenance.
+      if 0 <= now - stamp < .5 and any(0 <= f.src < 128 for f in msg.can):
+        self.vehicle_can_seen = True
       if not msg.valid or not 0 <= now - stamp < .5:
         continue
       frames = [(f.address, bytes(f.dat), f.src) for f in msg.can]
@@ -89,14 +125,16 @@ class LiveGuard:
       processes={p.name: p.running for p in sm['managerState'].processes}, panda_time=stamp('pandaStates'),
       controls_allowed=tuple(p.controlsAllowed for p in sm['pandaStates'] if p.pandaType != self.unknown_panda),
       power_time=stamp('peripheralState'), voltage=sm['peripheralState'].voltage,
-      gear_time=self.seen.get(264, 0.), park=cp.can_valid and cp.vl['GearPRND']['PRND'] == 0 and cp.vl['GearPRND']['PRND_POS'] == 0,
-      wheel_time=min(self.seen.get(237, 0.), self.seen.get(240, 0.)),
+      gear_time=self.seen.get(self.addresses['GearPRND'], 0.),
+      park=cp.can_valid and cp.vl['GearPRND']['PRND'] == 0 and cp.vl['GearPRND']['PRND_POS'] == 0,
+      wheel_time=min(self.seen.get(self.addresses['WheelSpeedFront'], 0.), self.seen.get(self.addresses['WheelSpeedRear'], 0.)),
       wheels=(fronts['SpeedLeft'], fronts['SpeedRight'], rears['SpeedLeft'], rears['SpeedRight']),
+      monitored_since=self.monitored_since, vehicle_can_seen=self.vehicle_can_seen,
     )
-    self.last_evidence = evidence.details()
+    self.last_evidence = evidence.details(self.mode)
     self.last_evidence.update(panda_type=str(sm['peripheralState'].pandaType),
                               panda_voltage_mV=[p.voltage for p in sm['pandaStates'] if p.pandaType != self.unknown_panda])
-    evidence.require()
+    evidence.require(self.mode)
 
   def boot_matches(self, after: float, version: tuple[int, int, int], build: int) -> bool:
     self.poll()

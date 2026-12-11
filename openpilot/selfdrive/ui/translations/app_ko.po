@@ -1569,3 +1569,75 @@ msgstr "기록 시각"
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Flash unverified"
 msgstr "Flash 미검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Vehicle connected"
+msgstr "차량 연결"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB only"
+msgstr "USB 단독"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB only: confirm that all vehicle-side CAN and FlexRay cables are disconnected from the FPGA board. The comma must already be Offroad. Starting keeps Offroad selected and checks that control and logging are stopped. Park and wheel CAN are not required. Keep stable power through verification and reboot."
+msgstr "USB 단독: FPGA 보드에서 차량측 CAN·FlexRay 케이블을 모두 분리했는지 확인하세요. 콤마는 이미 오프로드 상태여야 합니다. 시작하면 오프로드를 유지하고 제어·로깅 중지를 확인합니다. P단·휠 CAN 수신은 필요하지 않습니다. 검증·재부팅까지 전원을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Keep vehicle cables disconnected / Maintain power"
+msgstr "차량 케이블 분리 유지 · 전원 유지"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Offroad / Maintain power"
+msgstr "오프로드 · 전원 유지"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Keep vehicle cables disconnected and maintain stable power until verification and reboot finish."
+msgstr "검증·재부팅이 끝날 때까지 차량 케이블 분리와 안정적인 전원을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Select manual Offroad mode before FPGA maintenance"
+msgstr "차량 연결 업데이트는 장치 메뉴에서 항상 오프로드를 먼저 켜세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "The comma device must be Offroad before FPGA maintenance"
+msgstr "FPGA 업데이트 전 콤마를 오프로드 상태로 전환하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Vehicle CAN traffic detected. Use vehicle-connected maintenance."
+msgstr "차량 CAN 수신이 감지되었습니다. 차량 연결 방식으로 진행하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh Park and stationary wheel signals are required"
+msgstr "P단·정지 휠 신호의 최신 수신이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Vehicle control and FlexRay capture processes must be stopped"
+msgstr "차량 제어와 FlexRay 수집 프로세스를 중지해야 합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Panda controls must be disabled"
+msgstr "Panda의 차량 제어 허용이 꺼져 있어야 합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Start update to confirm the vehicle connection and check the files, device and maintenance conditions."
+msgstr "업데이트 시작을 눌러 차량 연결 방식을 선택하고 파일·장치·정비 조건을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh manager evidence is required for FPGA maintenance"
+msgstr "관리자 상태의 최신 수신이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh Panda evidence is required for FPGA maintenance"
+msgstr "Panda 상태의 최신 수신이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh gear evidence is required for FPGA maintenance"
+msgstr "기어 신호의 최신 수신이 필요합니다. 차량 CAN 연결을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh wheels evidence is required for FPGA maintenance"
+msgstr "휠 속도 신호의 최신 수신이 필요합니다. 차량 CAN 연결을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB write, verification and reboot finished. Reconnect to the vehicle, then exit Offroad to confirm firmware reception."
+msgstr "USB 기록·검증·재부팅이 끝났습니다. 차량에 다시 연결한 뒤 오프로드를 해제해 펌웨어 수신을 확인하세요."

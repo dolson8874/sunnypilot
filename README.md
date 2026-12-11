@@ -275,9 +275,25 @@ does not write the image but also loads a helper and reboots the FPGA, interrupt
 normal operation. Same-version reinstall is supported. Tool percentages apply
 to individual stages; 100% alone does not mean the entire operation succeeded.
 
-Keep manual **Offroad**, **Park**, stationary wheels and stable power throughout
-maintenance. Vehicle control and FlexRay capture must be stopped and Panda
-control permission disabled. Interface **A/JTAG** programs the flash; interface
+The existing start confirmation selects **Vehicle connected** or **USB only**;
+there is no separate settings menu or branch. Vehicle-connected maintenance
+requires manual **Offroad**, **Park** and fresh stationary wheel signals.
+USB-only maintenance is for a board disconnected from all vehicle-side CAN and
+FlexRay cables. It requires an already-Offroad comma and explicit disconnection
+confirmation, but does not require vehicle gear or wheel CAN. The worker checks
+fresh manager/Panda states, stopped control/capture processes and disabled Panda
+control permission in both cases. USB-only maintenance also observes a quiet CAN
+subscription before starting and aborts if vehicle CAN appears. Missing CAN alone
+never selects this mode or proves the physical cables are disconnected.
+
+After these checks, the USB-only worker latches the existing Offroad setting;
+you do not have to select it again. It keeps that hold after success or failure,
+and never modifies Panda configuration. Keep stable power throughout maintenance.
+After a verified update and reconnection to the vehicle, use
+**Settings → Device → Exit Always Offroad** to return to normal operation
+and confirm the reported firmware. A failed write requires recovery first.
+Vehicle control and FlexRay capture must be stopped and Panda control permission
+disabled. Interface **A/JTAG** programs the flash; interface
 **B/SPI** is released by the logger and is not an update transport. CAN1 update
 traffic, new FPGA protocols and control firmware changes are not added.
 

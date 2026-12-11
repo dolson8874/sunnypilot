@@ -1,3 +1,5 @@
+2026-12-11: Added 4 existing Noto Sans CJK KR 2.004 glyphs for the USB-only update confirmation; existing outlines, metrics and notices were preserved.
+
 2026-12-11: Added six existing Noto Sans CJK KR 2.004 glyphs for the FPGA update status. Existing glyph outlines, metrics and font notices were preserved.
 
 Noto Sans CJK KR - UI subset notice
