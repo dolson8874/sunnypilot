@@ -437,7 +437,7 @@ def test_status_does_not_request_park_cable_selection_or_can_reception(panel):
   for status in ({'phase': 'programming'}, {'phase': 'programming', 'maintenance_mode': 'usb'}):
     view.status = status  # Old receipts still render without obsolete mode instructions.
     assert 'Park' not in view.summary() and 'cables disconnected' not in view.summary()
-    assert 'Offroad' in view.summary()
+    assert view.footer_text() == '' and 'Programming' in view.summary()
 
 
 def test_settings_construction_and_hidden_card_never_enumerate_usb(panel, monkeypatch):
@@ -467,7 +467,7 @@ def test_invalid_percent_is_never_drawn_or_treated_as_overall_progress(panel, pe
 def test_percent_from_a_previous_substage_is_not_reused_for_new_phases(panel, phase):
   view, _, _, _ = panel
   view.status = {'phase': 'programming', 'substage': 'writing', 'percent': 100}
-  assert view.progress_text().endswith('100.0%')
+  assert '%' not in view.progress_text()
   view.status['phase'] = phase
   assert view.progress_value() is None and '%' not in view.progress_text()
   if phase == 'awaiting_onroad':
@@ -478,7 +478,11 @@ def test_percent_from_a_previous_substage_is_not_reused_for_new_phases(panel, ph
 @pytest.mark.parametrize('value', [0, 1, 42.3, 100])
 def test_percentage_is_centered_in_the_whole_track_with_large_text(panel, monkeypatch, value):
   view, _, _, _ = panel
-  view.status = {'phase': 'programming', 'substage': 'writing', 'percent': value}
+  from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress
+  model = JobProgress('program'); model.prepare_done(); model.end(model.begin('probe'))
+  token = model.begin('program'); model.feed(token, 'erasing', 100); model.feed(token, 'writing', value)
+  view.status = {'phase': 'programming', 'operation': 'program', 'progress': model.snapshot()}
+  expected = view.progress_text()
   monkeypatch.setattr(fpga, 'measure_text_cached', lambda *args: rl.Vector2(500, 44))
   monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, *args: [text])
   labels = Mock()
@@ -490,7 +494,7 @@ def test_percentage_is_centered_in_the_whole_track_with_large_text(panel, monkey
   rect = rl.Rectangle(550, 25, 1560, 800)
   bar = view.content_layout(rect)['bar']
   view._render(rect)
-  calls = [c for c in labels.call_args_list if c.args[1] == f'Writing flash - {value:.1f}%']
+  calls = [c for c in labels.call_args_list if c.args[1] == expected]
   assert len(calls) == 2  # Shadow and foreground.
   foreground = calls[-1]
   track = foreground.args[0]
@@ -684,7 +688,7 @@ def test_substage_hundred_percent_is_not_update_complete_before_the_boot_request
   view, _, _, _ = panel
   for phase, substage in [('programming', 'writing'), ('programming', 'tool_verify'), ('verifying', 'readback')]:
     view.status = {'phase': phase, 'substage': substage, 'percent': 100}
-    assert view.progress_text().endswith('100.0%')
+    assert '%' not in view.progress_text()
   view.status = {'phase': 'rebooting', 'image_verified': True}
   assert view.progress_text() == 'Rebooting FPGA'
 
@@ -835,3 +839,121 @@ def test_incomplete_usb_inventory_revokes_current_verification(current_job):
   assert view._job_context is None and not view.current_receipt()
   view.observe_usb([device])
   assert view.progress_text() == 'Current board not verified'
+
+
+
+def finished_progress():
+  from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress
+  model = JobProgress('program'); model.prepare_done()
+  for scope in ('probe', 'program', 'readback', 'reboot'): model.end(model.begin(scope))
+  model.finish()
+  return model.snapshot()
+
+
+def test_overall_hundred_requires_current_job_successful_worker_exit_and_keeps_reception_separate(current_job):
+  view, _, _ = current_job
+  view.status.update(progress=finished_progress(), local_update_complete=True, write_result='passed',
+                     tool_verify_result='passed', readback_result='passed', reboot_result='passed',
+                     readback_bytes=1541500, expected_readback_bytes=1541500,
+                     program_successes=1, readback_successes=1, fpga_boots=1)
+  view.child = SimpleNamespace(poll=lambda: None)
+  assert view.progress_value() == 99.9 and view.progress_text() == 'Finalizing update'
+  view.child = SimpleNamespace(poll=lambda: 0)
+  assert view.progress_value() == 100 and view.progress_text() == '100% - Written and verified'
+  assert view.footer_text() == 'Onroad confirmation required.'
+  rows = dict(view.inline_info_rows())
+  assert '1,541,500/1,541,500 bytes match' == rows['Full readback']
+  assert rows['Operation counts'] == 'Write 1 | Readback 1 | Reboot 1'
+  assert 'Last operation' not in rows
+  view.status.update(phase='boot_unconfirmed')
+  assert view.progress_value() == 100 and view.progress_text() == '100% - Written and verified'
+  assert view.footer_text() == 'Firmware reception not confirmed'
+
+
+def test_completed_job_cannot_fill_a_new_or_reconnected_boards_bar(current_job):
+  view, _, device = current_job
+  view.status.update(progress=finished_progress(), local_update_complete=True)
+  assert view.progress_value() == 100
+  view.observe_usb([]); view.observe_usb([device])
+  assert view.progress_value() is None and view.progress_text() == 'Current board not verified'
+
+
+@pytest.mark.parametrize('readback,reboot,write,label', [
+  ('failed', 'pending', 'passed', 'Verification failed'),
+  ('passed', 'failed', 'passed', 'Write verified; reboot failed'),
+  ('passed', 'passed', 'passed', 'Write verified; finalization failed'),
+  ('pending', 'pending', 'failed', 'Firmware write failed'),
+])
+def test_result_categories_do_not_turn_verified_writes_into_write_failures(panel, readback, reboot, write, label):
+  view, _, _, _ = panel
+  view.status = {'phase': 'recovery_required', 'recovery_required': True, 'local_update_complete': False,
+                 'readback_result': readback, 'reboot_result': reboot, 'write_result': write, 'failed_step': 'readback'}
+  assert view.progress_text() == label and 'Recovery required' in view.footer_text()
+
+
+def test_normal_overall_progress_has_one_line_and_no_repeated_power_or_stage_rows(panel, monkeypatch):
+  from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress
+  view, _, _, _ = panel
+  model = JobProgress('program'); model.prepare_done(); model.end(model.begin('probe'))
+  token = model.begin('program'); model.feed(token, 'erasing', 100); model.feed(token, 'writing', 50)
+  view.status = {'phase': 'programming', 'operation': 'program', 'progress': model.snapshot()}
+  assert view.progress_value() == 50 and view.progress_text() == 'Overall 50% | 4/7 Writing firmware'
+  assert view.footer_text() == ''
+  monkeypatch.setattr(fpga, 'measure_text_cached', lambda *args: rl.Vector2(400, 44))
+  monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, *args: [text])
+  layout = view.content_layout(rl.Rectangle(550, 25, 1560, 1030))
+  assert layout['bar'].height == 104 and not layout['caption']
+  assert 'stage' not in layout and 'footer' not in layout
+
+
+def test_malformed_overall_metadata_does_not_reuse_the_native_percent(panel):
+  view, _, _, _ = panel
+  view.status = {'phase': 'programming', 'operation': 'program', 'percent': 100,
+                 'progress': {'schema': 1, 'overall_percent': 100}}
+  assert view.progress_value() is None and '%' not in view.progress_text()
+
+
+
+def test_local_verified_pending_runtime_is_amber_and_failure_is_red(current_job):
+  view, _, _ = current_job
+  view.status.update(progress=finished_progress(), local_update_complete=True)
+  color = view.progress_color()
+  assert (color.r, color.g, color.b) == (155, 100, 15)
+  view.status.update(phase='recovery_required')
+  color = view.progress_color()
+  assert (color.r, color.g, color.b) == (170, 45, 35)
+
+
+
+def test_final_stage_does_not_round_incomplete_work_up_to_hundred(panel):
+  from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress
+  view, _, _, _ = panel
+  model = JobProgress('program'); model.prepare_done()
+  for scope in ('probe', 'program', 'readback', 'reboot'): model.end(model.begin(scope))
+  assert model.overall == 99.9 and not model.finished
+  view.status = {'phase': 'rebooting', 'operation': 'program', 'progress': model.snapshot()}
+  assert view.progress_value() == 99.9 and view.progress_text().startswith('Overall 99%')
+  assert '100%' not in view.progress_text()
+
+
+def test_failure_caption_does_not_repeat_the_failed_stage_as_if_it_were_still_running(panel):
+  view, _, _, _ = panel
+  view.status = {'phase': 'recovery_required', 'readback_result': 'passed', 'reboot_result': 'failed',
+                 'failed_step': 'reboot', 'usb_evidence': {'reason': 'missing'}}
+  assert view.progress_text() == 'Write verified; reboot failed'
+  assert view.footer_text() == 'Recovery required - USB not connected'
+  assert 'Rebooting' not in view.footer_text()
+
+
+
+def test_stage_local_percent_is_only_a_distinct_inline_detail(panel):
+  from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress
+  view, _, _, _ = panel
+  model = JobProgress('program'); model.prepare_done(); model.end(model.begin('probe'))
+  token = model.begin('program'); model.feed(token, 'erasing', 100); model.feed(token, 'writing', 72)
+  view.status = {'phase': 'programming', 'operation': 'program', 'progress': model.snapshot(),
+                 'substage': 'writing', 'percent': 72}
+  assert view.progress_text().startswith('Overall 53%')
+  assert dict(view.inline_info_rows())['Stage progress'] == '72.0%'
+  view.status['substage'] = 'loading_helper'
+  assert 'Stage progress' not in dict(view.inline_info_rows())

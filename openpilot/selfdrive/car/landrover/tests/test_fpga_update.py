@@ -213,6 +213,7 @@ def job_setup(tmp_path):
     def verify(self, image, path):
       events.append('verify')
       self.progress('readback', 100.)
+      return len(image)
     def reboot(self):
       events.append('reboot')
   def new_job():
@@ -227,6 +228,7 @@ def test_job_program_verify_reboot_then_waits_for_manual_onroad(job_setup):
   job.run('preflight')
   assert 'probe' not in events and not m.blocked(job.directory)
   assert m.read_status(job.directory)['phase'] == 'ready'
+  assert m.read_status(job.directory)['devices'] == 1
   job.run('program', '1-2', p.Device('1-2', 'test', 1, 3).token)
   assert [v for v in events if v != 'guard'] == ['probe', 'program', 'verify', 'reboot']
   assert not m.blocked(job.directory)
@@ -537,3 +539,102 @@ def test_oversized_or_unreadable_display_descriptors_do_not_reject_a_board(tmp_p
   assert len(device.description) <= 128
   (path / 'product').unlink(); (path / 'product').mkdir()  # Optional unreadable text.
   assert p.devices(tmp_path)[0].token == device.token
+
+
+def test_job_overall_progress_is_durable_monotonic_and_hundred_only_after_cleanup(job_setup, monkeypatch):
+  factory, events, _, assets, _ = job_setup
+  job = factory()
+  records = []
+  original = w.write_json
+  def record(path, value):
+    if path.name == 'status.json':
+      records.append(json.loads(json.dumps(value)))
+      if value['progress']['overall_percent'] == 100:
+        assert not m.blocked(job.directory)
+        assert value['local_update_complete'] and value['readback_bytes'] == len(assets[1])
+    original(path, value)
+  monkeypatch.setattr(w, 'write_json', record)
+  job.run('program', '1-2', p.Device('1-2', 'test', 1, 3).token)
+  values = [r['progress']['overall_percent'] for r in records]
+  assert values == sorted(values) and values.count(100) == 1
+  last = records[-1]
+  assert last['write_result'] == last['tool_verify_result'] == last['readback_result'] == last['reboot_result'] == 'passed'
+  assert last['expected_readback_bytes'] == last['readback_bytes'] == len(assets[1])
+  assert events.count('program') == events.count('verify') == events.count('reboot') == 1
+  assert last['phase'] == 'awaiting_onroad' and not last['boot_verified']
+  assert json.loads((job.directory / 'last-result.json').read_text())['progress'] == last['progress']
+
+
+@pytest.mark.parametrize('where', ['program_verify', 'readback', 'readback_count', 'reboot', 'cleanup'])
+def test_job_failures_keep_verified_work_but_never_complete_or_retry(job_setup, monkeypatch, where):
+  factory, events, _, _, adapter = job_setup
+  job = factory()
+  if where == 'program_verify':
+    def bad(self, path):
+      events.append('program')
+      for stage in ('erasing', 'writing', 'tool_verify'): self.progress(stage, 100)
+      raise p.ToolError('verification failed after tool progress 100')
+    monkeypatch.setattr(adapter, 'program', bad)
+  elif where in ('readback', 'readback_count'):
+    def bad(self, image, path):
+      events.append('verify')
+      self.progress('readback', 100)
+      if where == 'readback': raise p.ToolError('readback content mismatch')
+      return 0
+    monkeypatch.setattr(adapter, 'verify', bad)
+  elif where == 'reboot':
+    def bad(self):
+      events.append('reboot')
+      raise p.ToolError('reset command failed')
+    monkeypatch.setattr(adapter, 'reboot', bad)
+  else:
+    original = w.sync_dir
+    def bad(path):
+      if path == job.directory and not m.blocked(job.directory):
+        raise OSError('directory sync failed after reboot')
+      original(path)
+    monkeypatch.setattr(w, 'sync_dir', bad)
+  with pytest.raises((p.ToolError, OSError, ValueError)):
+    job.run('program', '1-2', p.Device('1-2', 'test', 1, 3).token)
+  result = m.read_status(job.directory)
+  assert result['progress']['overall_percent'] < 100 and not result['local_update_complete']
+  assert result['progress']['failed'] and events.count('program') == 1
+  assert events.count('verify') <= 1 and events.count('reboot') <= 1
+  if where == 'program_verify':
+    assert result['write_result'] == 'unverified' and result['tool_verify_result'] == 'failed'
+  elif where.startswith('readback'):
+    assert result['write_result'] == 'passed' and result['readback_result'] == 'failed'
+    assert events.count('reboot') == 0
+  else:
+    assert result['readback_result'] == 'passed' and result['image_verified']
+    assert result['reboot_result'] == ('failed' if where == 'reboot' else 'passed')
+
+
+def test_explicit_second_job_gets_a_new_progress_identity(job_setup):
+  factory, events, *_ = job_setup
+  job = factory(); token = p.Device('1-2', 'test', 1, 3).token
+  job.run('program', '1-2', token)
+  first = m.read_status(job.directory)['progress']['job_id']
+  job.run('program', '1-2', token)
+  assert m.read_status(job.directory)['progress']['job_id'] != first
+  assert events.count('program') == events.count('verify') == events.count('reboot') == 2
+
+
+
+def test_failed_final_receipt_does_not_leave_a_successful_hundred(job_setup, monkeypatch):
+  from openpilot.selfdrive.car.landrover.fpga.progress import read_progress
+  factory, events, *_ = job_setup
+  job = factory(); original = w.write_json; failed = False
+  def fail_once(path, value):
+    nonlocal failed
+    if path.name == 'last-result.json' and value.get('local_update_complete') and not failed:
+      failed = True
+      raise OSError('final receipt disk failure')
+    original(path, value)
+  monkeypatch.setattr(w, 'write_json', fail_once)
+  with pytest.raises(OSError): job.run('program', '1-2', p.Device('1-2', 'test', 1, 3).token)
+  saved = m.read_status(job.directory)
+  assert saved['phase'] == 'failed' and not saved['local_update_complete']
+  assert saved['readback_result'] == saved['reboot_result'] == 'passed'
+  assert read_progress(saved)['overall_percent'] == 99.9
+  assert events.count('program') == events.count('reboot') == 1

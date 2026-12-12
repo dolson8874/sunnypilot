@@ -1882,3 +1882,91 @@ msgstr "업데이트 실패 · 안내에서 기록된 원인을 확인하세요.
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Hide"
 msgstr "접기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Preparing files and USB"
+msgstr "파일·USB 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Checking FPGA helper"
+msgstr "FPGA 보조 프로그램 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Writing firmware"
+msgstr "펌웨어 기록"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verifying written data"
+msgstr "기록 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Comparing full readback"
+msgstr "읽기 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Overall {percent:.0f}% | {step}/{total} {stage}"
+msgstr "진행 {percent:.0f}% | {step}/{total} {stage}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Write verified; reboot failed"
+msgstr "기록·검증 통과 / 재부팅 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verification failed"
+msgstr "검증 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Firmware write failed"
+msgstr "펌웨어 기록 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Finalizing update"
+msgstr "업데이트 마무리"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "100% - Written and verified"
+msgstr "100% - 기록·검증 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "100% - Verification complete"
+msgstr "100% - 검증 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Full readback"
+msgstr "읽기 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "{read:,}/{expected:,} bytes match"
+msgstr "{read:,}/{expected:,} 바이트 일치"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Operation counts"
+msgstr "작업 기록"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Write {write} | Readback {readback} | Reboot {reboot}"
+msgstr "기록 {write} | 읽기 {readback} | 재부팅 {reboot}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA worker exited unsuccessfully. Open help for the recorded result."
+msgstr "FPGA 작업 종료 오류 · 안내에서 기록을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Write verified; finalization failed"
+msgstr "기록·검증 통과 / 마무리 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Last readback"
+msgstr "이전 읽기 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "100% - Reboot command complete"
+msgstr "100% - 재부팅 요청 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Failed at {stage}"
+msgstr "{stage} 오류"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Stage progress"
+msgstr "단계 진행"

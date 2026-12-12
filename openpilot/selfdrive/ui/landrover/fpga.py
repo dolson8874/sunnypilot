@@ -15,6 +15,7 @@ from openpilot.selfdrive.car.landrover.fpga.maintenance import ACTIVE_PHASES, ST
 from openpilot.selfdrive.car.landrover.fpga.programmer import devices, usb_present, wait_for_devices
 from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, defender_selected, readiness, programming_configured
 from openpilot.selfdrive.car.landrover.fpga.update_policy import FRESH_SECONDS, parse_identity
+from openpilot.selfdrive.car.landrover.fpga.progress import read_progress, STEP_LABELS, TOOL_STEPS
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.landrover.fpga_notice import version_text
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
@@ -162,15 +163,15 @@ class FpgaUpdateCard(Widget):
     return label
 
   def progress_value(self):
-    # Tool percentages apply to a named substage, never the entire update.
-    allowed = {'loading_helper': ('probing', 'programming', 'verifying'),
-               'erasing': ('programming',), 'writing': ('programming',),
-               'tool_verify': ('programming',), 'readback': ('verifying',)}
-    value = self.status.get('percent')
-    if (self.status.get('phase') in allowed.get(self.status.get('substage'), ())
-        and type(value) in (float, int) and math.isfinite(value) and 0 <= value <= 100):
-      return value
-    return None
+    progress = read_progress(self.status)
+    if progress is None:
+      return None
+    if progress['finished'] and not self.current_receipt():
+      return None  # A completed saved job is not the currently connected board.
+    value = progress['overall_percent']
+    if progress['finished'] and self.child is not None and self.child.poll() != 0:
+      return min(value, 99.9)  # Wait for successful worker exit, not just a final JSON write.
+    return value
 
   def current_receipt(self):
     """An in-memory job and uninterrupted, unique USB binding; old receipts are history."""
@@ -208,19 +209,34 @@ class FpgaUpdateCard(Widget):
 
   def progress_text(self):
     phase = self.status.get('phase', 'idle')
-    if phase == 'recovery_required' or self.status.get('recovery_required'):
-      return tr('Recovery required')
-    if phase == 'failed':
-      return tr('Update failed')
+    if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
+      if (self.status.get('reboot_result') == 'passed' and self.status.get('readback_result') == 'passed'
+          and self.status.get('local_update_complete') is False):
+        return tr('Write verified; finalization failed')
+      if self.status.get('reboot_result') == 'failed' and self.status.get('readback_result') == 'passed':
+        return tr('Write verified; reboot failed')
+      if self.status.get('readback_result') == 'failed' or self.status.get('tool_verify_result') == 'failed':
+        return tr('Verification failed')
+      if self.status.get('write_result') == 'failed':
+        return tr('Firmware write failed')
+      return tr('Recovery required' if phase == 'recovery_required' or self.status.get('recovery_required') else 'Update failed')
+    progress = read_progress(self.status)
     if phase in ACTIVE_PHASES:
-      stage = tr(STAGES.get(self.status.get('substage'), PHASES.get(phase, 'Checking...')))
-      value = self.progress_value()
-      return stage + f' - {value:.1f}%' if value is not None else stage
+      if progress is not None:
+        return tr('Overall {percent:.0f}% | {step}/{total} {stage}').format(
+          percent=math.floor(progress['overall_percent']), step=progress['step'], total=progress['total'],
+          stage=tr(STEP_LABELS[progress['stage']]))
+      return tr(STAGES.get(self.status.get('substage'), PHASES.get(phase, 'Checking...')))
     if phase == 'boot_mismatch':
       return tr('Firmware identity mismatch')
     if phase == 'complete' and self.current_completion():
       return tr('Running firmware confirmed')
     if self.status.get('image_verified') is True and self.current_receipt():
+      if progress is not None and progress['finished']:
+        if self.progress_value() != 100:
+          return tr('Finalizing update')
+        return tr({'program': '100% - Written and verified', 'verify': '100% - Verification complete',
+                   'reboot': '100% - Reboot command complete'}.get(self.status.get('operation'), 'Files checked'))
       return tr('Flash verification passed')
     return tr('Current board not verified')
 
@@ -238,15 +254,31 @@ class FpgaUpdateCard(Widget):
   def footer_text(self):
     phase = self.status.get('phase')
     if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
+      step = self.status.get('failed_step')
+      if step in STEP_LABELS:
+        title = self.progress_text()
+        recovery = self.status.get('recovery_required') or phase == 'recovery_required'
+        prefix = tr('Recovery required') + ' - ' if recovery and title != tr('Recovery required') else ''
+        evidence = self.status.get('usb_evidence') or {}
+        reason = evidence.get('reason') if isinstance(evidence, dict) else None
+        if reason == 'missing':
+          return prefix + tr('USB not connected')
+        if reason in ('address_changed', 'identity_changed', 'inventory_error', 'ambiguous'):
+          return prefix + tr('Check USB connection')
+        if title == tr('Recovery required'):
+          return tr('Failed at {stage}').format(stage=tr(STEP_LABELS[step]))
+        return prefix + tr('Open help.')
       stage = STAGES.get(self.status.get('failed_substage')) or PHASES.get(self.status.get('failed_phase'))
       verified = tr('Image written and verified' if self.status.get('image_verified') is True else 'Flash unverified')
       return (tr(stage) + ': ' if stage else '') + verified + ' - ' + tr('Open help.')
     if phase in ACTIVE_PHASES:
-      return tr('Offroad - Keep power and USB connected until finished.')
+      return ''  # Normal progress is a single line, without repeating fixed instructions.
     if phase == 'boot_mismatch':
       return tr('Check the recorded result and retry from the beginning.')
     if phase == 'complete' and self.current_completion():
       return tr('Verified job and current firmware reception match.')
+    if phase == 'boot_unconfirmed':
+      return tr('Firmware reception not confirmed')
     return tr('Onroad confirmation required.')
 
   def failure_summary(self):
@@ -334,7 +366,12 @@ class FpgaUpdateCard(Widget):
     rows = [(tr('USB connection'), self.usb_details()), (tr('Connection'), tr(
       'USB2 -> USB-C/A adapter -> Micro USB (5-pin) data cable.'))]
     phase = self.status.get('phase', 'idle')
-    if phase != 'idle' and phase not in ACTIVE_PHASES:
+    progress = read_progress(self.status)
+    if (phase in ACTIVE_PHASES and progress is not None
+        and TOOL_STEPS.get(self.status.get('substage')) == progress['stage']
+        and type(self.status.get('percent')) in (int, float) and math.isfinite(self.status['percent'])):
+      rows.append((tr('Stage progress'), f"{progress['step_percent']:.1f}%"))
+    if phase != 'idle' and phase not in ACTIVE_PHASES and not self.current_receipt():
       # This is explicitly a saved record, never evidence for the current board.
       record = tr(PHASES.get(phase, 'Idle'))
       operation = self.status.get('operation')
@@ -350,6 +387,14 @@ class FpgaUpdateCard(Widget):
         except (OverflowError, OSError, ValueError):
           pass
       rows.append((tr('Last operation'), record))
+    read, expected = self.status.get('readback_bytes'), self.status.get('expected_readback_bytes')
+    if (self.status.get('readback_result') == 'passed' and type(read) is int and type(expected) is int
+        and read == expected and expected > 0 and not self.status.get('error')):
+      rows.append((tr('Full readback' if self.current_receipt() else 'Last readback'), tr('{read:,}/{expected:,} bytes match').format(read=read, expected=expected)))
+      counts = [self.status.get(key) for key in ('program_successes', 'readback_successes', 'fpga_boots')]
+      if self.current_receipt() and all(type(n) is int and n >= 0 for n in counts):
+        rows.append((tr('Operation counts'), tr('Write {write} | Readback {readback} | Reboot {reboot}').format(
+          write=counts[0], readback=counts[1], reboot=counts[2])))
     error = dict(self.detail_rows())[tr('Result / cause')] if self.status.get('error') else ''
     if error:
       rows.append((tr('Recorded cause'), error))
@@ -585,6 +630,10 @@ class FpgaUpdateCard(Widget):
       elif self.child.poll() != 0:
         status = {'phase': 'recovery_required' if blocked() else 'failed',
                   'error': tr('FPGA worker could not start. Check the installed dependencies and device support.')}
+    if (self.child is not None and self.child.poll() not in (None, 0)
+        and status.get('phase') not in ('failed', 'recovery_required')):
+      status = status | {'phase': 'recovery_required' if blocked() else 'failed', 'local_update_complete': False,
+                         'error': tr('FPGA worker exited unsuccessfully. Open help for the recorded result.')}
     self.status = status
     # No USB polling at settings construction, while hidden or offscreen.
     on_screen = self._parent_rect is None or rl.check_collision_recs(self._rect, self._parent_rect)
@@ -612,6 +661,16 @@ class FpgaUpdateCard(Widget):
     return [line for value in (tr('Last received: {}').format(current), tr('File: {}').format(target))
             for line in wrap_text(font, value, 44, max(1, int(width)))]
 
+  def progress_color(self):
+    phase = self.status.get('phase')
+    if phase in ('failed', 'recovery_required', 'boot_mismatch') or self.status.get('recovery_required'):
+      return rl.Color(170, 45, 35, 255)
+    if phase == 'complete' and self.current_completion():
+      return rl.Color(25, 125, 65, 255)
+    if self.status.get('local_update_complete') is True and self.current_receipt():
+      return rl.Color(155, 100, 15, 255)  # Local verification is not onroad runtime confirmation.
+    return rl.Color(25, 105, 180, 255)
+
   def content_layout(self, rect):
     x, y, width = rect.x + 24, rect.y + 24, rect.width - 48
     # Reserve the longest localized USB label to keep the row steady as state changes.
@@ -624,8 +683,10 @@ class FpgaUpdateCard(Widget):
     result = {'versions': versions, 'version_lines': lines,
               'usb': rl.Rectangle(x + width - usb_width, versions.y, usb_width, 56)}
     bottom = versions.y + versions.height + 20
-    result['bar'] = rl.Rectangle(x, bottom, width, 176)
-    bottom += 196
+    caption = self.footer_text()
+    result['caption'] = caption
+    result['bar'] = rl.Rectangle(x, bottom, width, 176 if caption else 104)
+    bottom += result['bar'].height + 20
     if self._info_open:
       font = gui_app.font(FontWeight.NORMAL)
       label_width = min(320, width * .24)
@@ -664,17 +725,19 @@ class FpgaUpdateCard(Widget):
       gui_label(rl.Rectangle(versions.x, versions.y + i * 56, versions.width, 56), line, 44)
     gui_label(layout['usb'], self.connection_text(), 44, alignment=TextAlignment.RIGHT)
     bar = layout['bar']
-    rl.draw_rectangle_rounded(bar, .12, 8, rl.Color(50, 55, 65, 255))
+    failed = self.status.get('phase') in ('failed', 'recovery_required', 'boot_mismatch') or self.status.get('recovery_required')
+    rl.draw_rectangle_rounded(bar, .12, 8, rl.Color(70, 30, 30, 255) if failed else rl.Color(50, 55, 65, 255))
     value = self.progress_value()
     if value is not None and value > 0:
       rl.draw_rectangle_rec(rl.Rectangle(bar.x + 3, bar.y + 3, (bar.width - 6) * value / 100, bar.height - 6),
-                            rl.Color(25, 105, 180, 255))
+                            self.progress_color())
     # One state area: phase/percentage and required action, with no duplicate rows.
     title = rl.Rectangle(bar.x, bar.y + 6, bar.width, 80)
     shadow = rl.Rectangle(title.x + 2, title.y + 2, title.width, title.height)
     gui_label(shadow, self.progress_text(), 64, color=rl.BLACK, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
     gui_label(title, self.progress_text(), 64, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
-    gui_label(rl.Rectangle(bar.x + 16, bar.y + 102, bar.width - 32, 54), self.footer_text(), 42, alignment=TextAlignment.CENTER)
+    if layout['caption']:
+      gui_label(rl.Rectangle(bar.x + 16, bar.y + 102, bar.width - 32, 54), layout['caption'], 42, alignment=TextAlignment.CENTER)
     for name, label, area, lines in layout.get('info_rows', ()):
       gui_label(label, name, 38, color=rl.Color(175, 185, 200, 255))
       for i, line in enumerate(lines):

@@ -19,6 +19,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, USB_LOCK, blocked, boot_id, lease, sync_dir, write_json
 from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Programmer, device_descriptor, devices, usb_present, validate_profile
 from openpilot.selfdrive.car.landrover.fpga.vehicle import LiveGuard
+from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress, number
 
 # User-approved hash-only integrity policy. Never trust only the adjacent manifest.
 # Values are from the shared 2.0.0/build2 delivery; hardware validation remains pending.
@@ -112,11 +113,16 @@ class Job:
     self.trace = deque(maxlen=32)
     self.job_boot_id = boot_id()
     self._programmer = None
+    self.overall = None
 
   def report(self, phase, **fields):
     now = time.monotonic()
     if self._programmer is not None and hasattr(self._programmer, 'session_stats'):
       self.meta.update(self._programmer.session_stats())
+    if self._programmer is not None and hasattr(self._programmer, 'result_stats'):
+      self.meta.update(self._programmer.result_stats())
+    if self.overall is not None:
+      self.meta['progress'] = self.overall.snapshot()
     if phase != self.phase:
       self.phase, self.phase_at = phase, now
       self.current_substage = None
@@ -133,22 +139,59 @@ class Job:
       write_json(self.directory / 'last-result.json', value)
     cloudlog.info('Defender FPGA: ' + json.dumps(value, sort_keys=True))
 
-  def progress(self, phase, stage, percent):
-    now = time.monotonic()
-    if stage != self.progress_stage or now - self.progress_at >= .5:
-      self.progress_stage, self.progress_at = stage, now
-      self.report(phase, substage=stage, percent=percent)
+  def progress_callback(self, phase, scope):
+    token = self.overall.begin(scope)
+    def receive(stage, percent):
+      if not self.overall.feed(token, stage, percent):
+        # A legacy/non-reuse tool may load a helper inside this call. Keep its
+        # actual failure stage without resetting or advancing the overall bar.
+        if token == self.overall.scope and stage == 'loading_helper' and number(percent) and 0 <= percent <= 100:
+          self.current_substage = stage
+        return
+      if scope == 'program' and stage == 'tool_verify':
+        self.meta['tool_verify_result'] = 'running'
+      now = time.monotonic()
+      if stage != self.progress_stage or now - self.progress_at >= .5:
+        self.progress_stage, self.progress_at = stage, now
+        self.report(phase, substage=stage, percent=percent)
+    return token, receive
 
   def run(self, operation: str, port: str | None = None, device_token: str | None = None):
     if operation not in OPERATIONS:
       raise ValueError('Unsupported FPGA operation')
     self.operation = operation
+    self.started = time.monotonic()
+    self.overall = JobProgress(operation)
+    self.meta = {'files_verified': False, 'maintenance_verified': False, 'local_update_complete': False,
+                 'write_result': 'not_requested' if operation != 'program' else 'pending',
+                 'tool_verify_result': 'not_requested' if operation != 'program' else 'pending',
+                 'readback_result': 'not_requested' if operation not in ('program', 'verify') else 'pending',
+                 'reboot_result': 'not_requested' if operation == 'preflight' else 'pending'}
     self._programmer = None
+    self.phase = self.current_substage = None
+    self.trace.clear()
+    self.phase_at = self.started
+    self.progress_stage = None
+    self.progress_at = 0.
     self.directory.mkdir(parents=True, exist_ok=True)
     with lease(self.directory / 'job.lock'):
       try:
         self._run(operation, port, device_token)
+        self.overall.finish()
+        self.meta['local_update_complete'] = True
+        self.report('ready' if operation == 'preflight' else 'awaiting_onroad',
+                    note=('Files and current maintenance conditions passed. Start update rechecks both before writing.'
+                          if operation == 'preflight' else
+                          'Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception.'))
       except Exception as error:
+        self.overall.fail()
+        self.meta['local_update_complete'] = False
+        self.meta['failed_step'] = self.overall.snapshot()['stage']
+        if self.current_substage == 'tool_verify' and self.meta['write_result'] == 'running':
+          self.meta['write_result'] = 'unverified'
+        for key in ('write_result', 'tool_verify_result', 'readback_result', 'reboot_result'):
+          if self.meta[key] == 'running':
+            self.meta[key] = 'failed'
         usb_evidence = getattr(error, 'usb_evidence', None)
         self.report('recovery_required' if blocked(self.directory) else 'failed', error=str(error)[:6144], operation=operation,
                     failed_phase=self.phase, failed_substage=self.current_substage,
@@ -215,6 +258,8 @@ class Job:
       self.check_guard(guard)
     self.wait_for_idle(guard)
     if operation == 'preflight':
+      self.meta['devices'] = len(present)
+      self.overall.prepare_done()
       self.report('ready', operation=operation, devices=len(present),
                   note='Files and current maintenance conditions passed. Start update rechecks both before writing.')
       return
@@ -257,25 +302,41 @@ class Job:
           cached.chmod(0o500)
         profile = replace(profile, tool=work / 'programmer', bridge=work / 'bridge.bit')
         programmer = self._programmer = self.programmer_factory(profile, selected[0], check)
+        self.overall.prepare_done()
+        token, programmer.progress = self.progress_callback('probing', 'probe')
         self.report('probing', operation=operation)
-        programmer.progress = lambda stage, percent: self.progress('probing', stage, percent)
         programmer.probe(work)
+        self.overall.end(token)
         if operation in ('program', 'verify'):
           if operation == 'program':
+            self.meta.update(write_result='running', tool_verify_result='pending')
+            token, programmer.progress = self.progress_callback('programming', 'program')
             self.report('programming', operation=operation)
-            programmer.progress = lambda stage, percent: self.progress('programming', stage, percent)
             programmer.program(image)
+            self.overall.end(token)
+            self.meta.update(write_result='passed', tool_verify_result='passed')
+          self.meta.update(readback_result='running', expected_readback_bytes=len(assets[1]))
+          token, programmer.progress = self.progress_callback('verifying', 'readback')
           self.report('verifying', operation=operation)
-          programmer.progress = lambda stage, percent: self.progress('verifying', stage, percent)
-          programmer.verify(assets[1], work)
+          count = programmer.verify(assets[1], work)
+          if type(count) is not int or count != len(assets[1]):
+            raise ValueError('FPGA independent readback did not confirm the complete image length')
+          self.overall.end(token)
+          self.meta['readback_result'] = 'passed'
+          if type(count) is int:
+            self.meta['readback_bytes'] = count
           check()
           write_json(self.directory / 'maintenance.json', marker | {'verified': True})
           self.meta['image_verified'] = True
           self.report('verified_reboot_required', operation=operation)
+        token, _ = self.progress_callback('rebooting', 'reboot')
+        self.meta['reboot_result'] = 'running'
         self.report('rebooting', operation=operation)
         after = time.monotonic()
         programmer.progress = None
         programmer.reboot()
+        self.overall.end(token)
+        self.meta['reboot_result'] = 'passed'
         # Do not change Panda power saving or safety settings to receive CAN
         # offroad. Readback and reboot have finished; confirm identity only
         # after the user explicitly returns to normal onroad operation.
@@ -283,7 +344,6 @@ class Job:
                          rebooted_at=after)
         pending = {**self.meta, 'operation': operation, 'boot_id': self.job_boot_id, 'started_at': self.started}
         write_json(self.directory / 'pending-boot.json', pending)
-        self.report('awaiting_onroad', note='Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception.')
         (self.directory / 'maintenance.json').unlink()
         sync_dir(self.directory)
 

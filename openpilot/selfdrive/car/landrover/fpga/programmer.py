@@ -294,6 +294,8 @@ class Programmer:
     self._helper_binding = None
     self._session_failed = False
     self.helper_load_attempts = self.helper_loads = self.helper_reuses = self.fpga_boots = 0
+    self.program_attempts = self.program_successes = self.readback_attempts = self.readback_successes = 0
+    self.readback_bytes = 0
 
   def invalidate_helper(self, *, failed=False):
     self._helper_ready = False
@@ -304,6 +306,11 @@ class Programmer:
     return {'helper_load_attempts': self.helper_load_attempts, 'helper_loads': self.helper_loads,
             'helper_reuses': self.helper_reuses, 'fpga_boots': self.fpga_boots,
             'helper_reuse_ready': self._helper_ready}
+
+  def result_stats(self):
+    return {'program_attempts': self.program_attempts, 'program_successes': self.program_successes,
+            'readback_attempts': self.readback_attempts, 'readback_successes': self.readback_successes,
+            'readback_bytes': self.readback_bytes}
 
   def _require_ready(self):
     if (self._session_failed or not self._helper_ready or self._helper_binding != (self.profile, self.device)):
@@ -400,16 +407,23 @@ class Programmer:
       raise
 
   def program(self, image: Path) -> None:
+    self.program_attempts += 1
     self.call(['--write-flash', '--verify', '--file-type', 'bin', '--offset', '0', str(image)], reuse=self.profile.reuse_helper)
+    self.program_successes += 1
 
-  def verify(self, image: bytes, directory: Path) -> None:
+  def verify(self, image: bytes, directory: Path) -> int:
+    self.readback_attempts += 1
+    self.readback_bytes = 0
     try:
       dump = directory / 'readback.bin'
       self.call(['--dump-flash', '--file-size', str(len(image)), '--offset', '0', str(dump)], reuse=self.profile.reuse_helper)
       with dump.open('rb') as f:
         actual = f.read(len(image) + 1)
+      self.readback_bytes = len(actual)
       if actual != image:
-        raise ToolError('FPGA flash readback length/content mismatch')
+        raise ToolError(f'FPGA flash readback length/content mismatch: expected={len(image)} read={len(actual)}')
+      self.readback_successes += 1
+      return len(actual)
     except Exception:
       if self.profile.reuse_helper:
         self.invalidate_helper(failed=True)

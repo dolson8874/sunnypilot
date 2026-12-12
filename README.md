@@ -270,15 +270,31 @@ The old stored `FlexrayDiagnosticBus` key is retained for compatibility and has
 no effect on the automatic drive-start check or capture path. Actual C3 notification
 behavior and resource use remain unverified after these changes.
 
-The explicitly confirmed operation follows **Program → Verify → full flash readback → FPGA
-reboot → fresh expected firmware identity**. Versions and USB state share one row;
-a single progress bar contains the current stage/percentage and required action.
-**Help** expands the current USB address/description, connection instructions and
-previous-operation/error summaries within the same card. No separate details page
-opens. Elapsed time and full diagnostics remain in local receipts/logs.
+The explicitly confirmed operation follows **prepare → helper/probe → erase →
+write → tool verification → independent full readback/byte comparison → reboot
+command and local cleanup**. One overall progress bar advances from 0 to 100 once
+per manually started job. Its percentage measures seven equally sized work-stage
+intervals, not remaining time; a long stage can take much longer than a short one.
+Missing or reordered tool output does not rewind it or advance it by elapsed time.
+The initial one-byte probe is not counted as full-image verification.
+
+The centered line shows overall progress and the current stage. Normal operation
+does not repeat power instructions in a second line. On failure, the bar freezes
+and identifies the failed operation; a verified write with a reboot failure is
+reported separately from a write/readback failure. Tool-local 100% alone never
+completes the job. Local 100% requires successful tool execution, exact full-image
+readback, the reboot command and cleanup; the UI also waits for its worker to exit
+successfully. Actual running firmware still requires onroad CAN confirmation.
+**Help** expands USB address/description, connection instructions and bounded
+result summaries in the same card. Actual readback byte counts and successful
+write/readback/reboot call counts are retained in the local receipt and shown
+when available. Percentages are never converted into invented byte counts.
+A failure does not automatically restart the programmer. Old receipts lacking
+overall-progress metadata show their phase without a fabricated percentage.
+Elapsed time and full diagnostics remain in local receipts/logs.
 An old saved result never marks the currently connected board as updated:
 **Current board not verified / Onroad confirmation required** is the default.
-**Flash verification passed** needs the current UI's job, release/receipt match and
+**100% - Written and verified** needs the current UI's job, release/receipt match and
 uninterrupted unique USB binding. **Running firmware confirmed** additionally
 requires the corresponding fresh expected CAN observation. Reopening the page,
 USB replacement/reconnection or changed release invalidates that UI association;
@@ -647,7 +663,7 @@ Vehicle selection, model selection and standard sunnypilot settings stay in plac
   A saved success is only a previous-operation record: a newly opened card or
   changed USB connection shows **Current board not verified / Onroad confirmation
   required**. A current verified write is reported as **Flash verification passed**
-  until the running firmware is confirmed. No JTAG action runs merely from opening
+  after local work finishes; running firmware is confirmed separately. No JTAG action runs merely from opening
   the menu. The CAN identity has no USB serial and is not an attestation of an
   arbitrary connected board. Full diagnostics remain in the local update logs.
 
