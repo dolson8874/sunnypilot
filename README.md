@@ -600,6 +600,15 @@ control are unchanged.
 
 ## Defender MADS engagement
 
+LKAS requests wait for a matching Panda health sample received after the request,
+up to 250 ms, including when ACC is off. Cached permission cannot activate a new
+request. The observed HUD combinations B0/mode 6 and 50/mode 6 can retain an
+already authorized lateral session, but cannot enable ACC or start a new steering
+session. Their OEM override meaning is unconfirmed. CRC, freshness, brake mode,
+explicit button disengagement and steering-speed limits remain enforced.
+The host and the pinned opendbc safety implementation must be updated together;
+Panda firmware must be rebuilt with that safety header.
+
 Use the standard **Settings → Steering → Customize MADS** options. The separate
 **Independent LKAS** selector has been removed. Existing installations with that
 old selector enabled migrate once to **UEM Off**; subsequent UEM selections are

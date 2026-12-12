@@ -65,11 +65,21 @@ def state(on, **fields):
   return cs
 
 
-def step(policy, stream, cs, now=1_000_000_000, active=False, request=False):
+def step(policy, stream, cs, now=None, active=False, request=False):
+  if now is None:
+    now = getattr(stream, "test_now", 990_000_000) + 10_000_000
+  stream.test_now = now
+  immediate_reply = defender_steering_ready(policy.cp, stream, now)
   events, esp = Events(), EventsSP()
   if request:
     esp.add(E.lkasEnable)
   policy.update_defender(cs, active, events, esp, stream, now)
+  if policy.pending_until_ns and immediate_reply:
+    # Even a zero-delay Panda reply is processed on the following host tick.
+    stream.test_now = now + 1_000_000
+    stream.logMonoTime['pandaStates'] = stream.test_now
+    events, esp = Events(), EventsSP()
+    policy.update_defender(cs, active, events, esp, stream, stream.test_now)
   return esp
 
 
@@ -173,7 +183,8 @@ def test_real_mads_state_machine_reuses_uem_and_keeps_independent_mode(monkeypat
   cp = config()
   settings = Settings()
   monkeypatch.setattr('openpilot.sunnypilot.mads.mads.Params', lambda: settings)
-  monkeypatch.setattr('openpilot.sunnypilot.mads.mads.mads_time_ns', lambda sm: 1_000_000_000)
+  clock = SimpleNamespace(ns=1_000_000_000)
+  monkeypatch.setattr('openpilot.sunnypilot.mads.mads.mads_time_ns', lambda sm: clock.ns)
   stream = PandaStream(cp)
   sd = SimpleNamespace(CP=cp, CP_SP=structs.CarParamsSP(), params=settings, enabled=False,
                        initialized=True, CS_prev=state(False), sm=stream, state_machine=StateMachine(),
@@ -181,10 +192,18 @@ def test_real_mads_state_machine_reuses_uem_and_keeps_independent_mode(monkeypat
   mads = ModularAssistiveDrivingSystem(sd)
 
   def update(cs):
+    clock.ns += 10_000_000
+    stream.logMonoTime['pandaStates'] = clock.ns
     sd.events.clear()
     sd.events_sp.clear()
     mads.update(cs)
     sd.CS_prev = cs
+    if mads.landrover.pending_until_ns:
+      clock.ns += 1_000_000
+      stream.logMonoTime['pandaStates'] = clock.ns
+      sd.events.clear()
+      sd.events_sp.clear()
+      mads.update(cs)
     return mads.active
 
   assert mads.steering_mode_on_brake == 2

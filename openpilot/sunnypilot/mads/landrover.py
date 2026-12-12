@@ -8,6 +8,7 @@ from opendbc.car.landrover.values import CAR as LANDROVER, LandroverFlags, defen
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 from openpilot.cereal import custom, log
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.events import ET
 from openpilot.sunnypilot.selfdrive.car.landrover import defender_steering_ready
 
@@ -105,6 +106,8 @@ class LandroverMadsPolicy:
     self.previous_acc = None
     self.uem = self.acc_linked and not bool(cp.flags & LandroverFlags.DEFENDER_MADS_BUTTON_ONLY)
     self.pending_until_ns = 0
+    self.pending_started_ns = 0
+    self.pending_from_acc = False
     self.rr2017 = cp.carFingerprint == LANDROVER.RANGEROVER_VOGUE_2017
     if self.rr2017:
       self.uem = bool(cp.alternativeExperience & ALTERNATIVE_EXPERIENCE.ENABLE_MADS) and not bool(cp.flags & LandroverFlags.RR2017_MADS_ACC_DISABLED)
@@ -161,31 +164,54 @@ class LandroverMadsPolicy:
     disengage = bool(self.cp.alternativeExperience & ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE)
     pause = bool(self.cp.alternativeExperience & ALTERNATIVE_EXPERIENCE.MADS_PAUSE_LATERAL_ON_BRAKE)
     braking = cs.brakePressed or cs.regenBraking
-    blocked = (not valid or (not cs.cruiseState.enabled and not mads_enabled and not button_request) or (disengage and braking) or
-               events.contains(ET.NO_ENTRY) or events.contains(ET.IMMEDIATE_DISABLE) or
-               events.contains(ET.USER_DISABLE) or events_sp.contains(ET.USER_DISABLE))
-    if blocked:
-      self.pending_until_ns = 0
+    # A button request remains valid while ACC is off. Do not discard its
+    # bounded wait on the next tick merely because the one-shot event is gone.
+    acc_request_cancelled = self.pending_from_acc and not cs.cruiseState.enabled
+    blocked_reason = next((reason for reason, blocked in (
+      ('invalid_input', not valid), ('acc_off', acc_request_cancelled), ('brake_disengage', disengage and braking),
+      ('no_entry', events.contains(ET.NO_ENTRY)), ('immediate_disable', events.contains(ET.IMMEDIATE_DISABLE)),
+      ('user_disable', events.contains(ET.USER_DISABLE) or events_sp.contains(ET.USER_DISABLE)),
+    ) if blocked), None)
+    if blocked_reason:
+      self.clear_request(blocked_reason, now_ns, sm)
       if mads_enabled:
+        cloudlog.event('defender_mads_request', action='disable', reason=blocked_reason,
+                       now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
         events_sp.add(EventNameSP.lkasDisable)
       return
     if pause and braking:
-      self.pending_until_ns = 0
+      self.clear_request('brake_pause', now_ns, sm)
       if mads_enabled:
         events_sp.add(EventNameSP.silentLkasDisable)
       return
-    if (edge or button_request) and not braking and not self.pending_until_ns:
+    if (edge or button_request) and not braking and not mads_enabled and not self.pending_until_ns:
       # One bounded wait per actual request; repeated ON reports cannot extend it.
       self.pending_until_ns = now_ns + 250_000_000
+      self.pending_started_ns = now_ns
+      self.pending_from_acc = edge and not button_request
+      cloudlog.event('defender_mads_request', action='request', source='acc' if self.pending_from_acc else 'button',
+                     request_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
     ready = defender_steering_ready(self.cp, sm, now_ns)
     if pause and mads_enabled and resume_request and ready:
       events_sp.add(EventNameSP.silentLkasEnable)
     if self.pending_until_ns:
       if now_ns >= self.pending_until_ns:
-        self.pending_until_ns = 0
-      elif ready:
-        self.pending_until_ns = 0
+        self.clear_request('timeout', now_ns, sm)
+      elif ready and sm.logMonoTime['pandaStates'] > self.pending_started_ns:
+        # A permission observed before this request may belong to the opposite
+        # button state. Wait for a post-request health sample, not that cache.
+        self.clear_request('accepted', now_ns, sm)
         events_sp.add(EventNameSP.lkasEnable)
     if mads_enabled and not ready:
-      self.pending_until_ns = 0
+      self.clear_request('permission_lost', now_ns, sm)
+      cloudlog.event('defender_mads_request', action='disable', reason='permission_lost',
+                     now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
       events_sp.add(EventNameSP.lkasDisable)
+
+  def clear_request(self, reason, now_ns, sm):
+    if self.pending_until_ns:
+      cloudlog.event('defender_mads_request', action='finish', reason=reason, request_ns=self.pending_started_ns,
+                     now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
+    self.pending_until_ns = 0
+    self.pending_started_ns = 0
+    self.pending_from_acc = False

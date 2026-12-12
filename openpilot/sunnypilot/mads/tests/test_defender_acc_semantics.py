@@ -86,6 +86,14 @@ def coupled(linked, monkeypatch, request):
     stream.panda.controlsAllowedLateral = bool(safety.get_controls_allowed_lateral())
     engine.update(cs)
     sd.CS_prev = cs
+    if engine.landrover.pending_until_ns:
+      # Observe the native reply on a later tick, never reuse pre-request health.
+      clock.us += 1
+      stream.logMonoTime['pandaStates'] = clock.us * 1000
+      cs.buttonEvents = []
+      sd.events.clear()
+      sd.events_sp.clear()
+      engine.update(cs)
     interface.CS.out = cs.as_reader()
     controls.sm = Streams(carState=cs, selfdriveState=SimpleNamespace(enabled=cs.cruiseState.enabled),
                           selfdriveStateSP=SimpleNamespace(mads=SimpleNamespace(available=True, active=engine.active)),
@@ -100,6 +108,29 @@ def coupled(linked, monkeypatch, request):
   return update, interface, safety
 
 
+@pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
+@pytest.mark.parametrize('flags', (0x50, 0xB0))
+def test_hold_keeps_only_existing_steering_and_respects_selected_brake_mode(coupled, flags):
+  update, interface, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0xC0, 6), 55.)
+  update(5_001, 0x24, 0, bytes(8), 55.)
+  _, engine, command = update(10_001, 0x24, 0, ON, 55.)
+  assert engine.active and command.latActive
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, flags, 6), 55.)
+  assert engine.active and command.latActive and safety.get_controls_allowed_lateral()
+  assert not interface.CS.out.cruiseState.enabled
+  _, engine, command = update(60_001, 0x84, 0, BRAKE, 55.)
+  mode = engine.steering_mode_on_brake
+  assert engine.active == (mode == 0)
+  assert command.latActive == (mode == 0)
+  _, engine, _ = update(70_001, 0x84, 0, bytes(8), 55.)
+  assert engine.active == (mode != 2)
+  _, engine, command = update(80_001, 0x24, 0, bytes(8), 55.)
+  assert not engine.active and not command.latActive
+  _, engine, command = update(90_001, 0x1FB, 1, hud(2, 0x30, 3), 55.)
+  assert not engine.active and not command.latActive
+
+
 def test_unknown_recovery_needs_new_acc_then_low_speed_waits_without_losing_mads(coupled):
   update, interface, safety = coupled
   update(1, 0x1FB, 1, hud(0, 0xC0, 6))
@@ -109,7 +140,7 @@ def test_unknown_recovery_needs_new_acc_then_low_speed_waits_without_losing_mads
   assert engine.active and not command.latActive
   assert safety.get_controls_allowed_lateral()
 
-  cs, engine, command = update(60_001, 0x1FB, 1, hud(2, 0x50, 6))
+  cs, engine, command = update(60_001, 0x1FB, 1, hud(2, 0xD0, 6))
   assert cs.cruiseState.available and not engine.active and not command.latActive
   assert not safety.get_controls_allowed_lateral()
   _, engine, _ = update(70_001, 0x1FB, 1, hud(3, 0x30, 3))
