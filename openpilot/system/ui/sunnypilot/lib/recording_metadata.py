@@ -10,6 +10,36 @@ from openpilot.common.swaglog import cloudlog
 MAX_FRAME_RUNS = 4096
 FOLDER_MANIFEST = 'recording-folder.json'
 FOLDER_KIND = 'sunnypilot-ui-recording'
+ROUTE_PATTERN = r'[0-9a-f]{8}--[0-9a-f]{10}'
+
+
+def recording_folder_name(name):
+  return name.startswith(('drive-', 'offroad-')) or re.fullmatch(ROUTE_PATTERN, name) is not None
+
+
+def recording_file_name(name):
+  return (re.fullmatch(r'ui-[\w-]+\.(mp4|json)', name) is not None or
+          re.fullmatch(ROUTE_PATTERN + r'--ui-\d+\.(mp4|json)', name) is not None)
+
+
+def recording_folder_complete(directory):
+  # An encoder killed before opening its output may leave only an incomplete
+  # JSON, with no partial video. That still must not be a completed drive.
+  for child in directory.iterdir():
+    if child.is_symlink() or child.name.endswith('.partial.mp4'):
+      return False
+    if child.name != FOLDER_MANIFEST and child.suffix == '.json':
+      try:
+        if child.stat().st_size > 1 << 20:
+          return False
+        data = json.loads(child.read_text())
+        video = data.get('video_filename')
+        if (data.get('state') != 'complete' or not isinstance(video, str) or
+            not recording_file_name(video) or not (directory / video).is_file()):
+          return False
+      except (OSError, ValueError, AttributeError):
+        return False
+  return True
 
 
 def clock_sample():
@@ -43,7 +73,7 @@ def recording_files(directory):
       continue
     if path.is_file() and path.name.startswith('ui-'):
       yield path  # Legacy flat recordings count toward quota, but are never deleted.
-    elif path.is_dir() and path.name.startswith(('drive-', 'offroad-')):
+    elif path.is_dir() and recording_folder_name(path.name):
       for child in path.iterdir():
         if child.is_file() and not child.is_symlink():
           yield child
@@ -53,7 +83,7 @@ def completed_folders(directory, protected):
   candidates = []
   for folder in directory.iterdir():
     if (folder.name in protected or folder.is_symlink() or not folder.is_dir()
-        or not folder.name.startswith(('drive-', 'offroad-'))):
+        or not recording_folder_name(folder.name)):
       continue
     try:
       manifest = folder / FOLDER_MANIFEST
@@ -63,7 +93,7 @@ def completed_folders(directory, protected):
       children = list(folder.iterdir())
       if (state.get('schema_version') != 1 or state.get('kind') != FOLDER_KIND or state.get('complete') is not True
           or any(child.is_symlink() or not child.is_file() or
-                 (child.name != FOLDER_MANIFEST and re.fullmatch(r'ui-[\w-]+\.(mp4|json)', child.name) is None)
+                 (child.name != FOLDER_MANIFEST and not recording_file_name(child.name))
                  for child in children)):
         continue
       candidates.append((manifest.stat().st_mtime_ns, folder))

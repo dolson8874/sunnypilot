@@ -221,6 +221,7 @@ class LandRoverLayout(Widget):
     if state == RecordingState.OFF and ui_state.ui_recording_mode == RecordingMode.MARKERS:
       return tr("Waiting for markers")
     return {RecordingState.OFF: tr("Off"), RecordingState.STARTING: tr("Preparing"),
+            RecordingState.RECOVERING: tr("Preparing"),
             RecordingState.RECORDING: tr("Recording"), RecordingState.SAVING: tr("Saving"),
             RecordingState.ERROR: tr("Recording error")}[state]
 
