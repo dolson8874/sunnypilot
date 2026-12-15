@@ -31,6 +31,22 @@ class TestPowerMonitoring(OpenpilotTestCase):
     self._fixture("mocker").patch("time.monotonic", mock_time_monotonic)
     self.params = Params()
 
+  def test_missing_c3_voltage_only_suppresses_voltage_based_shutdown(self):
+    self.params.put_bool("DisablePowerDown", False, block=True)
+    self.params.put_bool("ForcePowerDown", False, block=True)
+    self.params.put("MaxTimeOffroad", 0, block=True)
+    pm = PowerMonitoring()
+    pm.car_battery_capacity_uWh = CAR_BATTERY_CAPACITY_uWh
+    pm.car_voltage_mV = 200
+    set_mock_time(1000.)
+    assert pm.should_shutdown(False, True, 100., True)  # Existing valid-voltage policy.
+    assert not pm.should_shutdown(False, True, 100., True, voltage_available=False)
+    self.params.put("MaxTimeOffroad", 2, block=True)
+    assert pm.should_shutdown(False, True, 100., True, voltage_available=False)
+    self.params.put("MaxTimeOffroad", 0, block=True)
+    self.params.put_bool("ForcePowerDown", True, block=True)
+    assert pm.should_shutdown(False, True, 100., True, voltage_available=False)
+
   # Test to see that it doesn't do anything when pandaState is None
   def test_panda_state_present(self):
     pm = PowerMonitoring()

@@ -1,0 +1,13 @@
+{
+  "project": "trabucayre/openFPGALoader",
+  "commit": "65b656e4f0b3a85bcf28e30702d0311abfb798d9",
+  "archive_url": "https://codeload.github.com/trabucayre/openFPGALoader/tar.gz/65b656e4f0b3a85bcf28e30702d0311abfb798d9",
+  "archive_sha256": "2cb25ba562fd06e7c0257a99de3e3a6cc7cafe1daac4e1223a683f444903db01",
+  "unmodified_files": {
+    "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "spiOverJtag_core.v": "3844577787dd70f8de317c3f28542f81d50ea8855de93837d3e6c53d464ee230",
+    "xilinx_spiOverJtag.v": "7a6a30be224f48a16b2548ef2ec19a1cb064fdb0a29cf7cbcd1fa2d6c21db9c4"
+  },
+  "reference_helper_sha256": "2b712bcc0503429ed1859d569dd86aafa0adc002366363ef45e331727e702f27",
+  "license": "Apache-2.0"
+}

@@ -9,6 +9,7 @@ import traceback
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from openpilot.common.utils import atomic_write
+from openpilot.selfdrive.car.landrover.fpga.maintenance import blocked as defender_fpga_maintenance
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.text_window import TextWindow
 from openpilot.common.hardware import HARDWARE, PC
@@ -140,7 +141,8 @@ def manager_thread() -> None:
   while True:
     sm.update(1000)
 
-    started = sm['deviceState'].started
+    # Keep control/capture stopped after an interrupted single-image FPGA write.
+    started = sm['deviceState'].started and not defender_fpga_maintenance()
 
     if started and not started_prev:
       params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)

@@ -16,6 +16,7 @@
 #include "common/timing.h"
 #include "common/util.h"
 #include "common/hardware/hw.h"
+#include "selfdrive/pandad/tici_power.h"
 
 #define MAX_IR_PANDA_VAL 50
 #define CUTOFF_IL 400
@@ -253,7 +254,7 @@ std::optional<bool> send_panda_states(PubMaster *pm, Panda *panda, bool is_onroa
   return ignition_local;
 }
 
-void send_peripheral_state(Panda *panda, PubMaster *pm, Panda *peripherals) {
+void send_peripheral_state(Panda *panda, PubMaster *pm, Panda *peripherals, TiciPowerMonitor *power = nullptr) {
   auto health_opt = panda->get_state();
   if (!health_opt) {
     return;
@@ -270,6 +271,19 @@ void send_peripheral_state(Panda *panda, PubMaster *pm, Panda *peripherals) {
   health_t health = *health_opt;
   ps.setVoltage(health.voltage_pkt);
   ps.setCurrent(health.current_pkt);
+  if (power != nullptr) {
+    const auto sample = power->snapshot();
+    ps.setVoltage(sample.voltage);
+    ps.setCurrent(sample.current);
+    evt.setValid(evt.getValid() && sample.valid);
+    // An unavailable C3 sensor must not fall back to the DOS ADC as vehicle VIN.
+    static double last_warning = -30.;
+    const double now = seconds_since_boot();
+    if (!sample.valid && now - last_warning >= 30.) {
+      LOGW("C3 hwmon power sample missing or stale; peripheral voltage/current unconfirmed");
+      last_warning = now;
+    }
+  }
 
   uint16_t fan_speed_rpm = peripherals->get_fan_speed();
   ps.setFanSpeedRpm(fan_speed_rpm);
@@ -396,6 +410,10 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
 
   // Main loop: receive CAN first, then process lower priority panda and peripheral state.
   Panda *peripherals = dos_peripherals ? dos_peripherals : panda;
+  const bool tici_power = Hardware::get_device_type() == cereal::InitData::DeviceType::TICI &&
+                          peripherals->hw_type == cereal::PandaState::PandaType::DOS;
+  TiciPowerMonitor power(tici_power, []() { return std::make_pair(Hardware::get_voltage(), Hardware::get_current()); });
+  if (tici_power) LOGW("C3 peripheral voltage/current source: device hwmon (2 Hz); Panda raw health unchanged");
   while (!do_exit && check_connected(panda) && check_connected(peripherals)) {
     can_recv(panda, &pm);
 
@@ -424,7 +442,7 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
 
     // Send out peripheralState at 2Hz
     if (rk.frame() % 50 == 0) {
-      send_peripheral_state(panda, &pm, peripherals);
+      send_peripheral_state(panda, &pm, peripherals, tici_power ? &power : nullptr);
     }
 
     // Forward logs from panda to cloudlog if available

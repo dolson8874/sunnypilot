@@ -58,7 +58,7 @@ class ModularAssistiveDrivingSystem:
     # read params on init
     if self.rr2017:
       self.enabled_toggle = bool(self.CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.ENABLE_MADS)
-      self.steering_mode_on_brake = MadsSteeringModeOnBrake.REMAIN_ACTIVE
+      self.steering_mode_on_brake = read_steering_mode_param(self.CP, self.CP_SP, self.params)
     else:
       self.enabled_toggle = self.params.get_bool("Mads")
       self.steering_mode_on_brake = read_steering_mode_param(self.CP, self.CP_SP, self.params)
@@ -70,7 +70,7 @@ class ModularAssistiveDrivingSystem:
 
   def read_params(self):
     self.main_enabled_toggle = not self.rr2017 and self.params.get_bool("MadsMainCruiseAllowed")
-    self.unified_engagement_mode = self.rr2017 or self.landrover.acc_linked or self.params.get_bool("MadsUnifiedEngagementMode")
+    self.unified_engagement_mode = self.landrover.uem if self.rr2017 or self.landrover.acc_linked else self.params.get_bool("MadsUnifiedEngagementMode")
 
   def pedal_pressed_non_gas_pressed(self, CS: structs.CarState) -> bool:
     # ignore `pedalPressed` events caused by gas presses

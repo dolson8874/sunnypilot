@@ -885,6 +885,74 @@ msgid "🔥 Firehose Mode 🔥"
 msgstr "🔥 파이어호스 모드 🔥"
 
 
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Record FlexRay Data"
+msgstr "FlexRay 데이터 기록"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Record FlexRay data with the driving logs when the vehicle is on, including dashcam mode. A connected FlexRay capture board is required. Changes take effect without restarting sunnypilot."
+msgstr "차량이 켜져 있을 때 대시캠 모드를 포함해 FlexRay 데이터를 주행 로그와 함께 기록합니다. FlexRay 수집 보드가 연결되어 있어야 합니다. 변경 사항은 sunnypilot을 재시작하지 않고 적용됩니다."
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Show FlexRay Receive Status"
+msgstr "FlexRay 수신 정보 표시"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Show FlexRay receive status and source 4/6 frame rates on the driving screen. This only changes the display; data collection and logging are unchanged."
+msgstr "주행 화면에 FlexRay 수신 정보와 소스 4/6의 초당 프레임 수를 표시합니다. 화면 표시만 변경합니다. 데이터 수집과 기록에는 영향을 주지 않습니다."
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Receiving data"
+msgstr "수신 중"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Waiting for data"
+msgstr "데이터 대기"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Starting"
+msgstr "시작 중"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Retrying connection"
+msgstr "연결 재시도"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Stopped"
+msgstr "중지됨"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Logging disabled"
+msgstr "기록 중지"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Status unavailable"
+msgstr "수신 확인 불가"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Waiting for valid frames"
+msgstr "정상 프레임 수신 대기"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Retry {}"
+msgstr "재시도 {}회"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Preparing recording"
+msgstr "기록 준비 중"
+
+#: openpilot/selfdrive/ui/onroad/flexray_status.py
+msgid "Buffered: {} frames"
+msgstr "보관: {}개"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Skip FlexRay source 5 recording"
+msgstr "FlexRay 소스 5 제외"
+
+#: openpilot/selfdrive/ui/layouts/settings/developer.py
+msgid "Keep recording sources 4 and 6. Takes effect when capture next starts."
+msgstr "소스 4와 6은 계속 기록합니다. 다음 수집 시작부터 적용됩니다."
+
 #: openpilot/selfdrive/ui/sunnypilot/onroad/hud_renderer.py
 msgid "Stock GAP {}"
 msgstr "순정 GAP {}"
@@ -920,39 +988,98 @@ msgstr "적용 대기"
 msgid "Steering unavailable below {}"
 msgstr "{} 미만 조향 지원 불가"
 
-#: openpilot/selfdrive/ui/layouts/settings/developer.py
-msgid "Red Panda Firmware"
-msgstr "레드 판다 펌웨어"
+msgid "Defender Lead Markers"
+msgstr "디펜더 앞차 마커"
 
-#: openpilot/selfdrive/ui/layouts/settings/developer.py
-msgid "PREPARE"
-msgstr "준비"
+msgid "Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."
+msgstr "콤마 모델 앞차와 CAN1 레이더 후보의 거리 및 상대속도를 표시합니다."
 
-#: openpilot/selfdrive/ui/layouts/settings/developer.py
-msgid "Prepare Update"
-msgstr "업데이트 준비"
+msgid "Comma"
+msgstr "콤마"
 
-#: openpilot/selfdrive/ui/layouts/settings/developer.py
-msgid "Disconnect the Red Panda from vehicle CAN. Keep USB connected or plug it in within five minutes."
-msgstr "레드 판다에서 차량 CAN을 분리하세요. USB는 그대로 두거나 5분 이내에 연결하세요."
+msgid "Radar candidate"
+msgstr "레이더 후보"
 
-msgid "Independent LKAS"
-msgstr "LKAS 독립 동작"
+msgid "Defender Surrounding Radar Markers"
+msgstr "디펜더 주변 레이더 마커"
+
+msgid "Show only orange slot numbers for up to four other radar candidates."
+msgstr "다른 레이더 후보는 주황색 슬롯 번호만 최대 네 개 표시합니다."
+
+msgid "UI Screen Recording"
+msgstr "UI 화면 녹화"
+
+msgid "Save the UI, including markers, locally. The mode persists across reboots. Marker auto records Defender driving with lead markers enabled. Off overrides automatic recording."
+msgstr "마커를 포함한 UI 화면을 기기에 저장합니다. 녹화 모드는 재부팅 후에도 유지됩니다. 마커 자동은 앞차 마커가 켜진 디펜더 주행을 기록하며, 끔을 선택하면 자동 녹화하지 않습니다."
+
+msgid "Off"
+msgstr "끔"
+
+msgid "On"
+msgstr "켬"
+
+msgid "Marker auto"
+msgstr "마커 자동"
+
+msgid "Recording status"
+msgstr "녹화 상태"
+
+msgid "Retry"
+msgstr "재시도"
+
+msgid "Legacy RECORD environment"
+msgstr "RECORD 환경변수 사용 중"
+
+msgid "Waiting for markers"
+msgstr "마커 주행 대기"
+
+msgid "Preparing"
+msgstr "준비 중"
+
+msgid "Recording"
+msgstr "녹화 중"
+
+msgid "Saving"
+msgstr "저장 중"
+
+msgid "Recording error"
+msgstr "녹화 오류"
+
+msgid "Dropped recording frames: {}"
+msgstr "누락된 녹화 프레임: {}"
 
 msgid "Land Rover"
 msgstr "랜드로버"
 
-msgid "Off (default): follow UEM. On: enable steering only with the LKAS button. With UEM linked, braking disengages steering; a new valid ACC activation can re-engage it. Brake release alone does not re-engage. Restart sunnypilot after changing this setting or UEM."
-msgstr "끔(기본): UEM 설정을 따릅니다. 켬: LKAS 버튼으로만 조향을 켭니다. UEM 연동 시 브레이크로 조향이 해제되며, 이후 유효한 ACC 재활성으로 조향을 다시 켤 수 있습니다. 발만 떼서는 재활성되지 않습니다. 이 설정이나 UEM 변경 후 써니파일럿을 재시작하세요."
+msgid "Steering and lane position"
+msgstr "조향 및 차선 위치"
 
-msgid "Defender ACC linking uses UEM and valid ACC activation, not the cruise main switch."
-msgstr "디펜더 ACC 연동은 UEM과 유효한 ACC 활성 전이를 사용합니다. 크루즈 메인 전원만으로는 조향을 켜지 않습니다."
+msgid "Radar display"
+msgstr "레이더 표시"
 
-msgid "Defender follows UEM when Independent LKAS is off. Restart after changing UEM."
-msgstr "LKAS 독립 동작이 꺼져 있으면 디펜더는 UEM을 따릅니다. UEM 변경 후 재시작하세요."
+msgid "FlexRay recording"
+msgstr "FlexRay 기록"
 
-msgid "Defender ACC linking uses Disengage. Your saved brake setting is retained for independent LKAS."
-msgstr "디펜더 ACC 연동 중에는 브레이크 해제를 사용합니다. 기존 브레이크 설정은 LKAS 독립 동작용으로 보존합니다."
+msgid "Screen recording"
+msgstr "화면 녹화"
+
+msgid "FPGA"
+msgstr "FPGA"
+
+msgid "Enable Blendful with a supported model in Models to adjust lane position."
+msgstr "차선 위치를 조절하려면 모델 메뉴에서 지원 모델과 Blendful을 켜세요."
+
+msgid "Lane position cannot be changed in the current driving state."
+msgstr "현재 주행 상태에서는 차선 위치를 변경할 수 없습니다."
+
+msgid "RR2017 MADS settings are in Land Rover."
+msgstr "RR2017 MADS는 랜드로버 메뉴에서 설정하세요."
+
+msgid "Reinstall FPGA Firmware"
+msgstr "FPGA 펌웨어 재설치"
+
+msgid "Manually reinstall the bundled FPGA firmware, including the same version."
+msgstr "동일 버전을 포함하여 제공된 FPGA 펌웨어를 수동으로 재설치합니다."
 
 msgid "Unified Engagement Mode (UEM)"
 msgstr "통합 활성 모드(UEM)"
@@ -993,9 +1120,6 @@ msgstr "기존 MADS, UEM 및 브레이크 설정을 사용합니다. 활성화 �
 msgid "View existing firmware preparation and reinstall information. This does not program the FPGA."
 msgstr "기존 펌웨어 준비 상태와 재설치 안내를 확인합니다. FPGA를 프로그래밍하지 않습니다."
 
-msgid "RR2017 MADS settings are in Land Rover."
-msgstr "RR2017 MADS 설정은 랜드로버 메뉴에 있습니다."
-
 msgid "Set MADS in sunnylink."
 msgstr "MADS는 sunnylink에서 설정하세요."
 
@@ -1007,3 +1131,849 @@ msgstr "MADS는 설정 → {steering}에서 설정하세요."
 
 msgid "Set MADS under Settings > {steering}. Set UEM and brake behavior under Settings > {steering} > {customize}."
 msgstr "MADS는 설정 → {steering}에서, UEM과 브레이크 동작은 설정 → {steering} → {customize}에서 설정하세요."
+
+msgid "FPGA Firmware Update"
+msgstr "FPGA 펌웨어 업데이트"
+
+msgid "Cable connection"
+msgstr "케이블 연결"
+
+msgid "Connect the FPGA board with a Micro USB (5-pin) data cable to the comma USB2 port using a USB-C to USB-A adapter. A charge-only cable cannot program the FPGA."
+msgstr "FPGA 보드의 마이크로 USB 5핀에 데이터 케이블을 연결하고, USB-C → USB-A 어댑터를 통해 콤마 USB2 포트에 연결하세요. 충전 전용 케이블로는 FPGA를 기록할 수 없습니다."
+
+msgid "Select FPGA device"
+msgstr "FPGA 장치 선택"
+
+msgid "Local preflight"
+msgstr "파일 및 준비 상태 확인"
+
+msgid "Program, verify and boot"
+msgstr "기록·검증·부팅"
+
+msgid "Verify and boot (no writing)"
+msgstr "검증·부팅 (기록 없음)"
+
+msgid "Reboot FPGA"
+msgstr "FPGA 재부팅"
+
+msgid "FPGA USB is not connected. Connect the data cable to USB2 and retry."
+msgstr "FPGA USB가 연결되지 않았습니다. USB2에 데이터 케이블을 연결한 뒤 다시 시도하세요."
+
+msgid "FPGA USB connected."
+msgstr "FPGA USB가 연결되었습니다."
+
+msgid "FPGA USB detected, but its identity cannot be read. Check permissions and the data cable, then retry."
+msgstr "FPGA USB가 감지됐지만 장치 식별 정보를 읽을 수 없습니다. 접근 권한과 데이터 케이블을 확인한 뒤 다시 시도하세요."
+
+msgid "No FPGA USB device found."
+msgstr "FPGA USB 장치를 찾지 못했습니다."
+
+msgid "FPGA maintenance interrupts normal operation. Keep the vehicle in Park and manual Offroad with stable power. The FPGA will reboot after verification. An interrupted write may require JTAG reprogramming from the beginning. Continue?"
+msgstr "FPGA 정비 중에는 정상 동작이 중단됩니다. 수동 오프로드 모드와 P단, 안정적인 전원을 유지하세요. 검증 후 FPGA를 재부팅합니다. 기록이 중단되면 JTAG로 처음부터 다시 기록해야 할 수 있습니다. 계속하시겠습니까?"
+
+msgid "Select Land Rover Defender before FPGA maintenance."
+msgstr "FPGA 정비 전에 차량을 Land Rover Defender로 선택하세요."
+
+msgid "An approved signed direct-JTAG BIN bundle is required."
+msgstr "승인된 서명과 직접 JTAG용 BIN 번들이 필요합니다."
+
+msgid "An independently approved release key is required."
+msgstr "독립적으로 승인된 릴리스 키가 필요합니다."
+
+msgid "A validated C3 JTAG programmer, helper and board profile are required."
+msgstr "검증된 C3 JTAG 도구·헬퍼·보드 프로필이 필요합니다."
+
+msgid "Run the local preflight before programming. Manual Offroad, Park and stable power are required."
+msgstr "기록 전에 파일 및 준비 상태를 확인하세요. 수동 오프로드 모드와 P단, 안정적인 전원이 필요합니다."
+
+msgid "FPGA worker could not start. Check the installed dependencies and device support."
+msgstr "FPGA 작업을 시작하지 못했습니다. 설치된 의존성과 기기 지원을 확인하세요."
+
+msgid "Preflight"
+msgstr "준비 상태 확인"
+
+msgid "Waiting for USB"
+msgstr "USB 대기 중"
+
+msgid "Checking FPGA"
+msgstr "FPGA 확인 중"
+
+msgid "Programming"
+msgstr "기록 중"
+
+msgid "Verifying"
+msgstr "검증 중"
+
+msgid "Verified; reboot required"
+msgstr "검증 완료·재부팅 필요"
+
+msgid "Rebooting FPGA"
+msgstr "FPGA 재부팅 중"
+
+msgid "Checking boot response"
+msgstr "부팅 응답 확인 중"
+
+msgid "Recovery required"
+msgstr "복구 필요"
+
+msgid "Erasing flash"
+msgstr "플래시 삭제 중"
+
+msgid "Writing flash"
+msgstr "플래시 기록 중"
+
+msgid "Programmer verify"
+msgstr "도구 검증 중"
+
+msgid "Reading flash"
+msgstr "플래시 읽기 검증 중"
+
+msgid "Elapsed"
+msgstr "경과 시간"
+
+msgid "Failed stage"
+msgstr "실패 단계"
+
+msgid "Idle"
+msgstr "대기"
+
+msgid "Ready"
+msgstr "준비 완료"
+
+msgid "Complete"
+msgstr "완료"
+
+msgid "Failed"
+msgstr "실패"
+
+msgid "Check"
+msgstr "확인"
+
+msgid "Continue"
+msgstr "계속"
+
+msgid "Manual JTAG programming and flash verification. Park, manual Offroad and stable power are required."
+msgstr "수동 JTAG 기록 및 플래시 검증입니다. P단과 수동 오프로드 모드, 안정적인 전원이 필요합니다."
+
+msgid "The matching direct-JTAG BIN and manifest are required."
+msgstr "일치하는 직접 JTAG용 BIN과 매니페스트가 필요합니다."
+
+msgid "The expected FPGA image SHA-256 must be configured."
+msgstr "FPGA 이미지의 기준 SHA-256을 설정해야 합니다."
+
+msgid "The bundled C3 JTAG programmer, helper and board configuration are required."
+msgstr "동봉된 C3 JTAG 도구·헬퍼·보드 설정이 필요합니다."
+
+msgid "Bundled files are prepared; C3 hardware validation is pending. Run the local preflight. Manual Offroad, Park and stable power are required."
+msgstr "동봉 파일이 준비됐으며 C3 실기 검증은 대기 중입니다. 파일 및 준비 상태를 확인하세요. 수동 오프로드 모드와 P단, 안정적인 전원이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Update FPGA firmware from the Land Rover menu."
+msgstr "Land Rover 메뉴에서 FPGA 업데이트를 진행하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware check disabled: select the connected CAN bus."
+msgstr "버전 확인 꺼짐: 연결된 CAN 버스를 선택하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Waiting for FPGA firmware identity."
+msgstr "FPGA 펌웨어 식별 정보 수신 대기 중입니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "The reported firmware identity matches the bundled release."
+msgstr "수신한 펌웨어 식별값이 포함된 버전과 일치합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware update available."
+msgstr "FPGA 펌웨어 업데이트 안내"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Identity reception expired; the last observation is retained."
+msgstr "식별 정보 수신이 만료되었습니다. 마지막 확인값은 유지됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Conflicting firmware identities: check the board and CAN bus."
+msgstr "펌웨어 식별값이 충돌합니다. 보드와 CAN 버스를 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "A newer firmware version is reported; no downgrade is recommended."
+msgstr "더 높은 펌웨어 버전이 수신되었습니다. 이전 버전으로 변경하지 마세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Different firmware build: compatibility needs confirmation."
+msgstr "다른 펌웨어 빌드입니다. 호환성 확인이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware status unavailable. Check the installed files and retry."
+msgstr "펌웨어 상태를 확인할 수 없습니다. 설치 파일을 확인한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Last drive observation"
+msgstr "마지막 주행 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Received firmware"
+msgstr "수신한 펌웨어"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Previous session"
+msgstr "이전 세션"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "{} s ago"
+msgstr "{}초 전"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Bundled firmware: {}"
+msgstr "포함된 펌웨어: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "CAN bus: {}"
+msgstr "CAN 버스: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Update completion has not been confirmed."
+msgstr "업데이트 완료가 확인되지 않았습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware identity"
+msgstr "FPGA 펌웨어 식별 정보"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA identity CAN bus"
+msgstr "FPGA 식별 정보 CAN 버스"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Select the physical CAN bus. The Defender board was observed on CAN1. Disabled stops version notices."
+msgstr "실제 연결된 CAN 버스를 선택하세요. 디펜더 보드는 CAN1에서 확인되었습니다. 끄면 버전 안내가 중지됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Later"
+msgstr "나중에"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "View"
+msgstr "보기"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Disabled"
+msgstr "끔"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start observation"
+msgstr "주행 시작 시 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check"
+msgstr "주행 시작 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check complete; CAN observation stopped."
+msgstr "주행 시작 확인 완료: CAN 수신을 종료했습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check timed out; retry on the next drive."
+msgstr "주행 시작 확인 시간이 초과되었습니다. 다음 주행에서 다시 확인합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Checking firmware at drive start (up to 10 seconds)."
+msgstr "주행 시작 시 펌웨어를 확인하고 있습니다(최대 10초)."
+
+#: openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Drive-start check was interrupted; retry on the next drive."
+msgstr "주행 시작 확인이 중단되었습니다. 다음 주행에서 다시 확인합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Last operation"
+msgstr "이전 작업"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Current operation"
+msgstr "현재 작업"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Selected USB device: {}"
+msgstr "선택한 USB 장치: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Searching for FPGA USB (up to 3 seconds)..."
+msgstr "FPGA USB를 검색하고 있습니다(최대 3초)..."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB search failed. Check device access and retry."
+msgstr "FPGA USB 검색에 실패했습니다. 장치 접근 상태를 확인한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB changed after confirmation. Retry to search and confirm the device again."
+msgstr "확인 후 FPGA USB 연결이 변경되었습니다. 다시 시도하여 장치를 검색하고 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB access denied. Check device permissions, then retry."
+msgstr "FPGA USB 접근이 거부되었습니다. 장치 권한을 확인한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB interface could not be claimed. Close the process using it, then retry."
+msgstr "FPGA USB 인터페이스를 사용할 수 없습니다. 사용 중인 프로세스를 종료한 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA JTAG chain does not match the configured single-device profile"
+msgstr "FPGA JTAG 연결 구성이 지정된 단일 장치와 일치하지 않습니다"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Gear display"
+msgstr "기어 표시"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Lead markers"
+msgstr "선행차 마커"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Surrounding radar slot numbers"
+msgstr "주변 레이더 슬롯 번호"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "FlexRay receive status"
+msgstr "FlexRay 수신 표시"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Skip source 5 recording"
+msgstr "FlexRay source 5 기록 제외"
+
+msgid "Changes take effect after restarting sunnypilot."
+msgstr "변경 사항은 서니파일럿 재시작 후 적용됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Start FPGA update"
+msgstr "FPGA 업데이트 시작"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA recovery tools"
+msgstr "FPGA 복구 도구"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Checking bundled files"
+msgstr "배포 파일 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Checking maintenance conditions"
+msgstr "정비 조건 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Verified; switch to onroad for confirmation"
+msgstr "검증 완료 · 온로드 전환 후 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware reception not confirmed"
+msgstr "펌웨어 수신 미확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware identity mismatch"
+msgstr "펌웨어 식별값 불일치"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception."
+msgstr "펌웨어 기록·검증 및 재부팅이 끝났습니다. 온로드로 전환하여 펌웨어 수신을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware identity confirmed onroad."
+msgstr "온로드에서 FPGA 펌웨어 식별값을 확인했습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "No fresh FPGA identity received. Check the board/CAN connection; retry confirmation on the next onroad transition."
+msgstr "새 FPGA 식별값이 수신되지 않았습니다. 보드와 CAN 연결을 확인한 후 다시 온로드로 전환하여 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "FPGA firmware identity does not match the verified release. Check the board and retry from the Land Rover menu while offroad."
+msgstr "FPGA 식별값이 검증한 버전과 다릅니다. 보드를 확인하고 오프로드에서 Land Rover 메뉴를 통해 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Files and current maintenance conditions passed. Start update rechecks both before writing."
+msgstr "파일과 현재 정비 조건 확인을 통과했습니다. 업데이트 시작 시 기록 전에 다시 확인합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Keep the vehicle in Park and maintain stable power until verification and reboot finish."
+msgstr "검증과 재부팅이 끝날 때까지 P단과 안정적인 전원을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Bundled files passed verification. Maintenance conditions did not pass; review the actual error before retrying."
+msgstr "배포 파일 검증은 통과했습니다. 정비 조건을 통과하지 못했으므로 실제 오류를 확인하고 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Start update to check the files, selected device and maintenance conditions together. Manual Offroad, Park and stable power are required."
+msgstr "업데이트를 시작하면 파일·선택 장치·정비 조건을 함께 확인합니다. 수동 오프로드, P단, 안정적인 전원이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Reported voltage: {} mV (informational)"
+msgstr "전압 보고값: {} mV (참고용)"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Check the board/CAN connection; retry confirmation on the next drive."
+msgstr "보드와 CAN 연결을 확인하고 다음 온로드 전환 시 다시 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py openpilot/selfdrive/ui/landrover/fpga_notice.py
+msgid "Reported firmware matches the bundled release."
+msgstr "수신된 펌웨어 식별값이 배포 버전과 일치합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Loading flash helper"
+msgstr "Flash 보조 프로그램 로딩"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Last observed: {}"
+msgstr "마지막 관측: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Details and connection help"
+msgstr "상세·연결 안내"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB disappeared. Check the cable and power; reconnect and retry."
+msgstr "FPGA USB 연결이 끊겼습니다. 케이블·전원을 확인하고 다시 연결하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB identity could not be read. Check the connection and retry."
+msgstr "FPGA USB 정보를 읽지 못했습니다. 연결 확인 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB reconnected with a different address. Search and confirm again."
+msgstr "FPGA USB 주소가 변경되었습니다. 다시 검색·확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "The selected FPGA USB device changed. Search and confirm again."
+msgstr "선택한 FPGA USB 장치가 바뀌었습니다. 다시 검색·확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "More than one FPGA USB device matched. Search and select again."
+msgstr "FPGA USB 장치가 여러 개입니다. 다시 검색·선택하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA USB disappeared or changed. Check the connection and retry."
+msgstr "FPGA USB 연결이 끊기거나 바뀌었습니다. 연결 확인 후 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "The update failed. Open details for the recorded cause."
+msgstr "업데이트에 실패했습니다. 상세에서 저장된 원인을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Flash is unverified. Recovery is required."
+msgstr "Flash 미검증 · 복구가 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Park / Manual Offroad / Maintain power"
+msgstr "P단 · 수동 오프로드 · 전원 유지"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Recorded at"
+msgstr "기록 시각"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Flash unverified"
+msgstr "Flash 미검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Vehicle connected"
+msgstr "차량 연결"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB only"
+msgstr "USB 단독"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB only: confirm that all vehicle-side CAN and FlexRay cables are disconnected from the FPGA board. The comma must already be Offroad. Starting keeps Offroad selected and checks that control and logging are stopped. Park and wheel CAN are not required. Keep stable power through verification and reboot."
+msgstr "USB 단독: FPGA 보드에서 차량측 CAN·FlexRay 케이블을 모두 분리했는지 확인하세요. 콤마는 이미 오프로드 상태여야 합니다. 시작하면 오프로드를 유지하고 제어·로깅 중지를 확인합니다. P단·휠 CAN 수신은 필요하지 않습니다. 검증·재부팅까지 전원을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Keep vehicle cables disconnected / Maintain power"
+msgstr "차량 케이블 분리 유지 · 전원 유지"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Offroad / Maintain power"
+msgstr "오프로드 · 전원 유지"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Keep vehicle cables disconnected and maintain stable power until verification and reboot finish."
+msgstr "검증·재부팅이 끝날 때까지 차량 케이블 분리와 안정적인 전원을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Select manual Offroad mode before FPGA maintenance"
+msgstr "차량 연결 업데이트는 장치 메뉴에서 항상 오프로드를 먼저 켜세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "The comma device must be Offroad before FPGA maintenance"
+msgstr "FPGA 업데이트 전 콤마를 오프로드 상태로 전환하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Vehicle CAN traffic detected. Use vehicle-connected maintenance."
+msgstr "차량 CAN 수신이 감지되었습니다. 차량 연결 방식으로 진행하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh Park and stationary wheel signals are required"
+msgstr "P단·정지 휠 신호의 최신 수신이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Vehicle control and FlexRay capture processes must be stopped"
+msgstr "차량 제어와 FlexRay 수집 프로세스를 중지해야 합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Panda controls must be disabled"
+msgstr "Panda의 차량 제어 허용이 꺼져 있어야 합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Start update to confirm the vehicle connection and check the files, device and maintenance conditions."
+msgstr "업데이트 시작을 눌러 차량 연결 방식을 선택하고 파일·장치·정비 조건을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh manager evidence is required for FPGA maintenance"
+msgstr "관리자 상태의 최신 수신이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh Panda evidence is required for FPGA maintenance"
+msgstr "Panda 상태의 최신 수신이 필요합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh gear evidence is required for FPGA maintenance"
+msgstr "기어 신호의 최신 수신이 필요합니다. 차량 CAN 연결을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Fresh wheels evidence is required for FPGA maintenance"
+msgstr "휠 속도 신호의 최신 수신이 필요합니다. 차량 CAN 연결을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB write, verification and reboot finished. Reconnect to the vehicle, then exit Offroad to confirm firmware reception."
+msgstr "USB 기록·검증·재부팅이 끝났습니다. 차량에 다시 연결한 뒤 오프로드를 해제해 펌웨어 수신을 확인하세요."
+
+msgid "Switch to Offroad before updating the FPGA."
+msgstr "FPGA 업데이트는 오프로드에서 진행하세요."
+
+msgid "Start update while Offroad to check the files and USB device. Vehicle CAN reception is not required."
+msgstr "오프로드에서 업데이트를 시작하면 파일과 USB 장치를 확인합니다. 차량 CAN 수신은 필요하지 않습니다."
+
+msgid "The comma will remain Offroad during the update. Keep stable power until verification and FPGA reboot finish. An interrupted write may require recovery. Continue?"
+msgstr "업데이트 중에는 오프로드 상태가 유지됩니다. 검증과 FPGA 재부팅이 끝날 때까지 전원을 유지하세요. 기록이 중단되면 복구가 필요할 수 있습니다. 계속하시겠습니까?"
+
+msgid "Keep the comma Offroad and maintain stable power until verification and reboot finish."
+msgstr "검증과 재부팅이 끝날 때까지 오프로드와 안정적인 전원을 유지하세요."
+
+msgid "FPGA helper protocol changed. Restart the update from the beginning."
+msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부터 다시 시작하세요."
+
+msgid "FPGA helper is not reusable. Restart the update from the beginning."
+msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부터 다시 시작하세요."
+
+msgid "FPGA helper session failed. Restart the update from the beginning."
+msgstr "FPGA helper 상태가 변경되었습니다. 업데이트를 처음부터 다시 시작하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA Update"
+msgstr "FPGA 업데이트"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Observed: {}"
+msgstr "확인: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Install: {}"
+msgstr "설치: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Start update"
+msgstr "업데이트 시작"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Updating..."
+msgstr "업데이트 중"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Searching..."
+msgstr "검색 중"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Checking..."
+msgstr "확인 중"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verified"
+msgstr "검증 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB connected"
+msgstr "USB 연결됨"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB not connected"
+msgstr "USB 미연결"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Check USB connection"
+msgstr "USB 연결 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Retry the update from the beginning."
+msgstr "업데이트를 처음부터 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verified and rebooted. Return onroad to confirm firmware."
+msgstr "검증·재부팅 완료. 온로드로 전환해 펌웨어 수신을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Offroad · Keep power and USB connected until finished."
+msgstr "오프로드 · 완료까지 전원과 USB 연결을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Details"
+msgstr "상세"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Onroad confirmation pending"
+msgstr "온로드 확인 대기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB not checked"
+msgstr "USB 확인 전"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update complete"
+msgstr "업데이트 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update successful"
+msgstr "업데이트 성공"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update failed"
+msgstr "업데이트 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Ready to reboot"
+msgstr "재부팅 준비"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Image written and verified"
+msgstr "기록·검증됨"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Switch onroad to confirm the running firmware."
+msgstr "온로드에서 실행 버전 확인 대기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Running firmware matches the installed release."
+msgstr "실행 버전이 설치 버전과 일치합니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Firmware confirmed"
+msgstr "실행 버전 확인됨"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Confirmation pending"
+msgstr "실행 확인 대기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Confirmation failed"
+msgstr "실행 확인 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Offroad - Keep power and USB connected until finished."
+msgstr "오프로드 · 완료까지 전원과 USB 연결을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Full diagnostics remain in the local update logs."
+msgstr "진단 기록은 업데이트 로그에 보존됩니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "No recorded operation"
+msgstr "저장된 작업 없음"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "The connected board has not been verified. Confirm the running firmware onroad."
+msgstr "연결 보드 미확인 · 온로드에서 실행 버전을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Firmware"
+msgstr "펌웨어"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB connection"
+msgstr "USB 연결"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Operation record"
+msgstr "작업 기록"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Result / cause"
+msgstr "결과·원인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Connection"
+msgstr "연결 방법"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB2 -> USB-C to USB-A adapter -> Micro USB (5-pin) data cable. Keep power and USB connected."
+msgstr "USB2 → USB-C/A 어댑터 → Micro USB 5핀 데이터 케이블. 전원·USB 연결을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Help"
+msgstr "안내"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Close help"
+msgstr "접기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "File: {}"
+msgstr "파일: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Running firmware confirmed"
+msgstr "실행 버전 확인됨"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Flash verification passed"
+msgstr "기록·검증 통과"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Current board not verified"
+msgstr "현재 보드 미확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Onroad confirmation required."
+msgstr "온로드 확인 필요"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verified job and current firmware reception match."
+msgstr "기록 검증·실행 버전 일치"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Check the recorded result and retry from the beginning."
+msgstr "기록을 확인하고 처음부터 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Multiple FPGA USB devices. Select a device when starting the update."
+msgstr "FPGA USB 여러 개 연결됨 · 업데이트 시작 시 장치를 선택하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Recorded cause"
+msgstr "기록된 원인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Open help."
+msgstr "안내를 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB2 -> USB-C/A adapter -> Micro USB (5-pin) data cable."
+msgstr "USB2 → USB-C/A 어댑터 → Micro USB 5핀 데이터 케이블"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Last received: {}"
+msgstr "최근 수신: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Write"
+msgstr "기록"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verify"
+msgstr "검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "The update failed. Open help for the recorded cause."
+msgstr "업데이트 실패 · 안내에서 기록된 원인을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Hide"
+msgstr "접기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Preparing files and USB"
+msgstr "파일·USB 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Checking FPGA helper"
+msgstr "FPGA 보조 프로그램 확인"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Writing firmware"
+msgstr "펌웨어 기록"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verifying written data"
+msgstr "기록 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Comparing full readback"
+msgstr "읽기 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Overall {percent:.0f}% | {step}/{total} {stage}"
+msgstr "진행 {percent:.0f}% | {step}/{total} {stage}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Write verified; reboot failed"
+msgstr "기록·검증 통과 / 재부팅 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Verification failed"
+msgstr "검증 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Firmware write failed"
+msgstr "펌웨어 기록 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Finalizing update"
+msgstr "업데이트 마무리"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "100% - Written and verified"
+msgstr "100% - 기록·검증 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "100% - Verification complete"
+msgstr "100% - 검증 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Full readback"
+msgstr "읽기 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "{read:,}/{expected:,} bytes match"
+msgstr "{read:,}/{expected:,} 바이트 일치"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Operation counts"
+msgstr "작업 기록"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Write {write} | Readback {readback} | Reboot {reboot}"
+msgstr "기록 {write} | 읽기 {readback} | 재부팅 {reboot}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA worker exited unsuccessfully. Open help for the recorded result."
+msgstr "FPGA 작업 종료 오류 · 안내에서 기록을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Write verified; finalization failed"
+msgstr "기록·검증 통과 / 마무리 실패"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Last readback"
+msgstr "이전 읽기 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "100% - Reboot command complete"
+msgstr "100% - 재부팅 요청 완료"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Failed at {stage}"
+msgstr "{stage} 오류"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Stage progress"
+msgstr "단계 진행"
+
+
+msgid "Save the driving screen locally. The mode persists across reboots."
+msgstr "주행 화면을 기기에 저장합니다. 설정은 재부팅 후에도 유지됩니다."
+
+msgid "Remain Offroad and keep power connected. An interrupted write may require recovery."
+msgstr "오프로드 상태와 전원을 유지하세요. 기록 중단 시 복구가 필요할 수 있습니다."

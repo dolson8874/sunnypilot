@@ -10,7 +10,17 @@
 #include "common/hardware/base.h"
 
 class HardwareComma : public HardwareNone {
+  static int read_power_input(const char *path) {
+    int value = -1;
+    std::ifstream input(path);
+    return (input >> value) && value >= 0 ? value : -1;
+  }
+
 public:
+  // C3 uses the device's power monitor, not the DOS Panda ADC, for VIN.
+  static int get_voltage() { return read_power_input("/sys/class/hwmon/hwmon1/in1_input"); }
+  static int get_current() { return read_power_input("/sys/class/hwmon/hwmon1/curr1_input"); }
+
   static std::string get_name() {
     static const std::string name = []() {
       std::string model = util::read_file("/sys/firmware/devicetree/base/model");
