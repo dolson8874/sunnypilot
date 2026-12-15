@@ -477,6 +477,14 @@ current vehicles. All 40 slot states remain in the diagnostic snapshot; this doe
 not guarantee 40 simultaneously visible numbers. The ordinary four-slot preference
 is preserved and takes effect again when the analysis option is disabled.
 
+Displaced slot numbers can have a thin connector in the same color. The line
+links the label to its display anchor; it is not a confirmed physical vehicle
+box. Adjacent labels do not need a line. Connector paths are checked after every
+label has been placed, and lines crossing lead markers, text, the numeric panel
+or protected status/debug regions are omitted without hiding the number. Actual
+line endpoints and omission reasons are included in the optional render diagnostic;
+existing diagnostic array columns are preserved.
+
 The existing version-2 diagnostic event also carries an optional version-1
 `render_diagnostic`. It records completed draw calls, actual text/bounds, omissions,
 model times and the cached publication/member2/member3 receipts used for that draw.

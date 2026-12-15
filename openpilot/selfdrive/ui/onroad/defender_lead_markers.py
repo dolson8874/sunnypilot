@@ -2,6 +2,7 @@ import math
 from collections import Counter
 import threading
 import time
+from typing import NamedTuple
 
 from capnp import KjException
 import pyray as rl
@@ -10,7 +11,7 @@ from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
-from openpilot.selfdrive.ui.landrover.marker_diagnostics import Element, Item, RenderDiagnostics, render_payload, source_for
+from openpilot.selfdrive.ui.landrover.marker_diagnostics import Connector, Element, Item, RenderDiagnostics, render_payload, source_for
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
 from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
@@ -31,6 +32,17 @@ LEAD_SLOT_SIZE = 48.
 SURROUNDING_SLOT_SIZE = 42.
 MARKER_OUTLINE = 5.
 READOUT_VALUE_SIZE = 48.
+CONNECTOR_WIDTH = 2.
+CONNECTOR_PADDING = 2.
+
+
+class LabelConnection(NamedTuple):
+  slot: int
+  anchor: tuple
+  bounds: tuple
+  color: object
+  owner: tuple | None = None
+  adjacent: bool = False
 
 
 class DefenderLeadMarkers:
@@ -258,14 +270,16 @@ class DefenderLeadMarkers:
     state = 'NO_RADAR_CANDIDATE' if radar is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE'
     # Legacy v2 means projected lead state, not final text/panel success.
     self._diagnostics.record_display(state, radar.slot if radar is not None else None, now_ns)
-    triangles, labels, readouts, surrounding = {}, [], [], []
+    triangles, labels, readouts, surrounding, connections = {}, [], [], [], []
     occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles)
     readout_bounds = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug,
                                          alert_height=alert_height) if occupied else None
     if occupied and radar_point is not None:
       anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
       reserved = occupied + ([readout_bounds] if readout_bounds is not None else [])
-      label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels)
+      owner = triangles.get('radar')
+      label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels,
+                                           connections=connections, owner=owner.bounds if owner is not None else None)
       if label_bounds is not None:
         occupied.append(label_bounds)
 
@@ -286,7 +300,7 @@ class DefenderLeadMarkers:
         self._surrounding_all_slots = all_slots
       protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height) if all_slots else ()
       self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
-                             all_slots=all_slots, protected=protected)
+                             all_slots=all_slots, protected=protected, connections=connections)
     else:
       self._surrounding = ()
       self._surrounding_origin = None
@@ -295,6 +309,17 @@ class DefenderLeadMarkers:
     if readout_bounds is not None:
       self._draw_readout(readout_bounds, vision if vision_point is not None else None,
                          radar if radar_point is not None else None, metric=metric, audit=readouts)
+
+    line_results = {}
+    if connections:
+      # Check after all label positions are known, including labels drawn later
+      # than the requesting slot. Lines must not cross those text backgrounds.
+      obstacles = list(occupied)
+      obstacles.extend(rl.Rectangle(*element.bounds) for _, element in surrounding if element.drawn)
+      if readout_bounds is not None:
+        obstacles.append(readout_bounds)
+      obstacles.extend(self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height))
+      line_results = self._draw_connections(connections, obstacles)
 
     # Assemble only outcomes from the calls above; do not recompute selection,
     # placement or projected points to invent a more specific diagnostic cause.
@@ -305,10 +330,12 @@ class DefenderLeadMarkers:
         triangle = triangles.get(role, Element(reason=reason))
         label = (labels[0] if labels else Element(reason=reason)) if i else Element(reason='NOT_APPLICABLE')
         numbers = readouts[i] if len(readouts) == 2 else Element(reason='NO_READOUT_SPACE' if occupied else reason)
-        items.append(Item(role, target, source_for(target, self._marker_origin), triangle, label, numbers, projections[i].get('anchor')))
+        items.append(Item(role, target, source_for(target, self._marker_origin), triangle, label, numbers, projections[i].get('anchor'),
+                          line_results.get(target.slot, Connector(reason='ADJACENT' if label.drawn else 'NO_LABEL')) if target is not None and i else Connector(reason='NOT_APPLICABLE')))
       for target, element in surrounding:
         items.append(Item('surrounding', target, source_for(target, self._surrounding_origin),
-                          Element(reason='NOT_APPLICABLE'), element, Element(reason='NOT_APPLICABLE'), element.anchor))
+                          Element(reason='NOT_APPLICABLE'), element, Element(reason='NOT_APPLICABLE'), element.anchor,
+                          line_results.get(target.slot, Connector(reason='ADJACENT' if element.drawn else 'NO_LABEL'))))
       self._record_render(now_ns, model_time, model_event_ns, metric,
                            paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.,
                            snapshot, items, all_slots=all_slots, surrounding_enabled=show_surrounding or all_slots)
@@ -415,7 +442,7 @@ class DefenderLeadMarkers:
       reserved.append(rl.Rectangle(rect.x + rect.width - 224., rect.y, 224., rect.height))
     return reserved
 
-  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False, protected=()):
+  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False, protected=(), connections=None):
     reserved = list(occupied) + list(protected)
     if readout_bounds is not None:
       reserved.append(readout_bounds)
@@ -428,14 +455,14 @@ class DefenderLeadMarkers:
           audit.append((target, Element(reason=projection['reason'], anchor=projection.get('anchor'))))
         continue
       bounds = self._draw_slot_label(target, point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE,
-                                     alternates=all_slots, audit=labels)
+                                     alternates=all_slots, audit=labels, connections=connections)
       if bounds is not None:
         reserved.append(bounds)
       if audit is not None:
         audit.append((target, labels[0]))
 
   @classmethod
-  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None):
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None):
     label = cls._slot_label(target)
     if not label:
       if audit is not None:
@@ -452,7 +479,7 @@ class DefenderLeadMarkers:
     else:
       placements = ((x - width / 2, y - height),)
     outside = collision = False
-    for left, top in placements:
+    for placement_index, (left, top) in enumerate(placements):
       bounds = rl.Rectangle(left, top, width, height)
       if (left < rect.x + 4. or left + width > rect.x + rect.width - 4.
           or top < rect.y + 4. or top + height > rect.y + rect.height - 4.):
@@ -465,11 +492,75 @@ class DefenderLeadMarkers:
       rl.draw_text_ex(font, label, rl.Vector2(left + 6., top + 4.), size, 0, color)
       if audit is not None:
         audit.append(Element(True, None, label, tuple(point), (bounds.x, bounds.y, bounds.width, bounds.height)))
+      if connections is not None and not (lead and placement_index == 0):
+        nearest = (max(bounds.x, min(x, bounds.x + bounds.width)), max(bounds.y, min(y, bounds.y + bounds.height)))
+        if math.dist(point, nearest) > 2 * CONNECTOR_PADDING:
+          connections.append(LabelConnection(target.slot, tuple(point), (bounds.x, bounds.y, bounds.width, bounds.height),
+                                              color, owner))
       return bounds
     if audit is not None:
       reason = 'NO_LABEL_PLACEMENT' if outside and collision else 'LABEL_COLLISION' if collision else 'OUTSIDE_VIEW'
       audit.append(Element(reason=reason, text=label, anchor=tuple(point)))
     return None
+
+  @staticmethod
+  def _segment_rect_interval(start, end, bounds, padding=0.):
+    """Closed segment versus expanded axis-aligned rectangle, no GPU query."""
+    left, top, width, height = bounds
+    enter, leave = 0., 1.
+    for p, q, low, high in ((start[0], end[0], left - padding, left + width + padding),
+                            (start[1], end[1], top - padding, top + height + padding)):
+      delta = q - p
+      if abs(delta) < 1e-9:
+        if p < low or p > high:
+          return None
+        continue
+      near, far = sorted(((low - p) / delta, (high - p) / delta))
+      enter, leave = max(enter, near), min(leave, far)
+      if enter > leave:
+        return None
+    return enter, leave
+
+  @classmethod
+  def _draw_connections(cls, requests, obstacles):
+    results = {}
+    blocked = tuple((r.x, r.y, r.width, r.height) for r in obstacles)
+    for request in requests:
+      point, bounds = request.anchor, request.bounds
+      if request.adjacent:
+        results[request.slot] = Connector(reason='ADJACENT')
+        continue
+      x, y, width, height = bounds
+      end = (max(x, min(point[0], x + width)), max(y, min(point[1], y + height)))
+      distance = math.dist(point, end)
+      if not math.isfinite(distance):
+        results[request.slot] = Connector(reason='INVALID_GEOMETRY')
+        continue
+      if distance <= 2 * CONNECTOR_PADDING:
+        results[request.slot] = Connector(reason='ADJACENT')
+        continue
+      direction = ((end[0] - point[0]) / distance, (end[1] - point[1]) / distance)
+      start_distance = CONNECTOR_PADDING
+      if request.owner is not None:
+        interval = cls._segment_rect_interval(point, end, request.owner, CONNECTOR_PADDING)
+        if interval is not None and interval[0] == 0.:
+          start_distance = interval[1] * distance + CONNECTOR_PADDING
+      if start_distance + CONNECTOR_PADDING >= distance:
+        results[request.slot] = Connector(reason='ADJACENT')
+        continue
+      start = tuple(point[i] + direction[i] * start_distance for i in (0, 1))
+      end = tuple(end[i] - direction[i] * CONNECTOR_PADDING for i in (0, 1))
+      # The destination label is excluded: the endpoint stops just before it.
+      # Owner clipping above protects the actual triangle, including a merged one.
+      if any(cls._segment_rect_interval(start, end, obstacle, CONNECTOR_PADDING) is not None
+             for obstacle in blocked if obstacle != bounds):
+        results[request.slot] = Connector(False, 'PROTECTED_OVERLAY', start, end)
+        continue
+      first, last = rl.Vector2(*start), rl.Vector2(*end)
+      rl.draw_line_ex(first, last, CONNECTOR_WIDTH + 2., rl.BLACK)
+      rl.draw_line_ex(first, last, CONNECTOR_WIDTH, request.color)
+      results[request.slot] = Connector(True, None, (first.x, first.y), (last.x, last.y))
+    return results
 
   @staticmethod
   def _slot_label(target):

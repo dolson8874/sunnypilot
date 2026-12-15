@@ -18,6 +18,13 @@ class Element(NamedTuple):
   bounds: tuple | None = None
 
 
+class Connector(NamedTuple):
+  drawn: bool = False
+  reason: str | None = 'NOT_REQUIRED'
+  start: tuple | None = None
+  end: tuple | None = None
+
+
 class Source(NamedTuple):
   publication: tuple | None = None
   receipt: tuple | None = None
@@ -31,6 +38,7 @@ class Item(NamedTuple):
   label: Element = Element()
   numbers: Element = Element()
   projected_anchor: tuple | None = None
+  connector: Connector = Connector()
 
 
 def source_for(target, snapshot):
@@ -65,7 +73,8 @@ class RenderDiagnostics:
     statuses = tuple((i.role, i.target.slot if i.target is not None else None,
                       i.triangle.drawn, i.triangle.reason, i.label.drawn, i.label.reason,
                       i.numbers.drawn, i.numbers.reason) for i in items)
-    signature = (gate, metric, merged, all_slots, surrounding_enabled, statuses)
+    signature = (gate, metric, merged, all_slots, surrounding_enabled, statuses,
+                 tuple((item.connector.drawn, item.connector.reason) for item in items))
     if signature != self.signature:
       self.sequence += 1
       if len(self.history) == RENDER_HISTORY:
@@ -94,7 +103,7 @@ def render_payload(snapshot, instance, after_sequence, after_draw):
   def item_row(item):
     return {'role': item.role, 'target': item.target._asdict() if item.target is not None else None,
             'source': [publication_index(item.source.publication), item.source.receipt],
-            'triangle': item.triangle, 'label': item.label, 'numbers': item.numbers, 'projected_anchor': item.projected_anchor}
+            'triangle': item.triangle, 'label': item.label, 'numbers': item.numbers, 'projected_anchor': item.projected_anchor, 'connector': item.connector}
 
   report = None
   if latest is not None:
@@ -109,12 +118,16 @@ def render_payload(snapshot, instance, after_sequence, after_draw):
   events = [event for event in history if event[0] > after_sequence]
   result = {'version': 1, 'instance': instance, 'semantics': 'draw_calls_not_present',
             'element_columns': ['drawn', 'reason', 'text', 'anchor', 'bounds'],
+            'connector_columns': ['drawn', 'reason', 'start', 'end'],
+            'element_state_columns': ['role', 'slot', 'triangle_drawn', 'triangle_reason', 'label_drawn', 'label_reason',
+                                      'numbers_drawn', 'numbers_reason'],
             'source_columns': ['publication_index', 'member2_member3_completed_closed_ns'],
             'slot_columns': ['slot', 'state', 'reason', 'target', 'member2_member3_completed_closed_ns'],
             'target_columns': ['time_ns', 'distance', 'lateral', 'speed', 'stable', 'slot', 'valid_until_ns'],
             'transition_columns': ['sequence', 'draw_sequence', 'draw_ns', 'gate', 'element_states', 'items', 'metric', 'model_ns', 'decision_ns'],
             'transition_item_columns': ['role', 'target', 'publication', 'receipt', 'triangle', 'label', 'numbers', 'projected_anchor'],
-            'latest': report, 'publications': [p._asdict() for p in publications], 'transitions': [],
+            'transition_connectors_columns': ['sequence', 'role_slot_connector_rows'],
+            'latest': report, 'publications': [p._asdict() for p in publications], 'transitions': [], 'transition_connectors': [],
             'transition_sequence': sequence, 'history_evictions_total': evictions, 'failures_total': failures,
             'draws_coalesced': max(0, (latest[0] if latest is not None else 0) - after_draw - 1),
             'transition_gap': 0, 'omitted_transition_rows': 0, 'latest_omitted': False}
@@ -139,16 +152,20 @@ def render_payload(snapshot, instance, after_sequence, after_draw):
   # Re-encoding the entire history for every eviction would hold the GIL for
   # unnecessarily long periods with the 40-slot mode.
   budget = limit - encoded_size(result) - 128
-  retained = []
+  retained, retained_connectors = [], []
   for event in reversed(events):
     row = clean([*event[:5], [[item.role, item.target, item.source.publication._asdict() if item.source.publication else None,
                              item.source.receipt, item.triangle, item.label, item.numbers, item.projected_anchor] for item in event[5]], *event[6:]])
-    size = encoded_size(row) + 1
+    connectors = clean([event[0], [[item.role, item.target.slot if item.target is not None else None, item.connector]
+                                   for item in event[5]]])
+    size = encoded_size(row) + encoded_size(connectors) + 2
     if size > budget:
       break
     retained.append(row)
+    retained_connectors.append(connectors)
     budget -= size
   result['transitions'] = retained[::-1]
+  result['transition_connectors'] = retained_connectors[::-1]
   result['omitted_transition_rows'] = len(events) - len(retained)
   first = result['transitions'][0][0] if result['transitions'] else sequence + 1
   result['transition_gap'] = max(0, first - after_sequence - 1)

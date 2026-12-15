@@ -37,7 +37,7 @@ def scene(monkeypatch):
   monkeypatch.setattr(markers.gui_app, 'font', Mock())
   monkeypatch.setattr(markers, 'font_fallback', lambda font: font)
   monkeypatch.setattr(markers, 'measure_text_cached', lambda font, text, size: rl.Vector2(.42 * len(text) * size, size))
-  calls = {name: Mock() for name in ('draw_triangle', 'draw_text_ex', 'draw_rectangle_rounded')}
+  calls = {name: Mock() for name in ('draw_triangle', 'draw_text_ex', 'draw_rectangle_rounded', 'draw_line_ex')}
   for name, call in calls.items():
     monkeypatch.setattr(rl, name, call)
   target = Target(NOW - 20, 30., 0., -1., slot=4, valid_until_ns=NOW + 400_000_000)
