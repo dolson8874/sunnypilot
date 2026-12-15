@@ -22,7 +22,7 @@ def panel(tmp_path, monkeypatch):
   if FEATURES.recording:
     from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
     state.screen_recording_supported = True
-    state.ui_recording_mode = RecordingMode.MARKERS
+    state.ui_recording_mode = RecordingMode.OFF
     state.set_ui_recording_mode = Mock()
     state.update_screen_recording = Mock()
   unsupported = set()
@@ -155,8 +155,8 @@ def test_recording_callbacks_keep_immediate_state_updates(panel):
   from openpilot.system.ui.sunnypilot.lib.styles import style
   from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
   assert view._screen_recording_mode.action_item.button_width == style.BUTTON_ACTION_WIDTH
-  view._screen_recording_mode.action_item.callback(2)
-  state.set_ui_recording_mode.assert_called_once_with(RecordingMode.MARKERS)
+  view._screen_recording_mode.action_item.callback(1)
+  state.set_ui_recording_mode.assert_called_once_with(RecordingMode.ON)
   view._on_lead_markers(True)
   assert state.params.get_bool('DefenderLeadMarkers') and state.defender_lead_markers
   state.update_screen_recording.assert_called_once()

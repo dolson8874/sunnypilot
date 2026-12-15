@@ -40,6 +40,17 @@ class SlotObservation(NamedTuple):
   receipt: tuple | None
 
 
+class SlotLifecycle(NamedTuple):
+  slot: int
+  generation: int
+  boundary_reason: str | None
+  index_raw: int
+  classification_raw: int
+  reinitialized: bool
+  consecutive_publication: bool
+  publication_counter_u8: int
+
+
 def target_is_current(target, now_ns):
   if target is None or now_ns < target.time_ns:
     return False
@@ -210,6 +221,10 @@ class RadarMarkerScans:
     self.slot_states = tuple(('incomplete', 'NO_PUBLICATION') for _ in range(RADAR_SLOT_COUNT))
     self.publication = None
     self.observations = tuple(SlotObservation(i, "incomplete", "NO_PUBLICATION", None, None) for i in range(RADAR_SLOT_COUNT))
+    # Display provenance only; these are observed boundaries, not vehicle IDs.
+    self._generations = [0] * RADAR_SLOT_COUNT
+    self._previous_metadata = [None] * RADAR_SLOT_COUNT
+    self.lifecycles = ()
 
   def expire(self, time_ns):
     self.decoder.expire(time_ns)
@@ -222,6 +237,7 @@ class RadarMarkerScans:
       self.receipts = {}
       self.slot_states = tuple(('stale', 'RECEIVE_TIMEOUT') for _ in range(RADAR_SLOT_COUNT))
       self.observations = tuple(SlotObservation(i, 'stale', 'RECEIVE_TIMEOUT', None, None) for i in range(RADAR_SLOT_COUNT))
+      self.lifecycles = ()
 
   def snapshot(self):
     # Published objects are replaced atomically by the receiver, never edited by UI.
@@ -257,11 +273,31 @@ class RadarMarkerScans:
     receipts = {}
     states = []
     all_targets = {}
+    lifecycles = []
+    publication_u8 = self.decoder.layout.publication_counter(scan.raw)
     self.publication = self.decoder.last_result
     for slot, address in enumerate(self.decoder.slot_member2):
       estimate = self.decoder.slot_estimate(slot)
       receipts[slot] = self.decoder.slot_receipt(slot)
       metadata = self.decoder.slot_metadata(slot)
+      old = self._previous_metadata[slot]
+      boundary = None
+      if metadata.index_raw == slot + 1:
+        if old is None:
+          boundary = 'FIRST_OBSERVATION'
+        elif not consecutive:
+          boundary = 'PUBLICATION_CONTINUITY_LOST'
+        elif old.index_raw != slot + 1:
+          boundary = 'OCCUPIED_AFTER_EMPTY_OR_UNKNOWN'
+        elif old.classification_raw != metadata.classification_raw:
+          boundary = 'CLASSIFICATION_CHANGED'
+        elif metadata.reinitialized and not old.reinitialized:
+          boundary = 'REINITIALIZATION_OBSERVED'
+        if boundary is not None:
+          self._generations[slot] += 1
+      lifecycles.append(SlotLifecycle(slot, self._generations[slot], boundary, metadata.index_raw,
+                                      metadata.classification_raw, metadata.reinitialized, consecutive, publication_u8))
+      self._previous_metadata[slot] = metadata
       signal = self.decoder.layout.messages[address].sigs['LATERAL_EST_M']
       lateral = estimate.lateral_raw * signal.factor + signal.offset
       target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps,
@@ -299,3 +335,4 @@ class RadarMarkerScans:
     all_targets.update((target.slot, target) for target in observations)
     self.observations = tuple(SlotObservation(slot, state, reason, all_targets.get(slot), receipts.get(slot))
                               for slot, (state, reason) in enumerate(states))
+    self.lifecycles = tuple(lifecycles)

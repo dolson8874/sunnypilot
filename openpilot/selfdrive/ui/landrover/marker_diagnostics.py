@@ -1,4 +1,4 @@
-"""Bounded, read-only draw provenance. Serialization belongs to the CAN worker."""
+"""Bounded, read-only draw provenance. Serialize on background workers."""
 import json
 import math
 from typing import NamedTuple
@@ -88,7 +88,7 @@ class RenderDiagnostics:
     return self.latest, self.sequence, self.history, self.evictions, self.failures
 
 
-def render_payload(snapshot, instance, after_sequence, after_draw):
+def render_payload(snapshot, instance, after_sequence, after_draw, *, byte_limit=None):
   """Worker-only JSON-compatible payload; no output claims beyond draw calls."""
   latest, sequence, history, evictions, failures = snapshot
   publications = []
@@ -132,7 +132,9 @@ def render_payload(snapshot, instance, after_sequence, after_draw):
             'draws_coalesced': max(0, (latest[0] if latest is not None else 0) - after_draw - 1),
             'transition_gap': 0, 'omitted_transition_rows': 0, 'latest_omitted': False}
   # Reserve room for cumulative counters attached by the reporting worker.
-  limit = (ALL_SLOT_BYTES if latest is not None and latest[10] else NORMAL_BYTES) - 256
+  if byte_limit is not None and (type(byte_limit) is not int or not 1024 <= byte_limit <= 65536):
+    raise ValueError('Invalid render serialization byte limit')
+  limit = (byte_limit if byte_limit is not None else ALL_SLOT_BYTES if latest is not None and latest[10] else NORMAL_BYTES) - 256
 
   def clean(value):
     if isinstance(value, float) and not math.isfinite(value):

@@ -456,7 +456,7 @@ CAN permits full offline reconstruction. This does not populate standard radar
 tracks, replace the vision lead, or enable longitudinal control. Local regression
 and UI checks passed; actual device-load and vehicle checks remain pending.
 
-Lead markers use larger filled green/model and red/radar triangles. The selected
+Lead markers use larger filled green/model and bright cyan/radar triangles. The selected
 radar candidate has a bold slot label next to the marker. When the surrounding
 option is enabled, up to four other candidates show only larger orange slot
 numbers on dark backgrounds, without triangles or individual distance/speed text.
@@ -501,7 +501,9 @@ Marker distance and relative-speed numbers follow **Use Metric**: meters and m/s
 
 ### Local UI screen recording on C3
 
-In **Settings → Land Rover → UI Screen Recording**, select **Off**, **On**, or **Marker auto**. The selected mode persists across reboots and changes without restarting the UI. **On** records whenever the screen is rendering, including offroad menus. **Marker auto** is the default and records Defender onroad sessions with **Lead markers** enabled, including dashcam mode. It does not depend on engagement or whether a lead is currently detected. **Off** overrides automatic recording. The recording status shows preparation, recording, saving or an error; **Retry** retries a failed recording without changing the stored mode.
+Marker JSON logging is independent of screen recording; see the journal section below.
+
+In **Settings → Land Rover → UI Screen Recording**, select **Off** (default) or **On**. The selected mode persists across reboots and changes without restarting the UI. **On** records whenever the screen is rendering, including offroad menus. The legacy automatic `markers` mode migrates to **Off**; an explicit manual **On** choice is retained. Enabling radar markers does not start video recording. The recording status shows preparation, recording, saving or an error; **Retry** retries a failed recording without changing the stored mode.
 
 Recordings include the rendered markers, values and menus and remain local under `/data/media/0/ui_recordings/`. Onroad recordings use one folder named after the observed loggerd route, for example `0000001f--4ae99f0d31/`, with files such as `0000001f--4ae99f0d31--ui-0000.mp4`. Recording toggles, automatic recovery and UI restarts continue the file numbers in that route folder without replacing existing videos or partial recordings. Before a route is available, capture uses a temporary `drive-<date>-<unique-id>/` folder; when it arrives, the worker finalizes and moves paired files into the route folder. Unpaired files stay protected. Offroad recording keeps separate `offroad-…/` folders. A loggerd route change starts a different folder. Original rlog and camera files stay in their existing locations. The recorder uses unique files, approximately 1280-pixel width with the original aspect ratio, 15 fps and 2 Mbps H.264, split every 60 seconds.
 
@@ -710,5 +712,52 @@ Vehicle selection, model selection and standard sunnypilot settings stay in plac
   the menu. The CAN identity has no USB serial and is not an attestation of an
   arbitrary connected board. Full diagnostics remain in the local update logs.
 
-Existing saved values are retained. The lane editor is shared with the driving
+Existing saved values are retained, except for retiring the legacy automatic screen-recording mode described above. The lane editor is shared with the driving
 screen; moving the menu does not change lane offsets, steering or logging formats.
+
+### Defender marker JSON journal (C3 TICI FlexRay WIP only)
+
+When Defender lead markers are enabled onroad, marker evidence is written even
+with screen recording **Off**. This does not capture screen pixels, run an encoder,
+publish vehicle CAN, modify radar values, or change control/safety conditions.
+The optional marker-video postprocessor remains an unfinished, paused PC tool.
+
+Files are local under `/data/media/0/ui_marker_logs/<route>/`, named
+`markers-<session>-0000.jsonl.gz`. Read them with `gzip.open(path, "rt")` and
+`json.loads(line)`. Each file starts with a versioned header, followed by sampled
+records and an end record. A `.partial.jsonl.gz` file is active or interrupted;
+`journal-status.json` records completion/error and cumulative losses. No original
+CAN payloads are duplicated. Use the header's DBC name/hash and bus, publication
+counter/times, slot and member2/member3 receipt times to find the original rlog data.
+
+- Sampling is 5 Hz, with major selection/display transitions capped at 10 Hz.
+  It is not an every-frame record. Render history gaps, coalescing, queue drops,
+  byte-limit omissions and write failures are explicit.
+- `render.latest.items` records actual drawing-call outcomes: targets, text,
+  units, anchors/bounds, label and connector positions/reasons. `context` contains
+  colors, viewport and available camera buffer ID/times; unavailable values are
+  JSON `null`. Drawing-call timestamps do not acknowledge final display presentation.
+- `selection` is computed candidate/decision evidence. Its audit/decision ages
+  and match flags distinguish sampled or retained computations from current drawing.
+  Receiver observations are separate from a cached drawing's original publications.
+- `source_lifecycles` and receiver lifecycle rows record observed initialization,
+  empty/reuse/classification/continuity boundaries and the raw 8-bit publication
+  counter. A host generation is scoped to the render instance and slot; it is not
+  a permanent physical vehicle identity or a confirmed stock ACC target.
+- Model/radar distance values and their original times are retained separately.
+  Distance differences are not automatically corrected. The source header contains
+  checkout commits and actual runtime file/DBC hashes; a HEAD hash alone does not
+  prove that the worktree was clean.
+
+The UI hands off bounded immutable data. A dedicated worker serializes, compresses
+and stores it through an eight-entry queue. Files rotate at 60 seconds or 8 MiB of
+uncompressed samples. The journal has its own ownership/lock and retention policy,
+separate from UI videos: at 1 GiB total or less than 1 GiB free, only older completed
+owned journal route folders are removed. Active, partial and unknown folders are
+protected. If space cannot be recovered or writing fails, the journal stops and
+reports the reason through cloudlog; rendering, native capture and control continue.
+A normally closed file can still contain sampled gaps: inspect its counters.
+
+After manually disabling Defender MADS, stock ACC can continue without repeatedly
+showing the minimum-steering-speed advisory. Enabled MADS below the threshold keeps
+the advisory and the existing steering-speed restriction. Other alerts remain.

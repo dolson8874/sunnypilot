@@ -76,6 +76,28 @@ def test_report_is_final_draw_result_with_original_receipts_and_exact_strings(sc
   assert old[1][0][0] == 1 and scene.widget._render_pending[1][0][0] == 2
 
 
+def test_ui_draw_only_hands_off_bounded_objects_without_serializing_or_writing(scene, monkeypatch):
+  from openpilot.selfdrive.ui.landrover import marker_diagnostics
+  def forbidden(*args, **kwargs):
+    raise AssertionError('Serialization must not run from draw')
+  monkeypatch.setattr(marker_diagnostics.json, 'dumps', forbidden)
+  scene.widget.draw(scene.rect, scene.renderer, scene.sm)
+  assert scene.widget._journal_pending is not None
+  assert len(scene.widget._journal_pending[1][0][8]) <= 41
+  assert scene.widget._journal_pending[2]['camera'] is None
+  assert scene.widget._journal_pending[2]['colors_rgba']['radar'] == (0, 220, 255, 255)
+  assert scene.widget._journal is None
+
+
+def test_stop_does_not_relabel_a_previous_camera_frame_as_current(scene):
+  scene.widget.camera_context = {'frame_id': 7}
+  scene.widget.model_clock_context = {'timestamp_eof_ns': NOW - 10}
+  scene.widget.stop('OPTION_OFF')
+  assert scene.widget._journal_pending[2]['camera'] is None
+  assert scene.widget._journal_pending[2]['model_clock'] is None
+  assert payload(scene.widget)['latest']['gate'] == 'OPTION_OFF'
+
+
 def test_worker_latest_is_separate_from_draw_source(scene, monkeypatch):
   original = scene.widget._draw_leads
   other = snapshot((scene.target._replace(time_ns=NOW + 1),), stamp=NOW + 20)
@@ -249,9 +271,29 @@ def test_actual_outer_gate_records_suppression(condition, reason, monkeypatch):
   monkeypatch.setattr(road, 'ui_state', SimpleNamespace(sm=sm,started_frame=10,defender_lead_markers=condition!='disabled'))
   widget = markers.DefenderLeadMarkers()
   view = SimpleNamespace(_lead_markers=widget,stream_type=None,_lane_preference=SimpleNamespace(is_open=condition=='editor'))
+  monkeypatch.setattr(widget, '_start', lambda: None)
   road.AugmentedRoadView._render_defender_leads(view)
   assert payload(widget)['latest']['gate'] == reason
   assert widget._thread is None
+
+
+@pytest.mark.parametrize('match', [True, False])
+def test_camera_context_is_observed_not_inferred_when_metadata_does_not_match(monkeypatch, match):
+  class SM(dict):
+    valid = {'carParams': True, 'extrinsicsCalibration': False}
+    recv_frame = {'carParams': 1}
+  sm = SM(carParams=SimpleNamespace(carFingerprint=CAR.LANDROVER_DEFENDER_2023), extrinsicsCalibration=None)
+  monkeypatch.setattr(road, 'ui_state', SimpleNamespace(sm=sm, started_frame=1, defender_lead_markers=True))
+  widget = markers.DefenderLeadMarkers()
+  monkeypatch.setattr(widget, '_start', lambda: None)
+  view = SimpleNamespace(_lead_markers=widget, stream_type=road.NARROW_ROAD_CAM,
+                         frame=SimpleNamespace(frame_id=7),
+                         client=SimpleNamespace(valid=True, frame_id=7 if match else 8, timestamp_sof=900, timestamp_eof=1000))
+  road.AugmentedRoadView._render_defender_leads(view)
+  assert widget.camera_context['stream'] == 'narrowRoad'
+  assert widget.camera_context['frame_id'] == (7 if match else None)
+  assert widget.camera_context['timestamp_eof_ns'] == (1000 if match else None)
+  assert widget.camera_context['unknown_reason'] == (None if match else 'NO_MATCHING_BUFFER_METADATA')
 
 
 def test_retained_transition_has_its_own_value_and_receipt_not_latest(scene):

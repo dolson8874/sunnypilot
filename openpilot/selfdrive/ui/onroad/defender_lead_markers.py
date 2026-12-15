@@ -12,6 +12,7 @@ from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import Connector, Element, Item, RenderDiagnostics, render_payload, source_for
+from openpilot.selfdrive.ui.landrover.marker_journal import MarkerJournal
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
 from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
@@ -23,7 +24,7 @@ from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
 COMMA_COLOR = rl.Color(45, 255, 85, 255)
-RADAR_COLOR = rl.Color(255, 48, 48, 255)
+RADAR_COLOR = rl.Color(0, 220, 255, 255)
 SURROUNDING_COLOR = rl.Color(255, 160, 25, 255)
 MAX_SURROUNDING_MARKERS = 4
 LEAD_MARKER_SIZE = (56., 44.)
@@ -31,7 +32,7 @@ SURROUNDING_LABEL_BOUNDS = (112., 64.)
 LEAD_SLOT_SIZE = 48.
 SURROUNDING_SLOT_SIZE = 42.
 MARKER_OUTLINE = 5.
-READOUT_VALUE_SIZE = 48.
+READOUT_VALUE_SIZE = 56.
 CONNECTOR_WIDTH = 2.
 CONNECTOR_PADDING = 2.
 
@@ -73,8 +74,18 @@ class DefenderLeadMarkers:
     self._reported_render_sequence = 0
     self._reported_render_draw = 0
     self._render_gap_total = 0
+    self._journal = None
+    self._journal_pending = None
+    self._journal_submitted_draw = 0
+    self._journal_at_ns = 0
+    self.camera_context = None
+    self.viewport_context = None
+    self.model_clock_context = None
 
   def stop(self, reason="STOPPED"):
+    self.camera_context = None
+    self.viewport_context = None
+    self.model_clock_context = None
     self.suppress(reason)
     self._enabled = False
     self._stop.set()
@@ -86,6 +97,8 @@ class DefenderLeadMarkers:
 
   def _publish_receiver_state(self, decoder):
     snapshot = decoder.snapshot()
+    if hasattr(decoder, 'lifecycles'):
+      snapshot = (*snapshot, decoder.lifecycles)
     self._snapshot = snapshot
     self._targets = snapshot[0]
     try:
@@ -94,6 +107,13 @@ class DefenderLeadMarkers:
       # Optional diagnostics must not stop the receiver or propagate to draw.
       self._render_diagnostics.failures += 1
       self._diagnostic_at = time.monotonic_ns()
+    pending = self._journal_pending
+    now = time.monotonic_ns()
+    if (self._journal is not None and pending is not None and pending[1][0] is not None
+        and pending[1][0][0] != self._journal_submitted_draw and now - self._journal_at_ns >= 100_000_000):
+      self._journal_at_ns = now
+      if self._journal.submit(pending):
+        self._journal_submitted_draw = pending[1][0][0]
 
   def _report_receiver_state(self, snapshot):
     now = time.monotonic_ns()
@@ -158,6 +178,12 @@ class DefenderLeadMarkers:
   def _run(self):
     try:
       drop_realtime()
+      try:
+        self._journal = MarkerJournal()
+        self._journal.start()
+      except Exception:
+        self._journal = None
+        cloudlog.exception('Marker JSON writer could not start; receiver continues')
       decoder = RadarMarkerScans()
       sock = messaging.sub_sock('can', timeout=50)
       while not self._stop.is_set():
@@ -184,6 +210,13 @@ class DefenderLeadMarkers:
           self._report_receiver_state(decoder.snapshot())
         except Exception:
           self._render_diagnostics.failures += 1
+      if self._journal is not None:
+        try:
+          if self._journal_pending is not None:
+            self._journal.submit(self._journal_pending)
+          self._journal.close()  # Receiver thread only, never join from draw/stop.
+        except Exception:
+          cloudlog.exception('Marker JSON writer cleanup failed')
 
   def _start(self):
     if self._enabled or (self._thread is not None and self._thread.is_alive()):
@@ -209,6 +242,9 @@ class DefenderLeadMarkers:
     self._reported_render_sequence = 0
     self._reported_render_draw = 0
     self._render_gap_total = 0
+    self._journal_pending = None
+    self._journal_submitted_draw = 0
+    self._journal_at_ns = 0
     self._thread = threading.Thread(target=self._run, name='defender_radar_markers', daemon=True)
     self._thread.start()
 
@@ -220,9 +256,31 @@ class DefenderLeadMarkers:
                                       snapshot[3] if snapshot is not None else None, items,
                                       gate=gate, all_slots=all_slots, slots=slots, surrounding_enabled=surrounding_enabled)
       self._render_pending = (self._render_diagnostics.instance, self._render_diagnostics.snapshot())
+      lifecycle_rows = []
+      for item in items:
+        origin = self._surrounding_origin if item.role == 'surrounding' else self._marker_origin
+        if item.target is not None and item.target.slot is not None:
+          lifecycle = (origin[7][item.target.slot] if origin is not None and len(origin) > 7 and
+                       len(origin[7]) > item.target.slot and item.source.publication == origin[3] else None)
+          lifecycle_rows.append((item.role, item.target.slot, lifecycle))
+      context = {'camera': self.camera_context, 'viewport': self.viewport_context, 'model_clock': self.model_clock_context,
+                 'colors_rgba': {role: (color.r, color.g, color.b, color.a) for role, color in
+                                 (('model', COMMA_COLOR), ('radar', RADAR_COLOR), ('surrounding', SURROUNDING_COLOR))},
+                 'lifecycle_columns': ['slot', 'host_generation', 'boundary_reason', 'index_raw', 'classification_raw',
+                                       'reinitialized', 'consecutive_publication', 'publication_counter_u8'],
+                 'draw_time_semantics': 'CLOCK_MONOTONIC sampled at marker draw entry, before drawing commands'}
+      received = self._snapshot
+      context['receiver_observation'] = ({
+        'publication': received[3]._asdict() if received[3] is not None else None,
+        'slot_states': received[2], 'decode_counts': received[5],
+        'lifecycles': received[7] if len(received) > 7 else None,
+        'semantics': 'receiver observation at handoff; may differ from cached draw item sources',
+      } if received is not None else None)
+      self._journal_pending = (*self._render_pending, context, self._diagnostics.snapshot(), tuple(lifecycle_rows))
     except Exception:
       self._render_diagnostics.failures += 1
       self._render_pending = None  # Do not present the previous draw as current.
+      self._journal_pending = None
 
   def suppress(self, reason):
     self._record_render(time.monotonic_ns(), None, None, None, False, None, (), gate=reason)
@@ -627,7 +685,7 @@ class DefenderLeadMarkers:
       text_width = measure_text_cached(font, value, base_size).x
       size = base_size * min(1., available_width / max(text_width, 1.))
       text_size = measure_text_cached(font, value, size)
-      left = bounds.x + bounds.width - padding - text_size.x
+      left = bounds.x + padding
       rl.draw_text_ex(font, value, rl.Vector2(left, center_y - text_size.y / 2), size, 0, color)
       if audit is not None:
         audit.append(Element(True, 'PLACEHOLDER' if target is None else None, value, None,

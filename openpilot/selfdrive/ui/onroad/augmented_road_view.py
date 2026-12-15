@@ -142,6 +142,29 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
                 else 'OLD_CAR_PARAMS' if sm.recv_frame['carParams'] < ui_state.started_frame else 'UNSUPPORTED_VEHICLE')
       self._lead_markers.stop(reason)
       return
+    frame = getattr(self, 'frame', None)
+    client = getattr(self, 'client', None)
+    matched = frame is not None and client is not None and client.valid and frame.frame_id == client.frame_id
+    self._lead_markers.camera_context = {
+      'stream': 'narrowRoad' if self.stream_type == NARROW_ROAD_CAM else 'wideRoad' if self.stream_type == WIDE_CAM else None,
+      'stream_id': int(self.stream_type) if self.stream_type is not None else None,
+      'frame_id': int(frame.frame_id) if matched else None,
+      'timestamp_sof_ns': (int(client.timestamp_sof) or None) if matched else None,
+      'timestamp_eof_ns': (int(client.timestamp_eof) or None) if matched else None,
+      'unknown_reason': None if matched else 'NO_MATCHING_BUFFER_METADATA',
+      'semantics': 'camera-buffer metadata after camera draw; not a presentation acknowledgement',
+    }
+    content = getattr(self, '_content_rect', None)
+    self._lead_markers.viewport_context = {
+      'rect': (content.x, content.y, content.width, content.height) if content is not None else None,
+      'canvas': (gui_app.width, gui_app.height),
+    }
+    self._lead_markers.model_clock_context = ({
+      'timestamp_eof_ns': int(sm['modelV2'].timestampEof) or None,
+      'event_log_mono_ns': sm.logMonoTime['modelV2'],
+      'draw_model_time_basis': 'timestampEof' if sm['modelV2'].timestampEof else 'Event.logMonoTime fallback',
+    } if sm.valid.get('modelV2', False) else None)
+    self._lead_markers._start()  # Record suppression too, independently of screen recording.
     calibration = sm["extrinsicsCalibration"]
     reason = None
     if (not sm.valid["extrinsicsCalibration"] or calibration.calStatus != CALIBRATED or len(calibration.rpyCalib) != 3

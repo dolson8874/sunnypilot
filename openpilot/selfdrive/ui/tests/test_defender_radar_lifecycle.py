@@ -33,6 +33,27 @@ def tracked_scan():
   return scans
 
 
+def test_observed_slot_generation_tracks_empty_reuse_restart_and_timeout_without_vehicle_identity():
+  scans = tracked_scan()
+  first = scans.lifecycles[SLOT]
+  assert first.generation == 1 and first.publication_counter_u8 == 1
+  for index, occupied, restart in ((3, False, False), (4, True, False), (5, True, False)):
+    scans.update(START + index * PERIOD, scan_frames(scans, index, occupied=occupied, restart=restart))
+  reused = scans.lifecycles[SLOT]
+  assert reused.generation == first.generation + 1
+  assert reused.boundary_reason == 'OCCUPIED_AFTER_EMPTY_OR_UNKNOWN'
+  scans.update(START + 6 * PERIOD, scan_frames(scans, 6, restart=True))
+  scans.update(START + 7 * PERIOD, scan_frames(scans, 7, restart=True))
+  assert scans.lifecycles[SLOT].generation == reused.generation + 1
+  assert scans.lifecycles[SLOT].boundary_reason == 'REINITIALIZATION_OBSERVED'
+  scans.expire(START + 20 * PERIOD)
+  assert not scans.lifecycles
+  scans.update(START + 21 * PERIOD, scan_frames(scans, 8))
+  scans.update(START + 22 * PERIOD, scan_frames(scans, 9))
+  assert scans.lifecycles[SLOT].generation == reused.generation + 2
+  assert scans.lifecycles[SLOT].boundary_reason == 'PUBLICATION_CONTINUITY_LOST'
+
+
 def test_f_zero_does_not_remove_an_occupied_slot_when_q_and_r_change():
   outputs = []
   for f in (0, 1):

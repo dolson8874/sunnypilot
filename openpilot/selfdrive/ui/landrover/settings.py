@@ -138,12 +138,11 @@ class LandRoverLayout(Widget):
       self.items.extend(rows)
     if FEATURES.recording:
       from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode, RecordingState
-      self._recording_modes = (RecordingMode.OFF, RecordingMode.ON, RecordingMode.MARKERS)
+      self._recording_modes = (RecordingMode.OFF, RecordingMode.ON)
       self._screen_recording_mode = multiple_button_item(
         lambda: tr("Screen recording"),
-        lambda: tr("Save the UI, including markers, locally. The mode persists across reboots. " +
-                   "Marker auto records Defender driving with lead markers enabled. Off overrides automatic recording."),
-        buttons=[lambda: tr("Off"), lambda: tr("On"), lambda: tr("Marker auto")],
+        lambda: tr("Record the device screen only when enabled. Marker JSON logging is independent."),
+        buttons=[lambda: tr("Off"), lambda: tr("On")],
         selected_index=self._recording_modes.index(ui_state.ui_recording_mode),
         callback=lambda index: ui_state.set_ui_recording_mode(self._recording_modes[index]),
         inline=True,

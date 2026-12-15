@@ -37,7 +37,7 @@ def test_manual_and_marker_policy(mode, supported, onroad, markers, vehicle):
 
 def test_recording_mode_survives_manager_restart_without_restoring_actual_state(tmp_path):
   params = Params(str(tmp_path))
-  assert params.get('UIRecordingMode', return_default=True) == 'markers'
+  assert params.get('UIRecordingMode', return_default=True) == 'off'
   for mode in RecordingMode:
     params.put('UIRecordingMode', mode.value, block=True)
     params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)

@@ -113,7 +113,8 @@ class UIState(UIStateSP):
     self.started: bool = False
     self.defender_fpga = FirmwareMonitor(self.params, supported=HARDWARE.get_device_type() == 'tici')
     self.screen_recording_supported = HARDWARE.get_device_type() == 'tici'
-    self.ui_recording_mode = RecordingMode.parse(self.params.get('UIRecordingMode', return_default=True))
+    from openpilot.selfdrive.ui.landrover.recording_mode import explicit_recording_mode
+    self.ui_recording_mode = explicit_recording_mode(self.params)
     self.ignition: bool = False
     self.recording_audio: bool = False
     self.defender_lead_markers: bool = self.params.get_bool("DefenderLeadMarkers")
@@ -290,7 +291,8 @@ class UIState(UIStateSP):
         self.has_longitudinal_control = self.CP.openpilotLongitudinalControl
 
     self.recording_audio = self.params.get_bool("RecordAudio") and self.started
-    self.ui_recording_mode = RecordingMode.parse(self.params.get('UIRecordingMode', return_default=True))
+    from openpilot.selfdrive.ui.landrover.recording_mode import explicit_recording_mode
+    self.ui_recording_mode = explicit_recording_mode(self.params)
     self.defender_lead_markers = self.params.get_bool("DefenderLeadMarkers")
     self.defender_gear_candidate = self.params.get_bool("DefenderGearCandidate")
     self.defender_surrounding_radar_markers = self.params.get_bool("DefenderSurroundingRadarMarkers")

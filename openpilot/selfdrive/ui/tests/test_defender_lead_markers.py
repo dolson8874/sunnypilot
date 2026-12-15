@@ -163,7 +163,8 @@ def test_readout_prioritizes_large_numeric_values(monkeypatch):
   assert radar_value[1] == "19  +1.2"
   assert model_value[3] == radar_value[3] == markers.READOUT_VALUE_SIZE
   assert model_value[5] == markers.COMMA_COLOR and radar_value[5] == markers.RADAR_COLOR
-  assert markers.READOUT_VALUE_SIZE == 48.
+  assert markers.READOUT_VALUE_SIZE == 56.
+  assert model_value[2].x == radar_value[2].x == bounds.x + 14.
 
 
 def test_selection_audit_never_uses_model_or_a_new_200ms_gate_to_promote_farther_target():

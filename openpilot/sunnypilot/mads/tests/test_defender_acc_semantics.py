@@ -24,6 +24,19 @@ class Streams(dict):
     return False  # Do not import optional learned torque parameters into the speed-gate test.
 
 
+@pytest.mark.parametrize('linked,enabled,kept', [(True, False, False), (True, True, True), (False, False, True)])
+def test_low_speed_advice_requires_enabled_defender_mads_without_suppressing_other_alerts(linked, enabled, kept):
+  from openpilot.sunnypilot.mads.landrover import LandroverMadsPolicy
+  policy = LandroverMadsPolicy.__new__(LandroverMadsPolicy)
+  policy.acc_linked = linked
+  events = Events()
+  events.add(log.OnroadEvent.EventName.belowSteerSpeed)
+  events.add(log.OnroadEvent.EventName.canError)
+  policy.filter_lateral_advice(enabled, events)
+  assert events.has(log.OnroadEvent.EventName.belowSteerSpeed) is kept
+  assert events.has(log.OnroadEvent.EventName.canError)
+
+
 @pytest.fixture
 def coupled(linked, monkeypatch, request):
   interface, safety = linked
