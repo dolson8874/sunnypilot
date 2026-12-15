@@ -1,0 +1,765 @@
+"""C3 Defender maintenance UI. Hardware work runs in a separate process."""
+import subprocess
+import sys
+import threading
+import time
+import json
+import math
+from html import escape
+from concurrent.futures import Future
+
+import pyray as rl
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.car.landrover.fpga.maintenance import ACTIVE_PHASES, STATE_DIR, blocked, boot_id, lease, read_status
+from openpilot.selfdrive.car.landrover.fpga.programmer import devices, usb_present, wait_for_devices
+from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, defender_selected, readiness, programming_configured
+from openpilot.selfdrive.car.landrover.fpga.update_policy import FRESH_SECONDS, parse_identity
+from openpilot.selfdrive.car.landrover.fpga.progress import read_progress, STEP_LABELS, TOOL_STEPS
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.landrover.fpga_notice import version_text
+from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.widgets import Widget, DialogResult
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog as large_alert_dialog
+from openpilot.system.ui.widgets.button import Button, ButtonStyle
+from openpilot.system.ui.widgets.label import gui_label
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.lib.wrap_text import wrap_text
+from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
+
+
+def alert_dialog(text):
+  if gui_app.big_ui():
+    return large_alert_dialog(text)
+  from openpilot.selfdrive.ui.mici.widgets.dialog import SettingDescriptionDialog
+  return SettingDescriptionDialog(tr('FPGA Firmware Update'), text)
+
+
+def confirmation_dialog(device_name, callback):
+  if gui_app.big_ui():
+    return MaintenanceConfirmDialog(device_name, callback)
+  from openpilot.selfdrive.ui.landrover.fpga_mici import ConfirmUpdateMici
+  return ConfirmUpdateMici(device_name, callback)
+
+
+def device_dialog(title, options, selection, callback):
+  if gui_app.big_ui():
+    return MultiOptionDialog(title, options, selection, callback=callback)
+  from openpilot.selfdrive.ui.landrover.fpga_mici import DeviceChoiceMici
+  return DeviceChoiceMici(title, options, selection, callback)
+
+
+def connection_help():
+  return tr('Connect the FPGA board with a Micro USB (5-pin) data cable to the comma USB2 port using a USB-C to USB-A adapter. '
+            + 'A charge-only cable cannot program the FPGA.')
+
+
+def device_label(device):
+  # USB address matches lsusb; topology remains an internal worker argument.
+  return f'{device.bus:03d}:{device.address:03d} - {device.description or "FTDI USB (0403:6011)"}'
+
+
+class MaintenanceConfirmDialog(ConfirmDialog):
+  """One confirmation for every manually requested Offroad update."""
+  def __init__(self, device_name, callback):
+    super().__init__('', tr('Continue'), rich=True, callback=callback)
+    text = tr('Selected USB device: {}').format(device_name) + '\n\n' + tr(
+      'The comma will remain Offroad during the update. Keep stable power until verification and FPGA reboot finish. '
+      'An interrupted write may require recovery. Continue?')
+    self.set_text(escape(text).replace('\n', '<br>'))
+
+  def _render(self, rect):
+    box = rl.Rectangle(rect.x + 70, rect.y + 50, rect.width - 140, rect.height - 100)
+    rl.draw_rectangle_rounded(box, .03, 10, rl.Color(27, 27, 27, 255))
+    gui_label(rl.Rectangle(box.x + 30, box.y + 20, box.width - 60, 70), tr('FPGA Firmware Update'), font_size=52)
+    width = (box.width - 90) / 2
+    body = rl.Rectangle(box.x + 30, box.y + 120, box.width - 60, box.height - 306)
+    self._html_renderer.set_rect(rl.Rectangle(body.x, body.y, body.width,
+                                            self._html_renderer.get_total_height(int(body.width))))
+    self._scroller.render(body)
+    y = box.y + box.height - 150
+    self._cancel_button.render(rl.Rectangle(box.x + 30, y, width, 120))
+    self._confirm_button.render(rl.Rectangle(box.x + 60 + width, y, width, 120))
+    if rl.is_key_pressed(rl.KeyboardKey.KEY_ENTER):
+      self._confirm_button_callback()
+    elif rl.is_key_pressed(rl.KeyboardKey.KEY_ESCAPE):
+      self._cancel_button_callback()
+
+
+STAGES = {'loading_helper': 'Loading flash helper', 'erasing': 'Erasing flash', 'writing': 'Writing flash',
+          'tool_verify': 'Programmer verify', 'readback': 'Reading flash',
+          'files': 'Checking bundled files', 'maintenance': 'Checking maintenance conditions'}
+
+
+PHASES = {
+  'idle': 'Idle', 'preflight': 'Preflight', 'ready': 'Ready', 'waiting_for_usb': 'Waiting for USB',
+  'probing': 'Checking FPGA', 'programming': 'Programming', 'verifying': 'Verifying',
+  'verified_reboot_required': 'Ready to reboot', 'rebooting': 'Rebooting FPGA',
+  'checking_boot': 'Checking boot response', 'complete': 'Update successful', 'failed': 'Failed', 'recovery_required': 'Recovery required',
+  'awaiting_onroad': 'Update complete',
+  'boot_unconfirmed': 'Firmware reception not confirmed', 'boot_mismatch': 'Firmware identity mismatch',
+}
+
+
+def selected(params):
+  try:
+    return defender_selected(params)
+  except Exception:
+    return False
+
+
+class FpgaUpdateCard(Widget):
+  """Inline Land Rover updater; the parent owns the only page scroller."""
+  def __init__(self, params, on_focus=lambda: None):
+    super().__init__()
+    self.params = params
+    self.on_focus = on_focus
+    self._shown = False
+    self._attempted = False
+    self._info_open = False
+    self._connected_devices = ()
+    self._usb_inventory_reliable = False
+    self._job_context = None
+    self._boot_id = boot_id()
+    self.port = None
+    self.device = None
+    self.last_device = None
+    self.scan = None
+    self.scan_operation = None
+    self.usb_message = 'USB not checked'
+    self._usb_checked = False
+    self.child = None
+    self.refresh_at = 0.
+    self.job_started = 0.
+    self.status = read_status()
+    self.dialog = None
+    self._start = self._child(Button(self.action_text, lambda: self.confirm('program'),
+                                     font_size=48, button_style=ButtonStyle.PRIMARY))
+    self._start.set_enabled(self.can_program)
+    self._details = self._child(Button(lambda: tr('Hide') if self._info_open else tr('Help'), self.show_details, font_size=44))
+    self._rect.height = 210
+
+  def busy(self):
+    return self.status.get('phase') in ACTIVE_PHASES or (self.child is not None and self.child.poll() is None)
+
+  def action_text(self):
+    if self.scan is not None:
+      return tr('Searching...')
+    if self.busy():
+      return tr('Updating...')
+    if self.status.get('phase') in ('failed', 'recovery_required', 'boot_mismatch'):
+      return tr('Retry')
+    return tr('Start update')
+
+  def expanded(self):
+    return self._info_open or self._attempted or self.scan is not None or self.busy() or self.status.get('phase', 'idle') != 'idle'
+
+  def firmware_values(self):
+    view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
+    current = version_text(view.current) if view is not None and view.enabled else tr('Unknown')
+    target = (version_text(view.target) if view is not None and view.enabled else
+              f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}')
+    return current, target
+
+  def firmware_summary(self):
+    current, target = self.firmware_values()
+    return tr('Last received: {}').format(current) + '  ->  ' + tr('File: {}').format(target)
+
+  def stage_label(self):
+    phase = self.status.get('phase', 'idle')
+    titles = {'awaiting_onroad': 'Onroad confirmation pending', 'boot_unconfirmed': 'Firmware reception not confirmed',
+              'boot_mismatch': 'Firmware identity mismatch', 'complete': 'Firmware confirmed'}
+    label = tr(titles.get(phase, PHASES.get(phase, 'Idle')))
+    stage = self.status.get('substage')
+    if phase in ('failed', 'recovery_required'):
+      stage = self.status.get('failed_substage') or self.status.get('failed_phase')
+      stage = STAGES.get(stage, PHASES.get(stage))
+    else:
+      stage = STAGES.get(stage)
+    if stage:
+      label = label + ' - ' + tr(stage) if phase in ('failed', 'recovery_required') else tr(stage)
+    if phase not in ACTIVE_PHASES and phase != 'idle':
+      label = tr('Last operation') + ': ' + label
+    return label
+
+  def progress_value(self):
+    progress = read_progress(self.status)
+    if progress is None:
+      return None
+    if progress['finished'] and not self.current_receipt():
+      return None  # A completed saved job is not the currently connected board.
+    value = progress['overall_percent']
+    if progress['finished'] and self.child is not None and self.child.poll() != 0:
+      return min(value, 99.9)  # Wait for successful worker exit, not just a final JSON write.
+    return value
+
+  def current_receipt(self):
+    """An in-memory job and uninterrupted, unique USB binding; old receipts are history."""
+    context = self._job_context
+    monitor = getattr(ui_state, 'defender_fpga', None)
+    manifest = getattr(getattr(monitor, 'receiver', None), 'manifest_hash', '')
+    started = self.status.get('started_at')
+    return bool(context and self._usb_checked and self._usb_inventory_reliable and len(self._connected_devices) == 1
+                and self._connected_devices[0].token == context['token']
+                and context['boot'] == self._boot_id == self.status.get('boot_id')
+                and type(context['pid']) is int and context['pid'] > 0 and context['pid'] == self.status.get('pid')
+                and type(started) in (int, float) and math.isfinite(started) and context['after'] <= started <= time.monotonic()
+                and manifest and manifest == self.status.get('manifest_sha256')
+                and self.status.get('device_identity') == context['identity']
+                and self.status.get('firmware_version') == EXPECTED_RELEASE['firmware_version']
+                and self.status.get('build_id') == EXPECTED_RELEASE['build_id'])
+
+  def current_completion(self):
+    # CAN reports a release, not USB serial. It cannot validate a different USB
+    # board: require this UI's verified job and unbroken USB binding as well.
+    if (self.status.get('phase') != 'complete' or self.status.get('recovery_required')
+        or not self.current_receipt() or self.status.get('image_verified') is not True or self.status.get('boot_verified') is not True):
+      return False
+    monitor = getattr(ui_state, 'defender_fpga', None)
+    view = getattr(monitor, 'view', None)
+    stamp, after = self.status.get('verified_identity_at'), self.status.get('rebooted_at')
+    now = time.monotonic()
+    return bool(view is not None and view.enabled and view.state == 'matching' and view.check_state == 'complete'
+                and self.status.get('diagnostic_bus') == view.bus
+                and type(view.age) in (int, float) and math.isfinite(view.age) and 0 <= view.age < FRESH_SECONDS
+                and type(stamp) in (int, float) and math.isfinite(stamp) and 0 <= now - stamp < FRESH_SECONDS
+                and type(after) in (int, float) and math.isfinite(after) and after <= stamp
+                and parse_identity(self.status.get('observed_identity')) == view.current
+                and version_text(view.current) == f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}')
+
+  def progress_text(self):
+    phase = self.status.get('phase', 'idle')
+    if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
+      if (self.status.get('reboot_result') == 'passed' and self.status.get('readback_result') == 'passed'
+          and self.status.get('local_update_complete') is False):
+        return tr('Write verified; finalization failed')
+      if self.status.get('reboot_result') == 'failed' and self.status.get('readback_result') == 'passed':
+        return tr('Write verified; reboot failed')
+      if self.status.get('readback_result') == 'failed' or self.status.get('tool_verify_result') == 'failed':
+        return tr('Verification failed')
+      if self.status.get('write_result') == 'failed':
+        return tr('Firmware write failed')
+      return tr('Recovery required' if phase == 'recovery_required' or self.status.get('recovery_required') else 'Update failed')
+    progress = read_progress(self.status)
+    if phase in ACTIVE_PHASES:
+      if progress is not None:
+        return tr('Overall {percent:.0f}% | {step}/{total} {stage}').format(
+          percent=math.floor(progress['overall_percent']), step=progress['step'], total=progress['total'],
+          stage=tr(STEP_LABELS[progress['stage']]))
+      return tr(STAGES.get(self.status.get('substage'), PHASES.get(phase, 'Checking...')))
+    if phase == 'boot_mismatch':
+      return tr('Firmware identity mismatch')
+    if phase == 'complete' and self.current_completion():
+      return tr('Running firmware confirmed')
+    if self.status.get('image_verified') is True and self.current_receipt():
+      if progress is not None and progress['finished']:
+        if self.progress_value() != 100:
+          return tr('Finalizing update')
+        return tr({'program': '100% - Written and verified', 'verify': '100% - Verification complete',
+                   'reboot': '100% - Reboot command complete'}.get(self.status.get('operation'), 'Files checked'))
+      return tr('Flash verification passed')
+    return tr('Current board not verified')
+
+  def connection_text(self):
+    if self.scan is not None:
+      return tr('Searching...')
+    if not self._usb_checked:
+      return tr('USB not checked')
+    if self.usb_message == 'FPGA USB connected.':
+      return tr('USB connected')
+    if 'not connected' in self.usb_message:
+      return tr('USB not connected')
+    return tr('Check USB connection')
+
+  def footer_text(self):
+    phase = self.status.get('phase')
+    if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
+      step = self.status.get('failed_step')
+      if step in STEP_LABELS:
+        title = self.progress_text()
+        recovery = self.status.get('recovery_required') or phase == 'recovery_required'
+        prefix = tr('Recovery required') + ' - ' if recovery and title != tr('Recovery required') else ''
+        evidence = self.status.get('usb_evidence') or {}
+        reason = evidence.get('reason') if isinstance(evidence, dict) else None
+        if reason == 'missing':
+          return prefix + tr('USB not connected')
+        if reason in ('address_changed', 'identity_changed', 'inventory_error', 'ambiguous'):
+          return prefix + tr('Check USB connection')
+        if title == tr('Recovery required'):
+          return tr('Failed at {stage}').format(stage=tr(STEP_LABELS[step]))
+        return prefix + tr('Open help.')
+      stage = STAGES.get(self.status.get('failed_substage')) or PHASES.get(self.status.get('failed_phase'))
+      verified = tr('Image written and verified' if self.status.get('image_verified') is True else 'Flash unverified')
+      return (tr(stage) + ': ' if stage else '') + verified + ' - ' + tr('Open help.')
+    if phase in ACTIVE_PHASES:
+      return ''  # Normal progress is a single line, without repeating fixed instructions.
+    if phase == 'boot_mismatch':
+      return tr('Check the recorded result and retry from the beginning.')
+    if phase == 'complete' and self.current_completion():
+      return tr('Verified job and current firmware reception match.')
+    if phase == 'boot_unconfirmed':
+      return tr('Firmware reception not confirmed')
+    return tr('Onroad confirmation required.')
+
+  def failure_summary(self):
+    evidence = self.status.get('usb_evidence') or {}
+    reason = evidence.get('reason') if isinstance(evidence, dict) else None
+    labels = {
+      'missing': 'FPGA USB disappeared. Check the cable and power; reconnect and retry.',
+      'inventory_error': 'FPGA USB identity could not be read. Check the connection and retry.',
+      'address_changed': 'FPGA USB reconnected with a different address. Search and confirm again.',
+      'identity_changed': 'The selected FPGA USB device changed. Search and confirm again.',
+      'ambiguous': 'More than one FPGA USB device matched. Search and select again.',
+    }
+    if isinstance(reason, str) and reason in labels:
+      return tr(labels[reason])
+    error = str(self.status.get('error', ''))
+    for hint in (
+      'Switch to Offroad before updating the FPGA.',
+      'FPGA helper protocol changed. Restart the update from the beginning.',
+      'FPGA helper is not reusable. Restart the update from the beginning.',
+      'FPGA helper session failed. Restart the update from the beginning.',
+      'Vehicle control and FlexRay capture processes must be stopped',
+      'Panda controls must be disabled',
+      'Fresh manager evidence is required for FPGA maintenance',
+    ):
+      if error.startswith(hint):
+        return tr(hint)
+    if 'Selected FPGA USB disconnected or changed' in error:
+      return tr('FPGA USB disappeared or changed. Check the connection and retry.')
+    if error:
+      # Keep untranslated tool output in the bounded inline summary and original logs.
+      return tr('The update failed. Open help for the recorded cause.')
+    return ''
+
+  def summary(self):
+    return '\n'.join((self.connection_text(), self.progress_text(), self.footer_text()))
+
+  def detail_rows(self):
+    view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
+    current, target = self.firmware_values()
+    origin = 'Last drive observation' if view is not None and getattr(view, 'historical', False) else 'Received firmware'
+    age = getattr(view, 'age', None)
+    if view is not None and getattr(view, 'current', None) is not None:
+      current += ' (' + (tr('{} s ago').format(int(age)) if type(age) in (int, float) and math.isfinite(age) and age >= 0
+                        else tr('Previous session')) + ')'
+    firmware = tr(origin) + ': ' + current + '\n' + tr('Bundled firmware: {}').format(target)
+    usb = self.connection_text()
+    if self.device is not None and self._usb_checked and self.usb_message == 'FPGA USB connected.':
+      usb += '\n' + device_label(self.device)
+    phase = self.status.get('phase', 'idle')
+    record = self.stage_label() if phase != 'idle' else tr('No recorded operation')
+    reported_at = self.status.get('reported_at')
+    if type(reported_at) in (int, float) and math.isfinite(reported_at) and reported_at > 0:
+      try:
+        record += '\n' + time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(reported_at))
+      except (OverflowError, OSError, ValueError):
+        pass
+    error = str(self.status.get('error') or '')
+    if error:
+      # Bound work before wrapping; receipts retain the unmodified first/final errors.
+      if len(error) > 6144:
+        error = error[:3072] + ' ... ' + error[-3072:]
+      error = ' '.join(error.split())
+      result = error if len(error) <= 240 else error[:115] + ' ... ' + error[-115:]
+      reason = self.failure_summary()
+      if reason and reason != tr('The update failed. Open help for the recorded cause.'):
+        result = reason + '\n' + result
+    elif phase == 'idle':
+      result = tr('The connected board has not been verified. Confirm the running firmware onroad.')
+    else:
+      result = self.status_guidance()
+    return [(tr('Firmware'), firmware), (tr('USB connection'), usb), (tr('Operation record'), record),
+            (tr('Result / cause'), result), (tr('Connection'), tr(
+              'USB2 -> USB-C to USB-A adapter -> Micro USB (5-pin) data cable. Keep power and USB connected.'))]
+
+  def usb_details(self):
+    if not self._usb_checked:
+      return tr('USB not checked')
+    if len(self._connected_devices) == 1:
+      return device_label(self._connected_devices[0])
+    if len(self._connected_devices) > 1:
+      return tr('Multiple FPGA USB devices. Select a device when starting the update.')
+    return tr(self.usb_message)
+
+  def inline_info_rows(self):
+    rows = [(tr('USB connection'), self.usb_details()), (tr('Connection'), tr(
+      'USB2 -> USB-C/A adapter -> Micro USB (5-pin) data cable.'))]
+    phase = self.status.get('phase', 'idle')
+    progress = read_progress(self.status)
+    if (phase in ACTIVE_PHASES and progress is not None
+        and TOOL_STEPS.get(self.status.get('substage')) == progress['stage']
+        and type(self.status.get('percent')) in (int, float) and math.isfinite(self.status['percent'])):
+      rows.append((tr('Stage progress'), f"{progress['step_percent']:.1f}%"))
+    if phase != 'idle' and phase not in ACTIVE_PHASES and not self.current_receipt():
+      # This is explicitly a saved record, never evidence for the current board.
+      record = tr(PHASES.get(phase, 'Idle'))
+      operation = self.status.get('operation')
+      if operation in ('program', 'verify', 'reboot'):
+        record = tr({'program': 'Write', 'verify': 'Verify', 'reboot': 'Reboot'}[operation]) + ' - ' + record
+      version, build = self.status.get('firmware_version'), self.status.get('build_id')
+      if isinstance(version, str) and type(build) is int:
+        record += f' - {version[:24]} / build {build}'
+      reported = self.status.get('reported_at')
+      if type(reported) in (int, float) and math.isfinite(reported) and reported > 0:
+        try:
+          record = time.strftime('%m-%d %H:%M', time.localtime(reported)) + ' - ' + record
+        except (OverflowError, OSError, ValueError):
+          pass
+      rows.append((tr('Last operation'), record))
+    read, expected = self.status.get('readback_bytes'), self.status.get('expected_readback_bytes')
+    if (self.status.get('readback_result') == 'passed' and type(read) is int and type(expected) is int
+        and read == expected and expected > 0 and not self.status.get('error')):
+      rows.append((tr('Full readback' if self.current_receipt() else 'Last readback'), tr('{read:,}/{expected:,} bytes match').format(read=read, expected=expected)))
+      counts = [self.status.get(key) for key in ('program_successes', 'readback_successes', 'fpga_boots')]
+      if self.current_receipt() and all(type(n) is int and n >= 0 for n in counts):
+        rows.append((tr('Operation counts'), tr('Write {write} | Readback {readback} | Reboot {reboot}').format(
+          write=counts[0], readback=counts[1], reboot=counts[2])))
+    error = dict(self.detail_rows())[tr('Result / cause')] if self.status.get('error') else ''
+    if error:
+      rows.append((tr('Recorded cause'), error))
+    return rows
+
+  def show_details(self):
+    # One parent scroller; information no longer opens a modal/page or starts USB work.
+    if not self._shown or not self.is_visible:
+      return
+    self._info_open = not self._info_open
+    if self._info_open:
+      self.refresh_at = 0.
+      self.on_focus()
+
+  def observe_usb(self, present):
+    self._connected_devices = tuple(present)
+    self._usb_inventory_reliable = not getattr(present, 'errors', ())
+    self._usb_checked = True
+    # Once continuity is lost, reconnecting the same address/serial is insufficient.
+    if self._job_context and (not self._usb_inventory_reliable or len(present) != 1 or present[0].token != self._job_context['token']):
+      self._job_context = None
+
+  def available(self):
+    return selected(self.params) and self.scan is None and not self.busy()
+
+  def can_program(self):
+    # The worker validates files on every attempt. A disconnected or unselected
+    # device must not disable the button that searches again and explains why.
+    return programming_configured() and self.available()
+
+  def details(self):
+    phase = tr(PHASES.get(self.status.get('phase'), 'Idle'))
+    stage = self.status.get('substage')
+    labels = STAGES
+    if stage in labels:
+      phase += ': ' + tr(labels[stage])
+    percent = self.status.get('percent')
+    if isinstance(percent, int | float) and 0 <= percent <= 100:
+      phase += f' {percent:.1f}%'
+    error = str(self.status.get('error', ''))[:6144]
+    for hint in (
+      'FPGA USB access denied. Check device permissions, then retry.',
+      'FPGA USB interface could not be claimed. Close the process using it, then retry.',
+      'FPGA JTAG chain does not match the configured single-device profile',
+    ):
+      error = error.replace(hint, tr(hint))
+    failed = self.status.get('failed_phase')
+    if failed in PHASES:
+      error = f'{tr("Failed stage")}: {tr(PHASES[failed])}\n{error}'
+      failed_stage = self.status.get('failed_substage')
+      if failed_stage in labels:
+        error = f'{tr(labels[failed_stage])}\n{error}'
+    reported_at = self.status.get('reported_at')
+    if isinstance(reported_at, int | float) and reported_at > 0:
+      error = tr('Recorded at') + ': ' + time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(reported_at)) + '\n' + error
+    evidence = self.status.get('usb_evidence')
+    if isinstance(evidence, dict):
+      error += '\n' + json.dumps(evidence, ensure_ascii=False, sort_keys=True)
+    kernel = self.status.get('usb_kernel')
+    if isinstance(kernel, dict):
+      error += '\n' + json.dumps(kernel, ensure_ascii=False, sort_keys=True)
+    previous = tr('Last operation') if self.child is None or self.child.poll() is not None else tr('Current operation')
+    guidance = self.status_guidance()
+    evidence = self.status.get('maintenance_evidence', {})
+    power = ('\n' + tr('Reported voltage: {} mV (informational)').format(evidence['voltage_mV'])
+             if isinstance(evidence, dict) and 'voltage_mV' in evidence else '')
+    return f'{tr(self.usb_message)}\n{previous}: {phase}\n{guidance}{power}\n{error}'
+
+  def status_guidance(self):
+    phase = self.status.get('phase')
+    if phase == 'awaiting_onroad':
+      return tr('Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception.')
+    if phase == 'complete':
+      return tr('FPGA firmware identity confirmed onroad.')
+    if phase == 'boot_unconfirmed':
+      return tr('No fresh FPGA identity received. Check the board/CAN connection; retry confirmation on the next onroad transition.')
+    if phase == 'boot_mismatch':
+      return tr('FPGA firmware identity does not match the verified release. Check the board and retry from the Land Rover menu while offroad.')
+    if phase == 'ready':
+      return tr('Files and current maintenance conditions passed. Start update rechecks both before writing.')
+    if phase in ('preflight', 'waiting_for_usb', 'probing', 'programming', 'verifying', 'rebooting'):
+      return tr('Keep the comma Offroad and maintain stable power until verification and reboot finish.')
+    if self.status.get('files_verified') and not self.status.get('maintenance_verified'):
+      return tr('Bundled files passed verification. Maintenance conditions did not pass; review the actual error before retrying.')
+    return tr(readiness(self.params))
+
+  def choose_device(self):
+    self.begin_scan()
+
+  def begin_scan(self, operation=None):
+    if not self.available():
+      return
+    self._attempted = True
+    self.on_focus()
+    self.usb_message = 'Searching for FPGA USB (up to 3 seconds)...'
+    self.scan_operation = operation
+    future = self.scan = Future()
+    inventory, presence = devices, usb_present
+
+    def search():
+      try:
+        found = wait_for_devices(inventory)
+        future.set_result((found, presence()))
+      except Exception as error:
+        future.set_exception(error)
+    # Enumeration never blocks the UI, and a closing panel never waits for USB.
+    threading.Thread(target=search, name='fpga-usb-scan', daemon=True).start()
+
+  def finish_scan(self):
+    future, operation = self.scan, self.scan_operation
+    self.scan, self.scan_operation = None, None
+    if not self.available() or not self.is_visible or not self._shown:
+      return
+    if operation is not None and not self.offroad_ready():
+      return
+    try:
+      found, present = future.result()
+      self.observe_usb(found)
+    except Exception:
+      cloudlog.exception('Defender FPGA USB search failed')
+      self.observe_usb(())
+      self.usb_message = 'FPGA USB search failed. Check device access and retry.'
+      gui_app.push_widget(alert_dialog(tr(self.usb_message)))
+      return
+    cloudlog.info('Defender FPGA USB search: operation=%s usb_present=%s readable_devices=%d', operation, present, len(found))
+    if not found:
+      self.device, self.port = None, None
+      self.usb_message = ('FPGA USB detected, but its identity cannot be read. Check permissions and the data cable, then retry.'
+                          if present else 'FPGA USB is not connected. Connect the data cable to USB2 and retry.')
+      gui_app.push_widget(alert_dialog(tr(self.usb_message)))
+      return
+    self.usb_message = 'FPGA USB connected.'
+    if operation is not None and len(found) == 1:
+      self.device = self.last_device = found[0]
+      self.port = self.device.port
+      self.confirm_selected(operation)
+      return
+    options = [device_label(d) for d in found]
+    def choose(result):
+      if result == DialogResult.CONFIRM and self.dialog.selection in options:
+        self.device = self.last_device = found[options.index(self.dialog.selection)]
+        self.port = self.device.port
+        if operation is not None:
+          self.confirm_selected(operation)
+    # A single board is shown in the following confirmation. Ambiguous
+    # inventories always require an explicit selection before confirmation.
+    self.dialog = device_dialog(tr('Select FPGA device'), options, '', choose)
+    self.dialog.selection = next((label for device, label in zip(found, options, strict=True) if device.port == self.port), options[0])
+    gui_app.push_widget(self.dialog)
+
+  def offroad_ready(self):
+    if ui_state.is_offroad():
+      return True
+    gui_app.push_widget(alert_dialog(tr('Switch to Offroad before updating the FPGA.')))
+    return False
+
+  def confirm(self, operation):
+    if operation != 'program' or not self._shown or not self.offroad_ready() or not self.can_program():
+      return
+    self.begin_scan(operation)
+
+  def confirm_selected(self, operation):
+    if operation != 'program' or not self._shown or not self.offroad_ready() or not self.can_program() or self.device is None:
+      return
+    def confirmed(result):
+      if result == DialogResult.CONFIRM:
+        self.start(operation)
+    dialog = confirmation_dialog(device_label(self.device), confirmed)
+    gui_app.push_widget(dialog)
+
+  def start(self, operation):
+    if operation != 'program' or not self._shown or not self.offroad_ready() or not self.available() or not self.can_program():
+      return
+    if operation != 'preflight' and (self.device is None or self.device not in devices()):
+      self.device, self.port = None, None
+      self.usb_message = 'FPGA USB changed after confirmation. Retry to search and confirm the device again.'
+      gui_app.push_widget(alert_dialog(tr(self.usb_message)))
+      return
+    try:
+      # Refuse an external job too; the worker holds the same inode for its lifetime.
+      with lease(STATE_DIR / 'job.lock'):
+        pass
+      argv = [sys.executable, '-m', 'openpilot.selfdrive.car.landrover.fpga.worker', operation]
+      if self.device is not None:
+        argv += ['--port', self.device.port, '--device-token', self.device.token]
+      self.job_started = time.monotonic()
+      self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+      self._job_context = {'boot': self._boot_id, 'after': self.job_started, 'pid': getattr(self.child, 'pid', None),
+                           'token': self.device.token, 'identity': self.device.identity}
+      self.status = {'phase': 'preflight'}
+      self.on_focus()
+    except OSError as error:
+      gui_app.push_widget(alert_dialog(str(error)))
+
+  def show_event(self):
+    super().show_event()
+    self._shown = True
+    self._usb_checked = False
+    self._connected_devices = ()
+    self._usb_inventory_reliable = False
+    self._job_context = None
+    self.usb_message = 'USB not checked'
+    self.refresh_at = 0.
+
+  def hide_event(self):
+    super().hide_event()
+    self._shown = False
+    self._job_context = None  # USB continuity cannot be observed while this card is hidden.
+    self._connected_devices = ()
+    self._usb_inventory_reliable = False
+    self._usb_checked = False
+    # Only discard UI enumeration. The independent update job continues.
+    self.scan, self.scan_operation = None, None
+
+  def set_touch_valid_callback(self, callback):
+    super().set_touch_valid_callback(callback)
+    self._start.set_touch_valid_callback(callback)
+    self._details.set_touch_valid_callback(callback)
+
+  def _update_state(self):
+    super()._update_state()
+    if not self._shown or not self.is_visible:
+      return
+    if self.scan is not None and self.scan.done():
+      self.finish_scan()
+    if time.monotonic() < self.refresh_at:
+      return
+    self.refresh_at = time.monotonic() + .5
+    status = read_status()
+    if self.child is not None and status.get('updated_at', 0.) < self.job_started:
+      if self.child.poll() is None:
+        status = {'phase': 'preflight'}
+      elif self.child.poll() != 0:
+        status = {'phase': 'recovery_required' if blocked() else 'failed',
+                  'error': tr('FPGA worker could not start. Check the installed dependencies and device support.')}
+    if (self.child is not None and self.child.poll() not in (None, 0)
+        and status.get('phase') not in ('failed', 'recovery_required')):
+      status = status | {'phase': 'recovery_required' if blocked() else 'failed', 'local_update_complete': False,
+                         'error': tr('FPGA worker exited unsuccessfully. Open help for the recorded result.')}
+    self.status = status
+    # No USB polling at settings construction, while hidden or offscreen.
+    on_screen = self._parent_rect is None or rl.check_collision_recs(self._rect, self._parent_rect)
+    if not self.expanded() or not on_screen:
+      return
+    present = devices()
+    self.observe_usb(present)
+    if self.scan is not None:
+      self.usb_message = 'Searching for FPGA USB (up to 3 seconds)...'
+    elif present:
+      self.usb_message = 'FPGA USB connected.'
+    elif usb_present():
+      self.usb_message = 'FPGA USB detected, but its identity cannot be read. Check permissions and the data cable, then retry.'
+    else:
+      self.usb_message = 'FPGA USB is not connected. Connect the data cable to USB2 and retry.'
+    if self.device is not None and self.device not in present:
+      self.last_device, self.device, self.port = self.device, None, None
+
+  def version_lines(self, width):
+    font = gui_app.font(FontWeight.NORMAL)
+    line = self.firmware_summary()
+    if measure_text_cached(font, line, 44).x <= width:
+      return [line]
+    current, target = self.firmware_values()
+    return [line for value in (tr('Last received: {}').format(current), tr('File: {}').format(target))
+            for line in wrap_text(font, value, 44, max(1, int(width)))]
+
+  def progress_color(self):
+    phase = self.status.get('phase')
+    if phase in ('failed', 'recovery_required', 'boot_mismatch') or self.status.get('recovery_required'):
+      return rl.Color(170, 45, 35, 255)
+    if phase == 'complete' and self.current_completion():
+      return rl.Color(25, 125, 65, 255)
+    if self.status.get('local_update_complete') is True and self.current_receipt():
+      return rl.Color(155, 100, 15, 255)  # Local verification is not onroad runtime confirmation.
+    return rl.Color(25, 105, 180, 255)
+
+  def content_layout(self, rect):
+    x, y, width = rect.x + 24, rect.y + 24, rect.width - 48
+    # Reserve the longest localized USB label to keep the row steady as state changes.
+    labels = ('Searching...', 'USB not checked', 'USB connected', 'USB not connected', 'Check USB connection')
+    usb_width = max(measure_text_cached(gui_app.font(FontWeight.NORMAL), tr(label), 44).x for label in labels) + 24
+    usb_width = min(max(240, usb_width), max(1, width * .45))
+    versions_width = max(1, width - usb_width - 32)
+    lines = self.version_lines(versions_width)
+    versions = rl.Rectangle(x, y + 88, versions_width, 56 * len(lines))
+    result = {'versions': versions, 'version_lines': lines,
+              'usb': rl.Rectangle(x + width - usb_width, versions.y, usb_width, 56)}
+    bottom = versions.y + versions.height + 20
+    caption = self.footer_text()
+    result['caption'] = caption
+    result['bar'] = rl.Rectangle(x, bottom, width, 176 if caption else 104)
+    bottom += result['bar'].height + 20
+    if self._info_open:
+      font = gui_app.font(FontWeight.NORMAL)
+      label_width = min(320, width * .24)
+      rows = []
+      for title, text in self.inline_info_rows():
+        value_width = max(1, width - label_width - 24)
+        lines = [line for part in text.splitlines() for line in wrap_text(font, part, 40, int(value_width))]
+        if len(lines) > 2:
+          lines = [lines[0] + ' ...', '... ' + lines[-1]]
+        height = max(1, len(lines)) * 50
+        rows.append((title, rl.Rectangle(x, bottom, label_width, 50),
+                     rl.Rectangle(x + label_width + 24, bottom, value_width, height), lines))
+        bottom += height + 14
+      result['info_rows'] = rows
+    result['height'] = bottom - rect.y
+    return result
+
+  def set_parent_rect(self, rect):
+    super().set_parent_rect(rect)
+    self._rect.width = rect.width
+    self._rect.height = self.content_layout(self._rect)['height']
+    self._start.set_parent_rect(rect)
+    self._details.set_parent_rect(rect)
+
+  def _render(self, rect):
+    if self._parent_rect is not None and not rl.check_collision_recs(rect, self._parent_rect):
+      return
+    layout = self.content_layout(rect)
+    self._rect.height = layout['height']
+    x, width = rect.x + 24, rect.width - 48
+    gui_label(rl.Rectangle(x, rect.y + 24, width - 640, 72), tr('FPGA Update'), 52, font_weight=FontWeight.BOLD)
+    self._details.render(rl.Rectangle(x + width - 620, rect.y + 24, 220, 72))
+    self._start.render(rl.Rectangle(x + width - 376, rect.y + 24, 376, 72))
+    versions = layout['versions']
+    for i, line in enumerate(layout['version_lines']):
+      gui_label(rl.Rectangle(versions.x, versions.y + i * 56, versions.width, 56), line, 44)
+    gui_label(layout['usb'], self.connection_text(), 44, alignment=TextAlignment.RIGHT)
+    bar = layout['bar']
+    failed = self.status.get('phase') in ('failed', 'recovery_required', 'boot_mismatch') or self.status.get('recovery_required')
+    rl.draw_rectangle_rounded(bar, .12, 8, rl.Color(70, 30, 30, 255) if failed else rl.Color(50, 55, 65, 255))
+    value = self.progress_value()
+    if value is not None and value > 0:
+      rl.draw_rectangle_rec(rl.Rectangle(bar.x + 3, bar.y + 3, (bar.width - 6) * value / 100, bar.height - 6),
+                            self.progress_color())
+    # One state area: phase/percentage and required action, with no duplicate rows.
+    title = rl.Rectangle(bar.x, bar.y + 6, bar.width, 80)
+    shadow = rl.Rectangle(title.x + 2, title.y + 2, title.width, title.height)
+    gui_label(shadow, self.progress_text(), 64, color=rl.BLACK, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+    gui_label(title, self.progress_text(), 64, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+    if layout['caption']:
+      gui_label(rl.Rectangle(bar.x + 16, bar.y + 102, bar.width - 32, 54), layout['caption'], 42, alignment=TextAlignment.CENTER)
+    for name, label, area, lines in layout.get('info_rows', ()):
+      gui_label(label, name, 38, color=rl.Color(175, 185, 200, 255))
+      for i, line in enumerate(lines):
+        gui_label(rl.Rectangle(area.x, area.y + i * 50, area.width, 50), line, 40)

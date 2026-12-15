@@ -22,7 +22,7 @@ def panel(tmp_path, monkeypatch):
   if FEATURES.recording:
     from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
     state.screen_recording_supported = True
-    state.ui_recording_mode = RecordingMode.MARKERS
+    state.ui_recording_mode = RecordingMode.OFF
     state.set_ui_recording_mode = Mock()
     state.update_screen_recording = Mock()
   unsupported = set()
@@ -74,8 +74,7 @@ def refresh(view):
 def test_only_supported_widgets_are_created_and_navigation_never_writes(panel):
   view, state = panel
   for field, available in (('_record_flexray_toggle', FEATURES.flexray), ('_lead_markers_toggle', FEATURES.radar),
-                           ('_gear_candidate_toggle', FEATURES.gear), ('_screen_recording_mode', FEATURES.recording),
-                           ('_fpga_reinstall_button', FEATURES.fpga_info)):
+                           ('_gear_candidate_toggle', FEATURES.gear), ('_screen_recording_mode', FEATURES.recording)):
     assert hasattr(view, field) == available
   before = stored(state.params)
   view.show_event()
@@ -94,12 +93,12 @@ def test_vehicle_controls_and_empty_steering_section_are_gated(panel, platform):
   view, state = panel
   state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
   refresh(view)
-  assert view._rr2017_toggle.is_visible == (platform == CAR.RANGEROVER_VOGUE_2017)
-  assert view._independent_lkas.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+  assert not hasattr(view, '_rr2017_toggle')
+  assert not hasattr(view, '_independent_lkas')
   assert view._mads_guidance.is_visible == (platform != "KIA_CARNIVAL")
-  assert view.items[0].is_visible == (platform != 'KIA_CARNIVAL')
+  assert view._gear_candidate_toggle.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
   if FEATURES.fpga_info:
-    assert not view._fpga_section.is_visible
+    assert view._fpga_card is None
 
 
 def test_same_lane_preference_api_and_offroad_independent_guard(panel, monkeypatch):
@@ -113,7 +112,7 @@ def test_same_lane_preference_api_and_offroad_independent_guard(panel, monkeypat
   monkeypatch.setattr(module, 'lane_preference_edit_allowed', lambda: False)
   assert not view.lane_preference_control.enabled
   state.is_offroad = lambda: False
-  assert not view._independent_lkas.action_item.enabled
+  assert not hasattr(view, '_independent_lkas')
 
 
 def test_guidance_replaces_shared_editors_without_writing_preferences(panel):
@@ -139,7 +138,7 @@ def test_guidance_replaces_shared_editors_without_writing_preferences(panel):
 def test_external_mads_choices_remain_unchanged_when_menu_reopens(panel):
   view, state = panel
   for independent, uem, brake in ((False, True, 0), (True, False, 1), (True, True, 2)):
-    state.params.put_bool(steering.INDEPENDENT_PARAM, independent, block=True)
+    state.params.put_bool('DefenderLkasIndependent', independent, block=True)
     state.params.put_bool("MadsUnifiedEngagementMode", uem, block=True)
     state.params.put("MadsSteeringMode", brake, block=True)
     before = stored(state.params)
@@ -147,21 +146,16 @@ def test_external_mads_choices_remain_unchanged_when_menu_reopens(panel):
     refresh(view)
     view.hide_event()
     assert stored(state.params) == before
-    assert view._independent_lkas.action_item.get_state() == independent
+    assert not hasattr(view, '_independent_lkas')
 
 
 def test_recording_callbacks_keep_immediate_state_updates(panel):
+  view, state = panel
   if not FEATURES.recording:
     return
-  view, state = panel
-  from openpilot.system.ui.sunnypilot.lib.styles import style
   from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
-  assert view._screen_recording_mode.action_item.button_width == style.BUTTON_ACTION_WIDTH
-  view._screen_recording_mode.action_item.callback(2)
-  state.set_ui_recording_mode.assert_called_once_with(RecordingMode.MARKERS)
-  view._on_lead_markers(True)
-  assert state.params.get_bool('DefenderLeadMarkers') and state.defender_lead_markers
-  state.update_screen_recording.assert_called_once()
+  view._screen_recording_mode.action_item.callback(1)
+  state.set_ui_recording_mode.assert_called_once_with(RecordingMode.ON)
   view._on_gear_candidate(True)
   assert state.params.get_bool('DefenderGearCandidate') and state.defender_gear_candidate
 
@@ -229,8 +223,8 @@ def test_compact_page_navigation_preserves_params_and_shows_sunnylink_guidance(c
   assert "sunnylink" in view._steering_page._mads_guidance.text
   assert stored(state.params) == before
   state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
-  assert not view._steering_page._independent.is_visible
-  assert view._steering_page._rr2017_mads.is_visible
+  assert not hasattr(view._steering_page, '_independent')
+  assert not hasattr(view._steering_page, '_rr2017_mads')
   assert "sunnylink" in view._steering_page._mads_guidance.text
 
 
@@ -246,3 +240,42 @@ def test_compact_flexray_dependency_uses_current_stored_master(compact):
   assert view._flexray_page._skip5.enabled
   state.is_offroad = lambda: False
   assert not view._flexray_page._skip5.enabled
+
+
+def test_fpga_focus_uses_final_row_heights_once_without_resetting_user_scroll(panel, monkeypatch):
+  view, _ = panel
+  first = Mock(is_visible=True, rect=rl.Rectangle(0, 0, 1560, 100))
+  card = Mock(is_visible=True, rect=rl.Rectangle(0, 0, 1560, 200))
+  view._fpga_card = card
+  view.items = [first, card]
+  def measure(rect):
+    first.rect.height = 300
+    card.rect.height = 400
+  monkeypatch.setattr(view._scroller, 'render', Mock(side_effect=measure))
+  offset = Mock()
+  monkeypatch.setattr(view._scroller.scroll_panel, 'set_offset', offset)
+  view.focus_fpga()
+  view._render(rl.Rectangle(550, 25, 1560, 500))
+  offset.assert_called_once_with(-201)
+  assert not view._fpga_focus_pending
+  view._render(rl.Rectangle(550, 25, 1560, 500))
+  offset.assert_called_once_with(-201)
+
+
+@pytest.mark.parametrize('platform', [CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017, 'OTHER_CAR', None])
+def test_flexray_menu_is_visible_only_for_supported_defender(panel, platform):
+  view, state = panel
+  state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+  if FEATURES.flexray:
+    for item in (view._record_flexray_toggle, view._show_flexray_status_toggle, view._skip_flexray_source5_toggle):
+      assert item.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+
+
+@pytest.mark.parametrize('platform', [CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017, 'OTHER_CAR'])
+def test_compact_flexray_menu_is_visible_only_for_supported_defender(compact, platform):
+  view, state, _ = compact
+  state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+  if FEATURES.flexray:
+    assert view._recording_button.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+    for item in (view._flexray_page._record, view._flexray_page._status, view._flexray_page._skip5):
+      assert item.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)

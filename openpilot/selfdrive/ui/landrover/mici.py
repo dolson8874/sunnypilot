@@ -5,9 +5,8 @@ import pyray as rl
 from opendbc.car.landrover.values import CAR
 
 from openpilot.selfdrive.ui.landrover.features import FEATURES
-from openpilot.selfdrive.ui.landrover.steering import (INDEPENDENT_PARAM, defender_selected,
-                                                    independent_description, landrover_selected, selected_platform)
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
+from openpilot.selfdrive.ui.landrover.steering import landrover_selected, selected_platform
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle
 from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
@@ -26,27 +25,15 @@ def rr2017_selected():
 class SteeringSettingsMici(NavScroller):
   def __init__(self):
     super().__init__()
-    self._independent = BigParamControl(tr("Independent LKAS"), INDEPENDENT_PARAM,
-                                       description=independent_description())
-    self._rr2017_mads = BigParamControl(
-      tr("Range Rover MADS"), "RR2017Mads",
-      description=tr("Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."),
-    )
-    self._independent.set_visible(defender_selected)
-    self._independent.set_enabled(lambda: defender_selected() and ui_state.is_offroad())
-    self._rr2017_mads.set_visible(rr2017_selected)
-    self._rr2017_mads.set_enabled(ui_state.is_offroad)
     self._mads_guidance = UnifiedLabel(
       lambda: "MADS / UEM\n" + mads_settings_guidance(compact=True), font_size=26, text_padding=20, elide=False,
     )
     self._mads_guidance.set_rect(rl.Rectangle(0, 0, 400, 180))
     self._mads_guidance.set_visible(landrover_selected)
-    self._scroller.add_widgets([self._independent, self._rr2017_mads, self._mads_guidance])
+    self._scroller.add_widgets([self._mads_guidance])
 
   def _update_state(self):
     super()._update_state()
-    self._independent.refresh()
-    self._rr2017_mads.set_checked(bool(ui_state.params.get("RR2017Mads", return_default=True)))
 
 
 class FlexraySettingsMici(NavScroller):
@@ -62,6 +49,8 @@ class FlexraySettingsMici(NavScroller):
                                  description=tr("Keep recording sources 4 and 6. Takes effect when capture next starts."))
     self._status.set_enabled(lambda: ui_state.params.get_bool("FlexrayLoggingEnabled"))
     self._skip5.set_enabled(lambda: ui_state.is_offroad() and ui_state.params.get_bool("FlexrayLoggingEnabled"))
+    for item in (self._record, self._status, self._skip5):
+      item.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
     self._scroller.add_widgets([self._record, self._status, self._skip5])
 
   def _update_state(self):
@@ -89,14 +78,26 @@ class LandRoverSettingsMici(NavScroller):
     if FEATURES.flexray:
       self._flexray_page = FlexraySettingsMici()
       self._recording_button = BigButton(tr("Data recording"))
+      self._recording_button.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self._recording_button.set_click_callback(lambda: gui_app.push_widget(self._flexray_page))
       self._scroller.add_widgets([self._recording_button])
+    if FEATURES.gear:
+      self._gear = BigParamControl(tr('Gear display'), 'DefenderGearCandidate')
+      self._gear.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+      self._scroller.add_widgets([self._gear])
+    if FEATURES.recording:
+      self._screen_record = BigToggle(tr('Screen recording'), toggle_callback=self._record_screen)
+      self._screen_record.set_enabled(lambda: ui_state.screen_recording_supported and not gui_app.legacy_recording)
+      self._screen_record.set_visible(lambda: ui_state.screen_recording_supported)
+      self._scroller.add_widgets([self._screen_record])
     self._fpga_support = None
     self._fpga_visible = False
     if FEATURES.fpga_info:
       from openpilot.selfdrive.ui.landrover.settings import _fpga_menu_support
       self._fpga_support = _fpga_menu_support()
-      self._fpga_button = BigButton(tr("FPGA firmware information"))
+      from openpilot.selfdrive.ui.landrover.fpga_mici import FpgaPageMici
+      self._fpga_page = FpgaPageMici(ui_state.params)
+      self._fpga_button = BigButton(tr("FPGA Update"))
       self._fpga_button.set_visible(lambda: self._fpga_visible)
       self._fpga_button.set_click_callback(self._show_fpga_information)
       self._scroller.add_widgets([self._fpga_button])
@@ -113,15 +114,20 @@ class LandRoverSettingsMici(NavScroller):
       return
     self._refresh_at = now + .5
     self._lane_preference.set_value(lane_preference_label(current_lane_preference()))
+    if FEATURES.gear:
+      self._gear.refresh()
+    if FEATURES.recording:
+      self._screen_record.set_checked(ui_state.ui_recording_mode == 'on')
     if self._fpga_support is not None:
-      self._fpga_visible = self._fpga_support.fpga_reinstall_details(ui_state.params) is not None
+      self._fpga_visible = self._fpga_support.selected(ui_state.params)
 
   def show_event(self):
     super().show_event()
     self._refresh_at = 0.
 
+  def _record_screen(self, enabled):
+    ui_state.set_ui_recording_mode('on' if enabled else 'off')
+
   def _show_fpga_information(self):
-    if self._fpga_support is not None:
-      details = self._fpga_support.fpga_reinstall_details(ui_state.params)
-      if details is not None:
-        gui_app.push_widget(BigDialog(tr("FPGA firmware information"), details))
+    if self._fpga_support is not None and self._fpga_visible:
+      gui_app.push_widget(self._fpga_page)
