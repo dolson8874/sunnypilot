@@ -18,7 +18,7 @@ E = custom.OnroadEventSP.EventName
 
 class Settings:
   def __init__(self, **overrides):
-    self.values = {"Mads": True, "DefenderLkasIndependent": False, "MadsUnifiedEngagementMode": True, "MadsSteeringMode": 0}
+    self.values = {"Mads": True, "DefenderLkasIndependent": False, "MadsUnifiedEngagementMode": True, "MadsSteeringMode": 2}
     self.values.update(overrides)
 
   def get_bool(self, key):
@@ -26,6 +26,12 @@ class Settings:
 
   def get(self, key, **kwargs):
     return self.values[key]
+
+  def put_bool(self, key, value, **kwargs):
+    self.values[key] = value
+
+  def remove(self, key):
+    self.values.pop(key, None)
 
 
 def config(settings=None):
@@ -59,28 +65,43 @@ def state(on, **fields):
   return cs
 
 
-def step(policy, stream, cs, now=1_000_000_000, active=False, request=False):
+def step(policy, stream, cs, now=None, active=False, request=False):
+  if now is None:
+    now = getattr(stream, "test_now", 990_000_000) + 10_000_000
+  stream.test_now = now
+  immediate_reply = defender_steering_ready(policy.cp, stream, now)
   events, esp = Events(), EventsSP()
   if request:
     esp.add(E.lkasEnable)
   policy.update_defender(cs, active, events, esp, stream, now)
+  if policy.pending_until_ns and immediate_reply:
+    # Even a zero-delay Panda reply is processed on the following host tick.
+    stream.test_now = now + 1_000_000
+    stream.logMonoTime['pandaStates'] = stream.test_now
+    events, esp = Events(), EventsSP()
+    policy.update_defender(cs, active, events, esp, stream, stream.test_now)
   return esp
 
 
-@pytest.mark.parametrize(('independent', 'uem', 'linked'), [(False, True, True), (False, False, False),
-                                                         (True, True, False), (True, False, False)])
-def test_selector_default_off_follows_uem_without_overwriting_settings(independent, uem, linked):
-  settings = Settings(DefenderLkasIndependent=independent, MadsUnifiedEngagementMode=uem)
+@pytest.mark.parametrize('uem', (False, True))
+def test_uem_alone_selects_acc_or_button_only_requests(uem):
+  settings = Settings(MadsUnifiedEngagementMode=uem, MadsSteeringMode=0)
   saved = settings.values.copy()
   cp = config(settings)
-  assert defender_acc_linked(cp) == linked
-  assert bool(cp.safetyConfigs[0].safetyParam & LandroverFlags.DEFENDER_ACC_LINKED) == linked
+  assert defender_acc_linked(cp)
+  assert bool(cp.flags & LandroverFlags.DEFENDER_MADS_BUTTON_ONLY) == (not uem)
+  assert cp.safetyConfigs[0].safetyParam == (7 if uem else 15)
   assert settings.values == saved
-  assert bool(cp.alternativeExperience & AE.MADS_DISENGAGE_LATERAL_ON_BRAKE) == linked
-  # Reusing cached CP when disabling the option must remove the new mode in both places.
-  configure_defender_mads(cp, Settings(DefenderLkasIndependent=True))
-  assert not defender_acc_linked(cp)
-  assert not cp.safetyConfigs[0].safetyParam & LandroverFlags.DEFENDER_ACC_LINKED
+
+
+def test_old_independent_choice_migrates_once_to_uem_off():
+  settings = Settings(DefenderLkasIndependent=True)
+  cp = config(settings)
+  assert cp.flags & LandroverFlags.DEFENDER_MADS_BUTTON_ONLY
+  assert not settings.get_bool('MadsUnifiedEngagementMode')
+  assert 'DefenderLkasIndependent' not in settings.values
+  settings.put_bool('MadsUnifiedEngagementMode', True)
+  assert not config(settings).flags & LandroverFlags.DEFENDER_MADS_BUTTON_ONLY
 
 
 @pytest.mark.parametrize('brand,platform', [('landrover', CAR.RANGEROVER_VOGUE_2017), ('hyundai', 'KIA_CARNIVAL')])
@@ -162,7 +183,8 @@ def test_real_mads_state_machine_reuses_uem_and_keeps_independent_mode(monkeypat
   cp = config()
   settings = Settings()
   monkeypatch.setattr('openpilot.sunnypilot.mads.mads.Params', lambda: settings)
-  monkeypatch.setattr('openpilot.sunnypilot.mads.mads.mads_time_ns', lambda sm: 1_000_000_000)
+  clock = SimpleNamespace(ns=1_000_000_000)
+  monkeypatch.setattr('openpilot.sunnypilot.mads.mads.mads_time_ns', lambda sm: clock.ns)
   stream = PandaStream(cp)
   sd = SimpleNamespace(CP=cp, CP_SP=structs.CarParamsSP(), params=settings, enabled=False,
                        initialized=True, CS_prev=state(False), sm=stream, state_machine=StateMachine(),
@@ -170,10 +192,18 @@ def test_real_mads_state_machine_reuses_uem_and_keeps_independent_mode(monkeypat
   mads = ModularAssistiveDrivingSystem(sd)
 
   def update(cs):
+    clock.ns += 10_000_000
+    stream.logMonoTime['pandaStates'] = clock.ns
     sd.events.clear()
     sd.events_sp.clear()
     mads.update(cs)
     sd.CS_prev = cs
+    if mads.landrover.pending_until_ns:
+      clock.ns += 1_000_000
+      stream.logMonoTime['pandaStates'] = clock.ns
+      sd.events.clear()
+      sd.events_sp.clear()
+      mads.update(cs)
     return mads.active
 
   assert mads.steering_mode_on_brake == 2
@@ -232,3 +262,21 @@ def test_legacy_recorded_cp_keeps_independent_policy_but_upgrade_uses_default_of
   # The user explicitly selected the same default for existing installations.
   upgraded_cp = config(Settings(MadsUnifiedEngagementMode=True))
   assert defender_acc_linked(upgraded_cp)
+
+
+@pytest.mark.parametrize('mode,expected', [(0, AE.ENABLE_MADS), (1, AE.ENABLE_MADS | AE.MADS_PAUSE_LATERAL_ON_BRAKE),
+                                         (2, AE.ENABLE_MADS | AE.MADS_DISENGAGE_LATERAL_ON_BRAKE)])
+def test_linked_brake_mode_uses_saved_choice_and_session_profile(mode, expected):
+  from openpilot.sunnypilot.mads.helpers import read_steering_mode_param
+  params = Settings(MadsSteeringMode=mode)
+  cp = config(params)
+  assert cp.alternativeExperience == expected
+  params.values['MadsSteeringMode'] = (mode + 1) % 3
+  assert read_steering_mode_param(cp, structs.CarParamsSP(), params) == mode
+  assert defender_steering_ready(cp, PandaStream(cp), 1_000_000_000)
+
+
+@pytest.mark.parametrize('mode', (-1, 3, None, True, 'Pause'))
+def test_invalid_brake_modes_use_disengage(mode):
+  cp = config(Settings(MadsSteeringMode=mode))
+  assert cp.alternativeExperience == AE.ENABLE_MADS | AE.MADS_DISENGAGE_LATERAL_ON_BRAKE

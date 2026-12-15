@@ -11,4 +11,4 @@ class MenuFeatures:
   fpga_info: bool = False
 
 
-FEATURES = MenuFeatures()
+FEATURES = MenuFeatures(flexray=False, gear=True, recording=True, fpga_info=True)

@@ -19,7 +19,9 @@ def rr2017_steering_ready(cp, sm, now_ns):
 
 
 def defender_steering_ready(cp, sm, now_ns):
-  expected = ALTERNATIVE_EXPERIENCE.ENABLE_MADS | ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE
-  if not defender_acc_linked(cp) or cp.alternativeExperience != expected:
+  modes = (ALTERNATIVE_EXPERIENCE.ENABLE_MADS,
+           ALTERNATIVE_EXPERIENCE.ENABLE_MADS | ALTERNATIVE_EXPERIENCE.MADS_PAUSE_LATERAL_ON_BRAKE,
+           ALTERNATIVE_EXPERIENCE.ENABLE_MADS | ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE)
+  if not defender_acc_linked(cp) or cp.alternativeExperience not in modes:
     return False
   return rr2017_steering_ready(cp, sm, now_ns)

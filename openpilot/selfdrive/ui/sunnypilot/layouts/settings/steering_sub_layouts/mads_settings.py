@@ -7,16 +7,15 @@ See the LICENSE.md file in the root directory for more details.
 from collections.abc import Callable
 import pyray as rl
 
-from opendbc.car.landrover.values import CAR as LANDROVER
 from opendbc.sunnypilot.car.tesla.values import MadsScreenButtonType, TeslaFlagsSP
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.ui.landrover.steering import defender_link_selected
+from openpilot.selfdrive.ui.landrover.steering import landrover_mads_selected
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.network import NavButton
 from openpilot.system.ui.widgets.scroller_tici import Scroller
-from openpilot.system.ui.sunnypilot.widgets.list_view import ListItemSP, multiple_button_item_sp, toggle_item_sp
+from openpilot.system.ui.sunnypilot.widgets.list_view import multiple_button_item_sp, toggle_item_sp
 
 MADS_STEERING_MODE_OPTIONS = [
   (tr("Remain Active"), tr_noop("Remain Active: ALC will remain active when the brake pedal is pressed.")),
@@ -65,9 +64,7 @@ class MadsSettingsLayout(Widget):
       callback=self._update_steering_mode_description,
     )
 
-    self._rr2017_note = ListItemSP(title=lambda: tr("RR2017 MADS settings are in Land Rover."))
     self.items = [
-      self._rr2017_note,
       self._main_cruise_toggle,
       self._unified_engagement_toggle,
       self._steering_mode,
@@ -112,28 +109,22 @@ class MadsSettingsLayout(Widget):
     for opt in MADS_STEERING_MODE_OPTIONS:
       desc = "<b>" + opt[1] + "</b>" if button_index == MADS_STEERING_MODE_OPTIONS.index(opt) else opt[1]
       result += desc + "<br>"
+    if landrover_mads_selected():
+      result += "<br>" + tr("Changes take effect after restarting sunnypilot.")
     self._steering_mode.set_description(result)
     self._steering_mode.show_description(True)
 
   def _update_toggles(self):
-    bundle = ui_state.params.get("CarPlatformBundle") if ui_state.is_offroad() else None
-    platform = bundle.get("platform") if bundle else getattr(ui_state.CP, "carFingerprint", None)
-    rr2017 = platform == LANDROVER.RANGEROVER_VOGUE_2017
-    self._rr2017_note.set_visible(rr2017)
-    for item in (self._main_cruise_toggle, self._unified_engagement_toggle, self._steering_mode):
-      item.set_visible(not rr2017)
-    if rr2017:
-      return
-
     self._update_steering_mode_description(self._steering_mode.action_item.get_selected_button())
-    if defender_link_selected():
+    if landrover_mads_selected():
       self._main_cruise_toggle.action_item.set_enabled(False)
-      self._main_cruise_toggle.set_description(tr("Defender ACC linking uses UEM and valid ACC activation, not the cruise main switch."))
-      self._unified_engagement_toggle.action_item.set_enabled(ui_state.is_offroad)
-      self._unified_engagement_toggle.set_description(tr("Defender follows UEM when Independent LKAS is off. Restart after changing UEM."))
-      self._steering_mode.set_description(tr("Defender ACC linking uses Disengage. Your saved brake setting is retained for independent LKAS."))
-      self._steering_mode.action_item.set_selected_button(MadsSteeringModeOnBrake.DISENGAGE)
-      self._steering_mode.action_item.set_enabled_buttons({MadsSteeringModeOnBrake.DISENGAGE})
+      self._main_cruise_toggle.action_item.set_state(False)
+      self._main_cruise_toggle.set_description("<b>" + DEFAULT_TO_OFF + "</b><br>" + MADS_MAIN_CRUISE_BASE_DESC)
+      self._unified_engagement_toggle.action_item.set_enabled(ui_state.is_offroad())
+      self._unified_engagement_toggle.set_description(MADS_UNIFIED_ENGAGEMENT_MODE_BASE_DESC)
+      self._steering_mode.action_item.set_enabled(True)
+      self._steering_mode.action_item.set_enabled_buttons(None)
+      self._steering_mode.action_item.set_selected_button(ui_state.params.get("MadsSteeringMode", return_default=True))
     elif self._mads_limited_settings():
       ui_state.params.remove("MadsMainCruiseAllowed")
       ui_state.params.put_bool("MadsUnifiedEngagementMode", True)

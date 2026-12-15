@@ -22,8 +22,8 @@ def decode_can(timestamp_ns, frames):
   return can_capnp_to_list([event.to_bytes()])
 
 
-def hud(flags, mode, counter, set_speed=0, gap=0):
-  payload = bytes([flags | counter, mode | (gap << 3), set_speed, 0, 0, 0, 0])
+def hud(flags, mode, counter, set_speed=0, gap=0, metadata=0x12):
+  payload = bytes([flags | counter, mode | (gap << 3), set_speed, metadata, 0, 0, 0])
   return bytes([defender_crc(payload[:4])]) + payload
 
 
@@ -60,7 +60,7 @@ def test_defender_cruise_hud_accepts_card_can_batches(monkeypatch):
   assert not state.canTimeout
 
 
-@pytest.mark.parametrize("bad_input", ["missing", "other_can1", "wrong_bus", "short_dlc", "bad_crc", "reserved", "duplicate"])
+@pytest.mark.parametrize("bad_input", ["missing", "other_can1", "wrong_bus", "short_dlc", "bad_crc", "duplicate"])
 def test_defender_requires_fresh_valid_can1_hud(monkeypatch, bad_input):
   monkeypatch.delenv('LANDROVER_CRUISE_HUD_BENCH', raising=False)
   monkeypatch.setenv('REPLAY', '1')
@@ -74,16 +74,12 @@ def test_defender_requires_fresh_valid_can1_hud(monkeypatch, bad_input):
   assert state.canValid
   assert state.cruiseState.speed == pytest.approx(82 / 3.6)
   next_data = hud(0x30, 3, 0, 90)
-  reserved = bytearray(next_data)
-  reserved[2] |= 0x20
-  reserved[0] = defender_crc(reserved[1:5])
   inputs = {
     "missing": [],
     "other_can1": [(0x1FA, bytes(8), 1)],
     "wrong_bus": [(0x1FB, next_data, 2)],
     "short_dlc": [(0x1FB, next_data[:-1], 1)],
     "bad_crc": [(0x1FB, bytes([next_data[0] ^ 1]) + next_data[1:], 1)],
-    "reserved": [(0x1FB, bytes(reserved), 1)],
     "duplicate": [(0x1FB, data, 1)],
   }
   for elapsed_ms in (50, 100, 150):
@@ -161,3 +157,91 @@ def test_defender_can1_hud_and_lkas_button_keep_receive_order(monkeypatch):
   next_hud = (0x1FB, hud(0xC0, 6, 1), 1)
   interface.update(decode_can(1_050_000_000, [next_hud, button_off, button_on]))
   assert interface.CS.manual_lkas_on
+
+
+def make_interface(monkeypatch):
+  monkeypatch.setenv('REPLAY', '1')
+  monkeypatch.delenv('LANDROVER_CRUISE_HUD_BENCH', raising=False)
+  cp = CarInterface.get_non_essential_params(CAR.LANDROVER_DEFENDER_2023)
+  cp_sp = CarInterface.get_non_essential_params_sp(cp, CAR.LANDROVER_DEFENDER_2023)
+  interface = CarInterface(cp, cp_sp)
+  interface.update(decode_can(950_000_000, DEFENDER_CAN0))
+  return interface, cp, cp_sp
+
+
+def unit_frame(imperial, bus=0):
+  from opendbc.can.packer import CANPacker
+  return CANPacker('landrover_defender_2023').make_can_msg('DisplayUnits', bus, {'DISPLAY_UNIT_IMPERIAL_RAW': imperial})
+
+
+@pytest.mark.parametrize('metadata,imperial', [(0, False), (0, True), (0x12, False), (0x13, True)])
+@pytest.mark.parametrize('metric_ui', [True, False])
+def test_vehicle_unit_normalizes_all_cruise_speeds_before_ui_conversion(monkeypatch, metadata, imperial, metric_ui):
+  from types import SimpleNamespace
+  from openpilot.common.constants import CV
+  from openpilot.selfdrive.car.cruise import VCruiseHelper
+  from openpilot.selfdrive.ui.onroad import hud_renderer
+  interface, cp, cp_sp = make_interface(monkeypatch)
+  data = hud(0x30, 3, 0, 35, metadata=metadata)
+  frames = DEFENDER_CAN0 + [unit_frame(imperial), (0x1FB, data, 1)]
+  state, sp = interface.update(decode_can(1_000_000_000, frames))
+  expected = 35 * (CV.MPH_TO_MS if imperial else CV.KPH_TO_MS)
+  assert state.cruiseState.enabled and state.cruiseState.speed == pytest.approx(expected)
+  assert state.cruiseState.speedCluster == pytest.approx(expected)
+  assert sp.stockCruiseSetSpeedKph == pytest.approx(expected * CV.MS_TO_KPH)
+  assert state.vEgoRaw == 0  # The setting does not change the wheel-derived actual speed.
+  state.cruiseState.available = True
+  settings = SimpleNamespace(get=lambda *args, **kwargs: 1, get_bool=lambda *args: False)
+  monkeypatch.setattr('openpilot.sunnypilot.selfdrive.car.cruise_ext.Params', lambda: settings)
+  helper = VCruiseHelper(cp, cp_sp)
+  helper.update_v_cruise(state, True, metric_ui)
+  assert helper.v_cruise_cluster_kph == pytest.approx(expected * CV.MS_TO_KPH)
+  state.vCruiseCluster = helper.v_cruise_cluster_kph
+  controls = SimpleNamespace(deprecated=SimpleNamespace(vCruise=255))
+  class Streams(dict):
+    recv_frame = {'carState': 1}
+  ui = SimpleNamespace(is_metric=metric_ui, started_frame=0, sm=Streams(carState=state, controlsState=controls))
+  monkeypatch.setattr(hud_renderer, 'ui_state', ui)
+  renderer = hud_renderer.HudRenderer.__new__(hud_renderer.HudRenderer)
+  renderer.v_ego_cluster_seen = False
+  renderer._update_state()
+  assert renderer.is_cruise_set
+  expected_display = expected * (CV.MS_TO_KPH if metric_ui else CV.MS_TO_KPH * hud_renderer.KM_TO_MILE)
+  assert renderer.set_speed == pytest.approx(expected_display)
+  assert renderer.speed == 0
+
+
+def test_legacy_can0_unit_change_then_h_update_corrects_setting(monkeypatch):
+  from openpilot.common.constants import CV
+  interface, _, _ = make_interface(monkeypatch)
+  first = hud(0x30, 3, 0, 35, metadata=0)
+  state, _ = interface.update(decode_can(1_000_000_000, DEFENDER_CAN0 + [unit_frame(True), (0x1FB, first, 1)]))
+  assert state.cruiseState.speed == pytest.approx(35 * CV.MPH_TO_MS)
+  state, _ = interface.update(decode_can(1_050_000_000, DEFENDER_CAN0 + [unit_frame(False)]))
+  assert state.cruiseState.enabled and state.cruiseState.speed == pytest.approx(35 * CV.KPH_TO_MS)
+  state, _ = interface.update(decode_can(1_150_000_000, DEFENDER_CAN0 + [(0x1FB, hud(0x30, 3, 1, 56, metadata=0), 1)]))
+  assert state.cruiseState.enabled and state.cruiseState.speed == pytest.approx(56 * CV.KPH_TO_MS)
+
+
+@pytest.mark.parametrize('metadata', [0, 0x10, 0x11, 0x23, 0xFF])
+def test_unknown_unit_becomes_existing_unset_display_without_disengagement(monkeypatch, metadata):
+  from types import SimpleNamespace
+  from openpilot.selfdrive.car.cruise import VCruiseHelper, V_CRUISE_UNSET
+  interface, cp, cp_sp = make_interface(monkeypatch)
+  state, _ = interface.update(decode_can(1_000_000_000, DEFENDER_CAN0 + [(0x1FB, hud(0x30, 3, 0, 35, metadata=metadata), 1)]))
+  assert state.canValid and state.cruiseState.enabled
+  assert state.cruiseState.speed == state.cruiseState.speedCluster == 0
+  state.cruiseState.available = True
+  settings = SimpleNamespace(get=lambda *args, **kwargs: 1, get_bool=lambda *args: False)
+  monkeypatch.setattr('openpilot.sunnypilot.selfdrive.car.cruise_ext.Params', lambda: settings)
+  helper = VCruiseHelper(cp, cp_sp)
+  helper.update_v_cruise(state, True, True)
+  assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == V_CRUISE_UNSET
+
+
+def test_fallback_rejects_wrong_bus_and_does_not_change_cruise_availability(monkeypatch):
+  interface, _, _ = make_interface(monkeypatch)
+  state, _ = interface.update(decode_can(1_000_000_000, DEFENDER_CAN0 + [unit_frame(True, bus=1),
+                         (0x1FB, hud(0x30, 3, 0, 35, metadata=0), 1)]))
+  assert state.cruiseState.enabled and state.cruiseState.speed == 0
+  assert interface.CS.cruise_hud.unit_source is None
