@@ -633,3 +633,14 @@ separate monitoring; the acknowledgement is not a per-frame persistence protocol
 FPGA frames dropped before host acquisition starts cannot be recovered by this
 host startup buffer. Verify the startup published-versus-recorded counts and the
 new lower-left placement on C3X after updating.
+
+
+### FPGA maintenance and capture ownership
+
+The FPGA updater and FlexRay capture share the Defender USB lease. Maintenance
+uses an exclusive lease; managed and manual capture use a shared lease and stop
+when the maintenance latch is present. Do not run a separate FTDI programmer
+while capture owns the device. The legacy `FlexrayDiagnosticBus` parameter no
+longer starts a live statistics subscriber in flexrayd; physical CAN remains in
+rlog, and the Defender firmware monitor checks identity on its configured CAN1
+path independently of SPI capture. The offline diagnostics CLI remains available.
