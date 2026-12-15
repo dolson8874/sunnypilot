@@ -1970,3 +1970,10 @@ msgstr "{stage} 오류"
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Stage progress"
 msgstr "단계 진행"
+
+
+msgid "All radar slot numbers"
+msgstr "레이더 슬롯 모두 표시"
+
+msgid "Analysis display: try to show all current occupied radar slots. Lead markers have priority. Slots outside the view or without label space remain in diagnostics. This does not change steering or cruise control."
+msgstr "수신한 레이더 슬롯의 번호 표시를 시도합니다. 선행차 표시를 우선합니다. 표시하지 못한 번호도 진단에 기록합니다. 조향 및 크루즈 제어는 변경하지 않습니다."

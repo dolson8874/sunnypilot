@@ -11,6 +11,7 @@ from opendbc.car.landrover.radar_dbc import RADAR_SLOT_COUNT
 from opendbc.car.landrover.values import CAR, DBC
 
 
+RADAR_DBC_NAME = DBC[CAR.LANDROVER_DEFENDER_2023][Bus.radar]
 MAX_DISTANCE = 100.0
 # Display-only receive watchdog: allow three observed scan periods, bounded even
 # if headers or unrelated CAN traffic continue without a complete radar scan.
@@ -29,6 +30,14 @@ class Target(NamedTuple):
   stable: bool = True
   slot: int | None = None
   valid_until_ns: int = 0  # Radar snapshot deadline; time_ns remains the original member2 receipt time.
+
+
+class SlotObservation(NamedTuple):
+  slot: int
+  state: str
+  reason: str | None
+  target: Target | None
+  receipt: tuple | None
 
 
 def target_is_current(target, now_ns):
@@ -190,7 +199,7 @@ class MarkerDiagnostics:
 
 class RadarMarkerScans:
   def __init__(self):
-    self.decoder = RadarScanDecoder(DBC[CAR.LANDROVER_DEFENDER_2023][Bus.radar], capture_slot_metadata=True)
+    self.decoder = RadarScanDecoder(RADAR_DBC_NAME, capture_slot_metadata=True)
     self.previous_scan = None
     self.previous_targets = {}
     self.targets = ()
@@ -200,6 +209,7 @@ class RadarMarkerScans:
     self.receipts = {}
     self.slot_states = tuple(('incomplete', 'NO_PUBLICATION') for _ in range(RADAR_SLOT_COUNT))
     self.publication = None
+    self.observations = tuple(SlotObservation(i, "incomplete", "NO_PUBLICATION", None, None) for i in range(RADAR_SLOT_COUNT))
 
   def expire(self, time_ns):
     self.decoder.expire(time_ns)
@@ -211,11 +221,12 @@ class RadarMarkerScans:
       self._periods.clear()
       self.receipts = {}
       self.slot_states = tuple(('stale', 'RECEIVE_TIMEOUT') for _ in range(RADAR_SLOT_COUNT))
+      self.observations = tuple(SlotObservation(i, 'stale', 'RECEIVE_TIMEOUT', None, None) for i in range(RADAR_SLOT_COUNT))
 
   def snapshot(self):
     # Published objects are replaced atomically by the receiver, never edited by UI.
     return (self.targets, self.receipts, self.slot_states, self.publication, self.decoder.last_result,
-            tuple(sorted(self.decoder.result_counts.items())))
+            tuple(sorted(self.decoder.result_counts.items())), self.observations)
 
   def update(self, time_ns, frames):
     if time_ns < self.decoder.last_ns:
@@ -245,11 +256,17 @@ class RadarMarkerScans:
     targets = {}
     receipts = {}
     states = []
+    all_targets = {}
     self.publication = self.decoder.last_result
     for slot, address in enumerate(self.decoder.slot_member2):
       estimate = self.decoder.slot_estimate(slot)
       receipts[slot] = self.decoder.slot_receipt(slot)
       metadata = self.decoder.slot_metadata(slot)
+      signal = self.decoder.layout.messages[address].sigs['LATERAL_EST_M']
+      lateral = estimate.lateral_raw * signal.factor + signal.offset
+      target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps,
+                      slot=slot, stable=False, valid_until_ns=min(self.deadline_ns, estimate.mono_time_ns + MAX_RECEIVE_GAP_NS))
+      all_targets[slot] = target
       if metadata.index_raw == 0:
         states.append(('observed-empty', 'ZERO_SLOT_INDEX'))
         continue
@@ -261,11 +278,7 @@ class RadarMarkerScans:
         states.append(('occupied', 'RANGE_FILTER'))
         continue
       states.append(('incomplete', 'REINITIALIZED') if restarted else ('occupied', None))
-      signal = self.decoder.layout.messages[address].sigs['LATERAL_EST_M']
-      lateral = estimate.lateral_raw * signal.factor + signal.offset
-      target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps,
-                      slot=slot, valid_until_ns=min(self.deadline_ns, estimate.mono_time_ns + MAX_RECEIVE_GAP_NS))
-      targets[slot] = (target, None if restarted else classification)
+      targets[slot] = (target._replace(stable=True), None if restarted else classification)
 
     observations = []
     for slot, (target, classification) in targets.items():
@@ -283,3 +296,6 @@ class RadarMarkerScans:
     self.targets = tuple(observations)
     self.receipts = receipts
     self.slot_states = tuple(states)
+    all_targets.update((target.slot, target) for target in observations)
+    self.observations = tuple(SlotObservation(slot, state, reason, all_targets.get(slot), receipts.get(slot))
+                              for slot, (state, reason) in enumerate(states))

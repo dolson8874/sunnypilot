@@ -460,10 +460,36 @@ Lead markers use larger filled green/model and red/radar triangles. The selected
 radar candidate has a bold slot label next to the marker. When the surrounding
 option is enabled, up to four other candidates show only larger orange slot
 numbers on dark backgrounds, without triangles or individual distance/speed text.
-The fixed lead distance/speed summary remains. These are read-only candidates,
-not confirmed stock ACC target assignments.
+Slot labels contain two digits without an `S` prefix, including `00`. The fixed
+lead distance/speed summary is above the gear display and contains numeric values
+only, with model/radar rows distinguished by the same colors. These are read-only
+candidates, not confirmed stock ACC target assignments.
 
-Marker distance and relative-speed readouts follow **Use Metric**: `m / m/s` when enabled, `ft / mph` when disabled. Blendful correction readouts use `cm` or `in`. These are display conversions only; radar geometry, target selection, steering calculations and vehicle cruise-input units are unchanged.
+**Settings → Land Rover → All radar slot numbers** is a Defender-only analysis
+option, off by default and persistent. With lead markers enabled, it attempts to
+place orange numbers for all current occupied slots, including unstable slots
+and slots excluded by the normal 1.5–100 m range filter. It does not change the
+normal radar lead selection. The selected lead slot is not duplicated, and lead
+markers, their labels and the numeric panel have priority over surrounding labels.
+When no nearby label position fits, the number is omitted with a diagnostic reason.
+Off-screen, unprojectable, empty, invalid and stale slots are not presented as
+current vehicles. All 40 slot states remain in the diagnostic snapshot; this does
+not guarantee 40 simultaneously visible numbers. The ordinary four-slot preference
+is preserved and takes effect again when the analysis option is disabled.
+
+The existing version-2 diagnostic event also carries an optional version-1
+`render_diagnostic`. It records completed draw calls, actual text/bounds, omissions,
+model times and the cached publication/member2/member3 receipts used for that draw.
+The worker's newest accepted publication is separate. Bounded transitions retain
+their own values and source receipts; eviction, byte-budget gaps, coalesced draws
+and diagnostic failures are explicit. Added diagnostic content is limited to 8 KiB
+per report in normal mode and 32 KiB in all-slot mode, using the cloudlog JSON
+format, with the existing one-second/ten-second report limits. Older logs without
+this field have unknown final draw outcomes. These are not display-present or
+sensor acquisition timestamps, and sampled reports do not reconstruct every frame.
+Optional diagnostic failures do not stop the display or radar receive worker.
+
+Marker distance and relative-speed numbers follow **Use Metric**: meters and m/s when enabled, feet and mph when disabled; unit text is omitted. Blendful correction readouts use `cm` or `in`. These are display conversions only; radar geometry, target selection, steering calculations and vehicle cruise-input units are unchanged.
 
 ### Local UI screen recording on C3
 
@@ -581,7 +607,7 @@ Your continuous love and support are greatly appreciated! Enjoy 🥰
 
 Open **Settings → Land Rover** for lane position preference, read-only MADS/UEM guidance, Defender radar markers, FlexRay recording and screen recording. Existing values and driving-state restrictions are preserved. Vehicle selection remains in **Vehicle**; Blendful and model selection remain in **Models**. The C3 Land Rover list uses one setting per row without separate category-title rows. Lane position and screen-recording mode keep their controls on the same row; details expand when the row title is tapped. Lane-position unavailability is shown only while applicable. The **Gear display** setting retains the existing selector and unconfirmed gear-candidate data. The driving-screen lane-position shortcut is unchanged. The C3 FPGA page shows USB connection and the manual JTAG workflow; it requires the matching hash-pinned bundle and configured tool profile before programming is enabled.
 
-Enable **Settings → Land Rover → Gear display** to compare the CAN0 `0x18D` raw gear candidate with the `0x108` selector display on a C3 Defender. The option defaults to off, persists across restarts and applies immediately. A bold, size-72 single-line readout appears on the left above the FlexRay status and driver-icon area: **D / 7**, **SA / 7**, or **S5 / 4**. The left value is the selector display (sport automatic is `SA`, manual sport selections are `S1`–`S8`); the right value remains the unconfirmed raw gear candidate. These values may differ. The candidate is not a confirmed mechanically engaged gear and is not clamped to 1–8. Either value is replaced by `--` when missing or older than 0.5 seconds. The layout reserves bottom debug/alert space and the fixed radar readout, and omits explanatory lines. The display works independently of radar markers and LKAS engagement, yields to major alerts and the lane-position editor, and never changes steering, cruise control or driving-gear validation. Original CAN data remains in the normal driving logs. If a screen recording is needed with radar markers off, select **UI Screen Recording → On** separately.
+Enable **Settings → Land Rover → Gear display** to compare the CAN0 `0x18D` raw gear candidate with the `0x108` selector display on a C3 Defender. The option defaults to off, persists across restarts and applies immediately. A bold, size-72 single-line readout appears on the left above the FlexRay status and driver-icon area: **D / 7**, **SA / 7**, or **S5 / 4**. The left value is the selector display (sport automatic is `SA`, manual sport selections are `S1`–`S8`); the right value remains the unconfirmed raw gear candidate. These values may differ. The candidate is not a confirmed mechanically engaged gear and is not clamped to 1–8. Either value is replaced by `--` when missing or older than 0.5 seconds. The layout reserves bottom debug/alert space; the fixed radar readout sits above the gear. Explanatory lines are omitted. The display works independently of radar markers and LKAS engagement, yields to major alerts and the lane-position editor, and never changes steering, cruise control or driving-gear validation. Original CAN data remains in the normal driving logs. If a screen recording is needed with radar markers off, select **UI Screen Recording → On** separately.
 
 The general CAN DBC defines `GEAR_CODE_CANDIDATE_RAW`; the separate radar DBC adds raw Q/R/F views for all 40 slots. Their physical roles remain unconfirmed. In particular, F=0 does not by itself remove a radar candidate or identify an empty slot.
 

@@ -138,18 +138,31 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     cp = sm["carParams"]
     if (not ui_state.defender_lead_markers or not sm.valid["carParams"] or sm.recv_frame["carParams"] < ui_state.started_frame
         or cp.carFingerprint != CAR.LANDROVER_DEFENDER_2023):
-      self._lead_markers.stop()
+      reason = ('OPTION_OFF' if not ui_state.defender_lead_markers else 'INVALID_CAR_PARAMS' if not sm.valid['carParams']
+                else 'OLD_CAR_PARAMS' if sm.recv_frame['carParams'] < ui_state.started_frame else 'UNSUPPORTED_VEHICLE')
+      self._lead_markers.stop(reason)
       return
     calibration = sm["extrinsicsCalibration"]
+    reason = None
     if (not sm.valid["extrinsicsCalibration"] or calibration.calStatus != CALIBRATED or len(calibration.rpyCalib) != 3
         or (self.stream_type == WIDE_CAM and len(calibration.wideFromDeviceEuler) != 3)
-        or sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame
-        or sm.recv_frame["modelV2"] < ui_state.started_frame
-        or sm["selfdriveState"].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full)
-        or (self._lane_preference is not None and self._lane_preference.is_open)):
+        or sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame):
+      reason = 'CALIBRATION_UNAVAILABLE'
+    elif sm.recv_frame["modelV2"] < ui_state.started_frame:
+      reason = 'MODEL_NOT_STARTED'
+    elif sm["selfdriveState"].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full):
+      reason = 'ALERT_PRIORITY'
+    elif self._lane_preference is not None and self._lane_preference.is_open:
+      reason = 'LANE_EDITOR'
+    if reason is not None:
+      self._lead_markers.suppress(reason)
       return
+    right_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH)
+    bottom_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.BOTTOM, DeveloperUiState.BOTH)
     self._lead_markers.draw(self._content_rect, self.model_renderer, sm, ui_state.defender_surrounding_radar_markers,
-                            metric=ui_state.is_metric)
+                            metric=ui_state.is_metric, bottom_debug=bottom_debug, right_debug=right_debug,
+                            alert_height=ALERT_HEIGHTS.get(sm['selfdriveState'].alertSize, 0),
+                            all_slots=getattr(ui_state, 'defender_all_radar_slots', False))
 
   def _render_defender_gear(self):
     if self._gear_readout is None:
@@ -165,10 +178,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       return
     right_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH)
     bottom_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.BOTTOM, DeveloperUiState.BOTH)
-    radar_bounds = (DefenderLeadMarkers._readout_bounds(self._content_rect)
-                    if getattr(ui_state, 'defender_lead_markers', False) else None)
     self._gear_readout.draw(self._content_rect, bottom_debug=bottom_debug, right_debug=right_debug,
-                            alert_height=ALERT_HEIGHTS.get(sm['selfdriveState'].alertSize, 0), avoid=radar_bounds)
+                            alert_height=ALERT_HEIGHTS.get(sm['selfdriveState'].alertSize, 0))
 
   def _update_lane_preference(self, alert: Alert | None) -> None:
     trigger = None

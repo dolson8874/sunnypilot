@@ -119,6 +119,7 @@ class UIState(UIStateSP):
     self.defender_lead_markers: bool = self.params.get_bool("DefenderLeadMarkers")
     self.defender_gear_candidate: bool = self.params.get_bool("DefenderGearCandidate")
     self.defender_surrounding_radar_markers: bool = self.params.get_bool("DefenderSurroundingRadarMarkers")
+    self.defender_all_radar_slots: bool = self.params.get_bool("DefenderAllRadarSlots")
     self.flexray_show_status: bool = self.params.get("FlexrayShowStatus", return_default=True)
     self.flexray_logging_enabled: bool = self.params.get("FlexrayLoggingEnabled", return_default=True)
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -293,6 +294,7 @@ class UIState(UIStateSP):
     self.defender_lead_markers = self.params.get_bool("DefenderLeadMarkers")
     self.defender_gear_candidate = self.params.get_bool("DefenderGearCandidate")
     self.defender_surrounding_radar_markers = self.params.get_bool("DefenderSurroundingRadarMarkers")
+    self.defender_all_radar_slots = self.params.get_bool("DefenderAllRadarSlots")
     self.flexray_show_status = self.params.get("FlexrayShowStatus", return_default=True)
     self.flexray_logging_enabled = self.params.get("FlexrayLoggingEnabled", return_default=True)
     self.is_metric = self.params.get_bool("IsMetric")

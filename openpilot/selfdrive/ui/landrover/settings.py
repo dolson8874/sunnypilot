@@ -85,9 +85,20 @@ class LandRoverLayout(Widget):
         callback=lambda enabled: self._params.put_bool("DefenderSurroundingRadarMarkers", enabled, block=True),
         enabled=self._lead_markers_toggle.action_item.get_state,
       )
+      self._all_radar_slots_toggle = toggle_item(
+        lambda: tr("All radar slot numbers"),
+        description=lambda: tr("Analysis display: try to show all current occupied radar slots. Lead markers have priority. " +
+                               "Slots outside the view or without label space remain in diagnostics. This does not change steering or cruise control."),
+        initial_state=self._params.get_bool("DefenderAllRadarSlots"), callback=self._on_all_radar_slots,
+        enabled=self._lead_markers_toggle.action_item.get_state,
+      )
+      self._all_radar_slots_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+      self._surrounding_markers_toggle.set_enabled(lambda: self._lead_markers_toggle.action_item.get_state()
+                                                  and not self._all_radar_slots_toggle.action_item.get_state())
       self._bindings.extend([("DefenderLeadMarkers", self._lead_markers_toggle),
-                             ("DefenderSurroundingRadarMarkers", self._surrounding_markers_toggle)])
-      self.items.extend([self._lead_markers_toggle, self._surrounding_markers_toggle])
+                             ("DefenderSurroundingRadarMarkers", self._surrounding_markers_toggle),
+                             ("DefenderAllRadarSlots", self._all_radar_slots_toggle)])
+      self.items.extend([self._lead_markers_toggle, self._surrounding_markers_toggle, self._all_radar_slots_toggle])
     if FEATURES.gear:
       self._gear_candidate_toggle = toggle_item(
         lambda: tr("Gear display"),
@@ -207,6 +218,10 @@ class LandRoverLayout(Widget):
     self._params.put_bool("DefenderLeadMarkers", enabled, block=True)
     ui_state.defender_lead_markers = enabled
     ui_state.update_screen_recording()
+
+  def _on_all_radar_slots(self, enabled):
+    self._params.put_bool("DefenderAllRadarSlots", enabled, block=True)
+    ui_state.defender_all_radar_slots = enabled
 
   def _on_gear_candidate(self, enabled):
     self._params.put_bool("DefenderGearCandidate", enabled, block=True)

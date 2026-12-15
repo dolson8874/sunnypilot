@@ -159,8 +159,8 @@ def test_readout_prioritizes_large_numeric_values(monkeypatch):
   widget._draw_readout(bounds, Target(START, 100., 0., -8.4), Target(START, 19., 0., 1.2))
 
   model_value, radar_value = [call.args for call in draw_text.call_args_list]
-  assert model_value[1] == "100 m  -8.4 m/s"
-  assert radar_value[1] == "19 m  +1.2 m/s"
+  assert model_value[1] == "100  -8.4"
+  assert radar_value[1] == "19  +1.2"
   assert model_value[3] == radar_value[3] == markers.READOUT_VALUE_SIZE
   assert model_value[5] == markers.COMMA_COLOR and radar_value[5] == markers.RADAR_COLOR
   assert markers.READOUT_VALUE_SIZE == 48.
@@ -277,14 +277,14 @@ def test_audit_sampling_clock_and_selector_decision_are_independent():
 
 def test_metric_and_imperial_target_formats_preserve_internal_si_values():
   target = Target(START, 30.48, .5, -4.4704)
-  assert markers.DefenderLeadMarkers._format_target(target) == '30 m  -4.5 m/s'
-  assert markers.DefenderLeadMarkers._format_target(target, metric=False) == '100 ft  -10.0 mph'
+  assert markers.DefenderLeadMarkers._format_target(target) == '30  -4.5'
+  assert markers.DefenderLeadMarkers._format_target(target, metric=False) == '100  -10.0'
   assert markers.DefenderLeadMarkers._format_target(None, metric=False) == '—'
   assert target.distance == 30.48 and target.speed == -4.4704
-  assert markers.DefenderLeadMarkers._format_target(target._replace(speed=0), metric=False) == '100 ft  +0.0 mph'
+  assert markers.DefenderLeadMarkers._format_target(target._replace(speed=0), metric=False) == '100  +0.0'
 
 
-def test_imperial_readout_keeps_units_and_surrounding_shows_only_slot(monkeypatch):
+def test_imperial_readout_shows_numbers_only_and_surrounding_keeps_slot(monkeypatch):
   widget = markers.DefenderLeadMarkers()
   target = Target(START, 30.48, 3., -4.4704, slot=7)
   draw_text = Mock()
@@ -296,12 +296,12 @@ def test_imperial_readout_keeps_units_and_surrounding_shows_only_slot(monkeypatc
   monkeypatch.setattr(widget, '_draw_marker', Mock())
   bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
   widget._draw_readout(bounds, target, target, metric=False)
-  assert [call.args[1] for call in draw_text.call_args_list] == ['100 ft  -10.0 mph', 'S07', '100 ft  -10.0 mph']
+  assert [call.args[1] for call in draw_text.call_args_list] == ['100  -10.0', '100  -10.0']
   draw_text.reset_mock()
   widget._surrounding = (target,)
   renderer = SimpleNamespace(project_defender_lead=lambda *args: (200., 200.))
   widget._draw_surrounding(START, rl.Rectangle(0., 0., 1200., 700.), renderer, [], None)
-  assert [call.args[1] for call in draw_text.call_args_list] == ['S07']
+  assert [call.args[1] for call in draw_text.call_args_list] == ['07']
   assert draw_text.call_args.args[3] == markers.SURROUNDING_SLOT_SIZE
   widget._draw_marker.assert_not_called()
 
@@ -331,8 +331,8 @@ def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
   assert widget._markers[2]  # The model and radar pair share one filled marker.
   assert triangles.call_count == 3  # Black outline and green/red halves; no surrounding triangles.
   assert markers.LEAD_MARKER_SIZE == (56., 44.) and markers.MARKER_OUTLINE == 5.
-  labels = [c.args for c in texts.call_args_list if c.args[1] in ('S04', 'S07', 'S08')]
-  assert [(c[1], c[3]) for c in labels] == [('S04', 48.), ('S07', 42.), ('S08', 42.), ('S04', 42.)]
+  labels = [c.args for c in texts.call_args_list if c.args[1] in ('04', '07', '08')]
+  assert [(c[1], c[3]) for c in labels] == [('04', 48.), ('07', 42.), ('08', 42.)]
   assert labels[0][5] == markers.RADAR_COLOR
   assert labels[1][5] == labels[2][5] == markers.SURROUNDING_COLOR
   assert all(c.args[3].a == 230 for c in backgrounds.call_args_list[:3])
@@ -364,16 +364,40 @@ def test_surrounding_labels_yield_to_reserved_overlays_and_hide_stale_targets(mo
 
 
 # Execution deferred until the requested FPGA integration verification.
-@pytest.mark.parametrize('slot,label', [(0,'S00'), (9,'S09'), (10,'S10'), (39,'S39'),
+@pytest.mark.parametrize('slot,label', [(0,'00'), (9,'09'), (10,'10'), (39,'39'),
                                        (None,''), (-1,''), (40,''), (True,''), ('7','')])
-def test_slot_prefix_preserves_zero_and_rejects_missing_or_invalid_indexes(slot, label):
+def test_slot_number_preserves_zero_and_rejects_missing_or_invalid_indexes(slot, label):
   target = Target(START, 0., 0., 0., slot=slot)
-  expected = f'{label} 0 m  +0.0 m/s' if label else '0 m  +0.0 m/s'
+  expected = f'{label} 0  +0.0' if label else '0  +0.0'
   assert markers.DefenderLeadMarkers._format_target(target) == expected
-  assert markers.DefenderLeadMarkers._format_target(target, include_slot=False) == '0 m  +0.0 m/s'
+  assert markers.DefenderLeadMarkers._format_target(target, include_slot=False) == '0  +0.0'
 
 
-def test_slot_prefix_is_attached_to_original_target_after_distance_sorting():
+def test_slot_number_is_attached_to_original_target_after_distance_sorting():
   targets = (Target(START, 40., 0., 1., slot=0), Target(START, 15., 0., -1., slot=39))
   assert [markers.DefenderLeadMarkers._format_target(t).split()[0]
-          for t in sorted(targets, key=lambda target: target.distance)] == ['S39', 'S00']
+          for t in sorted(targets, key=lambda target: target.distance)] == ['39', '00']
+
+
+@pytest.mark.parametrize('width,height', [(2160., 1080.), (1530., 1020.), (1280., 640.)])
+@pytest.mark.parametrize('bottom_debug,right_debug', [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize('alert_height', [0., 271.])
+def test_numbers_panel_stays_above_gear_and_status_stack(width, height, bottom_debug, right_debug, alert_height):
+  rect = rl.Rectangle(30., 30., width, height)
+  scale = .5 if height < 700 else 1.
+  # Compact alerts reserve the same fraction of the screen.
+  alert_height *= scale
+  panel = markers.DefenderLeadMarkers._readout_bounds(rect, bottom_debug=bottom_debug,
+    right_debug=right_debug, alert_height=alert_height)
+  gear = markers.gear_readout_rect(rect, 280. * scale, bottom_debug=bottom_debug,
+    right_debug=right_debug, alert_height=alert_height)
+  assert panel is not None and gear is not None
+  assert panel.x == gear.x
+  assert panel.y + panel.height + 12. * scale == gear.y
+  assert panel.y >= rect.y + 24. * scale
+  assert panel.x + panel.width <= rect.x + rect.width
+  assert not rl.check_collision_recs(panel, gear)
+
+
+def test_numbers_panel_hides_when_stack_does_not_fit():
+  assert markers.DefenderLeadMarkers._readout_bounds(rl.Rectangle(0., 0., 180., 150.)) is None

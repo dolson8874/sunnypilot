@@ -29,7 +29,7 @@ def panel(tmp_path, monkeypatch):
   if not FEATURES.flexray:
     unsupported.update(('FlexrayLoggingEnabled', 'FlexrayShowStatus', 'FlexraySkipSource5Recording'))
   if not FEATURES.radar:
-    unsupported.update(('DefenderLeadMarkers', 'DefenderSurroundingRadarMarkers'))
+    unsupported.update(('DefenderLeadMarkers', 'DefenderSurroundingRadarMarkers', 'DefenderAllRadarSlots'))
   if not FEATURES.gear:
     unsupported.add('DefenderGearCandidate')
   if not FEATURES.recording:
@@ -283,3 +283,24 @@ def test_compact_flexray_menu_is_visible_only_for_supported_defender(compact, pl
     assert view._recording_button.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
     for item in (view._flexray_page._record, view._flexray_page._status, view._flexray_page._skip5):
       assert item.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+
+
+@pytest.mark.skipif(not FEATURES.radar, reason='Radar display not supported')
+def test_all_radar_slots_default_off_persists_and_does_not_change_surrounding_preference(panel):
+  view, state = panel
+  assert not state.params.get_bool('DefenderAllRadarSlots')
+  view._on_lead_markers(True)
+  state.params.put_bool('DefenderSurroundingRadarMarkers', True, block=True)
+  view._on_all_radar_slots(True)
+  refresh(view)
+  assert state.defender_all_radar_slots and state.params.get_bool('DefenderAllRadarSlots')
+  assert not view._surrounding_markers_toggle.enabled
+  assert state.params.get_bool('DefenderSurroundingRadarMarkers')
+  view._on_all_radar_slots(False)
+  refresh(view)
+  assert not state.defender_all_radar_slots and view._surrounding_markers_toggle.enabled
+  view._on_all_radar_slots(True)
+  other = module.LandRoverLayout()
+  assert other._all_radar_slots_toggle.action_item.get_state()
+  state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
+  assert not other._all_radar_slots_toggle.is_visible

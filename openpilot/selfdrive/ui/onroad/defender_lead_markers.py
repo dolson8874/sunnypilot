@@ -10,7 +10,9 @@ from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
-from openpilot.selfdrive.ui.onroad.defender_radar import MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
+from openpilot.selfdrive.ui.landrover.marker_diagnostics import Element, Item, RenderDiagnostics, render_payload, source_for
+from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
+from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from opendbc.car.can_definitions import CanData
@@ -29,7 +31,6 @@ LEAD_SLOT_SIZE = 48.
 SURROUNDING_SLOT_SIZE = 42.
 MARKER_OUTLINE = 5.
 READOUT_VALUE_SIZE = 48.
-READOUT_SLOT_SIZE = 42.
 
 
 class DefenderLeadMarkers:
@@ -52,8 +53,17 @@ class DefenderLeadMarkers:
     self._diagnostic_at = 0
     self._diagnostic_poll_at = 0
     self._coalesced_changes = 0
+    self._render_diagnostics = RenderDiagnostics()
+    self._render_pending = None
+    self._marker_origin = None
+    self._surrounding_origin = None
+    self._marker_decision_ns = None
+    self._reported_render_sequence = 0
+    self._reported_render_draw = 0
+    self._render_gap_total = 0
 
-  def stop(self):
+  def stop(self, reason="STOPPED"):
+    self.suppress(reason)
     self._enabled = False
     self._stop.set()
     self._markers = ()
@@ -61,12 +71,19 @@ class DefenderLeadMarkers:
     self._last_targets = None
     self._last_model_time = 0
     self._snapshot = None
-    self._pending_audit = None
 
   def _publish_receiver_state(self, decoder):
     snapshot = decoder.snapshot()
     self._snapshot = snapshot
     self._targets = snapshot[0]
+    try:
+      self._report_receiver_state(snapshot)
+    except Exception:
+      # Optional diagnostics must not stop the receiver or propagate to draw.
+      self._render_diagnostics.failures += 1
+      self._diagnostic_at = time.monotonic_ns()
+
+  def _report_receiver_state(self, snapshot):
     now = time.monotonic_ns()
     if now - self._diagnostic_poll_at < 100_000_000:
       return
@@ -77,9 +94,11 @@ class DefenderLeadMarkers:
     trace = pending.get('trace') or {}
     sample_rows = sample.get('candidates', ()) if sample is not None else ()
     result = snapshot[4]
+    render_pending = self._render_pending
+    render_sequence = render_pending[1][1] if render_pending is not None else 0
     signature = (result.state if result is not None else None, result.reason if result is not None else None,
                  result.slot if result is not None else None, decision.get('selected_slot'), decision.get('selection_reason'),
-                 decision.get('pairing_reason'), trace.get('transition_sequence', 0),
+                 decision.get('pairing_reason'), trace.get('transition_sequence', 0), render_sequence,
                  tuple((r['slot'], r['reason'], r['stable'], r['rank']) for r in sample_rows))
     if signature != self._observed_signature:
       self._coalesced_changes += 1
@@ -99,16 +118,27 @@ class DefenderLeadMarkers:
     history = pending.get('display_transitions', ())
     events = tuple(event for event in history if event['seq'] > self._reported_display_sequence)
     gap = max(0, events[0]['seq'] - self._reported_display_sequence - 1) if events else 0
-    self._display_history_gap_total += gap
-    cloudlog.event('defender_radar_display_diagnostic', diagnostic_version=2,
+    display_gap_total = self._display_history_gap_total + gap
+    rendered = (render_payload(render_pending[1], render_pending[0], self._reported_render_sequence,
+                               self._reported_render_draw) if render_pending is not None else None)
+    if rendered is not None:
+      rendered['transition_gap_total'] = self._render_gap_total + rendered['transition_gap']
+    cloudlog.event('defender_radar_display_diagnostic', diagnostic_version=2, render_diagnostic=rendered,
+                   render_failures_total=self._render_diagnostics.failures, radar_bus=RADAR_BUS, radar_dbc=RADAR_DBC_NAME,
+                   receipt_time_semantics='Event.logMonoTime',
                    decision=decision, sampled_audit=sampled, trace=trace, display_transitions=events,
-                   transition_history_gap=gap, transition_history_gap_total=self._display_history_gap_total,
+                   transition_history_gap=gap, transition_history_gap_total=display_gap_total,
                    sample_matches_current_decision=sample is not None and sample['audit_ns'] == decision.get('decision_ns'),
                    sample_age_ms=(now - sample['audit_ns']) / 1e6 if sample is not None else None,
                    coalesced_changes=self._coalesced_changes,
                    last_scan_result=result._asdict() if result is not None else None, decode_counts=dict(snapshot[5]),
                    accepted_publication=snapshot[3]._asdict() if snapshot[3] is not None else None,
                    last_accepted_slot_state_counts=dict(Counter(state for state, reason in snapshot[2])))
+    if rendered is not None:
+      self._reported_render_sequence = rendered['transition_sequence']
+      self._reported_render_draw = render_pending[1][0][0] if render_pending[1][0] is not None else 0
+      self._render_gap_total = rendered['transition_gap_total']
+    self._display_history_gap_total = display_gap_total
     # This is a reporting attempt, not acknowledgement from loggerd.
     self._reported_display_sequence = trace.get('transition_sequence', self._reported_display_sequence)
     self._diagnostic_at, self._diagnostic_signature, self._coalesced_changes = now, signature, 0
@@ -134,6 +164,14 @@ class DefenderLeadMarkers:
       cloudlog.exception('Defender radar marker receiver stopped')
       self._targets = ()
       self._snapshot = None
+    finally:
+      # Best effort only: rate limits and shutdown can leave terminal state
+      # unreported. No UI wait, new receiver or synchronous UI log is added.
+      if 'decoder' in locals():
+        try:
+          self._report_receiver_state(decoder.snapshot())
+        except Exception:
+          self._render_diagnostics.failures += 1
 
   def _start(self):
     if self._enabled or (self._thread is not None and self._thread.is_alive()):
@@ -151,20 +189,45 @@ class DefenderLeadMarkers:
     self._diagnostic_at = 0
     self._diagnostic_poll_at = 0
     self._coalesced_changes = 0
+    self._render_diagnostics = RenderDiagnostics()
+    self._render_pending = None
+    self._marker_origin = None
+    self._surrounding_origin = None
+    self._marker_decision_ns = None
+    self._reported_render_sequence = 0
+    self._reported_render_draw = 0
+    self._render_gap_total = 0
     self._thread = threading.Thread(target=self._run, name='defender_radar_markers', daemon=True)
     self._thread.start()
 
-  def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True):
+  def _record_render(self, now_ns, model_ns, model_event_ns, metric, merged, snapshot, items,
+                     *, gate=None, all_slots=False, surrounding_enabled=False):
+    try:
+      slots = snapshot[6] if all_slots and snapshot is not None and len(snapshot) > 6 else ()
+      self._render_diagnostics.record(now_ns, model_ns, model_event_ns, self._marker_decision_ns, metric, merged,
+                                      snapshot[3] if snapshot is not None else None, items,
+                                      gate=gate, all_slots=all_slots, slots=slots, surrounding_enabled=surrounding_enabled)
+      self._render_pending = (self._render_diagnostics.instance, self._render_diagnostics.snapshot())
+    except Exception:
+      self._render_diagnostics.failures += 1
+      self._render_pending = None  # Do not present the previous draw as current.
+
+  def suppress(self, reason):
+    self._record_render(time.monotonic_ns(), None, None, None, False, None, (), gate=reason)
+
+  def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True, bottom_debug=False, right_debug=False, alert_height=0, all_slots=False):
     self._start()
     now_ns = time.monotonic_ns()
     model = sm['modelV2']
-    model_time = model.timestampEof or sm.logMonoTime['modelV2']
+    model_event_ns = sm.logMonoTime['modelV2']
+    model_time = model.timestampEof or model_event_ns
     if not sm.valid['modelV2'] or not self._is_fresh(model_time, now_ns):
       self._markers = ()
       self._surrounding = ()
       self._last_targets = None
       self._diagnostics.record_model_stale(now_ns, model_time)
       self._pending_audit = self._diagnostics.snapshot()
+      self._record_render(now_ns, model_time, model_event_ns, metric, False, self._snapshot, (), gate='MODEL_STALE', all_slots=all_slots)
       return
 
     snapshot = self._snapshot
@@ -183,34 +246,76 @@ class DefenderLeadMarkers:
         self._diagnostics.record_sample(audit)
       self._diagnostics.record_selection(decision, snapshot[2] if snapshot is not None else ())
       self._markers = (vision, radar, paired)
+      self._marker_origin = snapshot
+      self._marker_decision_ns = now_ns
       self._last_targets = targets
       self._last_model_time = model_time
 
     vision, radar, paired = self._markers
-    vision_point = self._project(vision, now_ns, rect, renderer)
-    radar_point = self._project(radar, now_ns, rect, renderer)
+    projections = [{}, {}]
+    vision_point = self._project(vision, now_ns, rect, renderer, audit=projections[0])
+    radar_point = self._project(radar, now_ns, rect, renderer, audit=projections[1])
     state = 'NO_RADAR_CANDIDATE' if radar is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE'
+    # Legacy v2 means projected lead state, not final text/panel success.
     self._diagnostics.record_display(state, radar.slot if radar is not None else None, now_ns)
-    self._pending_audit = self._diagnostics.snapshot()
-    occupied = self._draw_leads(rect, vision_point, radar_point, paired)
-    readout_bounds = self._readout_bounds(rect) if occupied else None
+    triangles, labels, readouts, surrounding = {}, [], [], []
+    occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles)
+    readout_bounds = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug,
+                                         alert_height=alert_height) if occupied else None
     if occupied and radar_point is not None:
       anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
       reserved = occupied + ([readout_bounds] if readout_bounds is not None else [])
-      label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True)
+      label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels)
       if label_bounds is not None:
         occupied.append(label_bounds)
 
-    if show_surrounding:
-      if refresh:
-        self._surrounding = self._visible_surrounding(targets, radar, occupied, now_ns, rect, renderer)
-      self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds)
+    if show_surrounding or all_slots:
+      mode_changed = all_slots != getattr(self, '_surrounding_all_slots', False)
+      all_source_changed = (all_slots and snapshot is not None and len(snapshot) > 6
+                            and (self._surrounding_origin is None or len(self._surrounding_origin) <= 6
+                                 or snapshot[6] is not self._surrounding_origin[6]))
+      if refresh or mode_changed or all_source_changed:
+        if all_slots and snapshot is not None and len(snapshot) > 6:
+          self._surrounding = tuple(s.target for s in snapshot[6]
+                                    if s.state == 'occupied' and s.target is not None and s.target.distance > 0
+                                    and all(math.isfinite(v) for v in (s.target.distance, s.target.lateral, s.target.speed))
+                                    and (radar is None or s.slot != radar.slot))
+        else:
+          self._surrounding = self._visible_surrounding(targets, radar, occupied, now_ns, rect, renderer)
+        self._surrounding_origin = snapshot
+        self._surrounding_all_slots = all_slots
+      protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height) if all_slots else ()
+      self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
+                             all_slots=all_slots, protected=protected)
     else:
       self._surrounding = ()
+      self._surrounding_origin = None
+      self._surrounding_all_slots = False
 
     if readout_bounds is not None:
       self._draw_readout(readout_bounds, vision if vision_point is not None else None,
-                         radar if radar_point is not None else None, metric=metric)
+                         radar if radar_point is not None else None, metric=metric, audit=readouts)
+
+    # Assemble only outcomes from the calls above; do not recompute selection,
+    # placement or projected points to invent a more specific diagnostic cause.
+    try:
+      items = []
+      for i, (role, target) in enumerate((('model', vision), ('radar', radar))):
+        reason = projections[i].get('reason') or 'DRAW_NOT_OBSERVED'
+        triangle = triangles.get(role, Element(reason=reason))
+        label = (labels[0] if labels else Element(reason=reason)) if i else Element(reason='NOT_APPLICABLE')
+        numbers = readouts[i] if len(readouts) == 2 else Element(reason='NO_READOUT_SPACE' if occupied else reason)
+        items.append(Item(role, target, source_for(target, self._marker_origin), triangle, label, numbers, projections[i].get('anchor')))
+      for target, element in surrounding:
+        items.append(Item('surrounding', target, source_for(target, self._surrounding_origin),
+                          Element(reason='NOT_APPLICABLE'), element, Element(reason='NOT_APPLICABLE'), element.anchor))
+      self._record_render(now_ns, model_time, model_event_ns, metric,
+                           paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.,
+                           snapshot, items, all_slots=all_slots, surrounding_enabled=show_surrounding or all_slots)
+    except Exception:
+      self._render_diagnostics.failures += 1
+      self._render_pending = None
+    self._pending_audit = self._diagnostics.snapshot()
 
   @staticmethod
   def _is_fresh(time_ns, now_ns):
@@ -225,22 +330,34 @@ class DefenderLeadMarkers:
     return rl.Rectangle(left, y - height, right - left, height)
 
   @classmethod
-  def _project(cls, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE):
+  def _project(cls, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE, *, audit=None):
+    if audit is not None:
+      audit['reason'] = 'NO_TARGET' if target is None else 'EXPIRED_OR_FUTURE'
     if not target_is_current(target, now_ns):
       return None
+    if audit is not None:
+      audit['reason'] = 'PROJECTION_UNAVAILABLE'
     point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral)
     if point is None:
       return None
     bounds = cls._marker_bounds(point, size)
+    if audit is not None:
+      audit.update(reason='OUTSIDE_VIEW', anchor=tuple(point))
     if (rect.x + 2. <= bounds.x and bounds.x + bounds.width <= rect.x + rect.width - 2.
         and rect.y + 2. <= bounds.y and bounds.y + bounds.height <= rect.y + rect.height - 2.):
+      if audit is not None:
+        audit['reason'] = None
       return point
     return None
 
-  def _draw_leads(self, rect, vision_point, radar_point, paired):
+  def _draw_leads(self, rect, vision_point, radar_point, paired, *, audit=None):
     if paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.:
       self._draw_marker(vision_point, COMMA_COLOR, RADAR_COLOR)
-      return [self._marker_bounds(vision_point, LEAD_MARKER_SIZE)]
+      bounds = self._marker_bounds(vision_point, LEAD_MARKER_SIZE)
+      if audit is not None:
+        audit.update((role, Element(True, None, None, tuple(vision_point), (bounds.x, bounds.y, bounds.width, bounds.height)))
+                      for role in ('model', 'radar'))
+      return [bounds]
 
     leads = [(point, color) for point, color in ((vision_point, COMMA_COLOR), (radar_point, RADAR_COLOR)) if point is not None]
     offsets = [0.] * len(leads)
@@ -259,7 +376,11 @@ class DefenderLeadMarkers:
     occupied = []
     for (point, color), offset in zip(leads, offsets, strict=True):
       self._draw_marker(point, color, color, top_offset=offset)
-      occupied.append(self._marker_bounds(point, LEAD_MARKER_SIZE, offset))
+      bounds = self._marker_bounds(point, LEAD_MARKER_SIZE, offset)
+      occupied.append(bounds)
+      if audit is not None:
+        audit['model' if color == COMMA_COLOR else 'radar'] = Element(True, None, None, tuple(point),
+                                                                                    (bounds.x, bounds.y, bounds.width, bounds.height))
     return occupied
 
   @classmethod
@@ -279,58 +400,90 @@ class DefenderLeadMarkers:
           break
     return tuple(visible)
 
-  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds):
-    reserved = list(occupied)
+  @staticmethod
+  def _full_mode_reserved(rect, bottom_debug, right_debug, alert_height):
+    scale = .5 if rect.height < 700 else 1.
+    reserved = []
+    gear = gear_readout_rect(rect, 440. * scale, bottom_debug=bottom_debug, right_debug=right_debug, alert_height=alert_height)
+    if gear is not None:
+      # Reserve the gear, receive status and driver-icon stack as one area.
+      reserved.append(rl.Rectangle(rect.x, gear.y, gear.x - rect.x + gear.width, rect.y + rect.height - gear.y))
+    bottom = max(alert_height, 61. if bottom_debug else 0.)
+    if bottom:
+      reserved.append(rl.Rectangle(rect.x, rect.y + rect.height - bottom, rect.width, bottom))
+    if right_debug:
+      reserved.append(rl.Rectangle(rect.x + rect.width - 224., rect.y, 224., rect.height))
+    return reserved
+
+  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False, protected=()):
+    reserved = list(occupied) + list(protected)
     if readout_bounds is not None:
       reserved.append(readout_bounds)
 
     for target in self._surrounding:
-      point = self._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS)
+      projection, labels = {}, []
+      point = self._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS, audit=projection)
       if point is None:
+        if audit is not None:
+          audit.append((target, Element(reason=projection['reason'], anchor=projection.get('anchor'))))
         continue
-      bounds = self._draw_slot_label(target, point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE)
+      bounds = self._draw_slot_label(target, point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE,
+                                     alternates=all_slots, audit=labels)
       if bounds is not None:
         reserved.append(bounds)
+      if audit is not None:
+        audit.append((target, labels[0]))
 
   @classmethod
-  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False):
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None):
     label = cls._slot_label(target)
     if not label:
+      if audit is not None:
+        audit.append(Element(reason='INVALID_SLOT'))
       return None
     font = font_fallback(gui_app.font(FontWeight.BOLD))
     text_size = measure_text_cached(font, label, size)
     width, height = text_size.x + 12., text_size.y + 8.
     x, y = point
-    if lead:
+    if lead or alternates:
       placements = ((x - width / 2, y - LEAD_MARKER_SIZE[1] - 6. - height),
                     (x + LEAD_MARKER_SIZE[0] / 2 + 6., y - height),
                     (x - LEAD_MARKER_SIZE[0] / 2 - 6. - width, y - height))
     else:
       placements = ((x - width / 2, y - height),)
+    outside = collision = False
     for left, top in placements:
       bounds = rl.Rectangle(left, top, width, height)
       if (left < rect.x + 4. or left + width > rect.x + rect.width - 4.
-          or top < rect.y + 4. or top + height > rect.y + rect.height - 4.
-          or any(rl.check_collision_recs(bounds, other) for other in reserved)):
+          or top < rect.y + 4. or top + height > rect.y + rect.height - 4.):
+        outside = True
+        continue
+      if any(rl.check_collision_recs(bounds, other) for other in reserved):
+        collision = True
         continue
       rl.draw_rectangle_rounded(bounds, .12, 8, rl.Color(0, 0, 0, 230))
       rl.draw_text_ex(font, label, rl.Vector2(left + 6., top + 4.), size, 0, color)
+      if audit is not None:
+        audit.append(Element(True, None, label, tuple(point), (bounds.x, bounds.y, bounds.width, bounds.height)))
       return bounds
+    if audit is not None:
+      reason = 'NO_LABEL_PLACEMENT' if outside and collision else 'LABEL_COLLISION' if collision else 'OUTSIDE_VIEW'
+      audit.append(Element(reason=reason, text=label, anchor=tuple(point)))
     return None
 
   @staticmethod
   def _slot_label(target):
     slot = target.slot if target is not None else None
-    return f'S{slot:02d}' if type(slot) is int and 0 <= slot < RADAR_SLOT_COUNT else ''
+    return f'{slot:02d}' if type(slot) is int and 0 <= slot < RADAR_SLOT_COUNT else ''
 
   @classmethod
   def _format_target(cls, target, *, metric=True, include_slot=True):
     if target is None:
       return '—'
     if metric:
-      value = f'{target.distance:.0f} m  {target.speed:+.1f} m/s'
+      value = f'{target.distance:.0f}  {target.speed:+.1f}'
     else:
-      value = f'{target.distance / .3048:.0f} ft  {target.speed * CV.MS_TO_MPH:+.1f} mph'
+      value = f'{target.distance / .3048:.0f}  {target.speed * CV.MS_TO_MPH:+.1f}'
     label = cls._slot_label(target) if include_slot else ''
     return f'{label} {value}' if label else value
 
@@ -358,36 +511,33 @@ class DefenderLeadMarkers:
       rl.draw_triangle(middle, inner_tip, inner_right, right_color)
 
   @staticmethod
-  def _readout_bounds(rect):
-    width, height = 464., 112.
-    # Keep the readout below the speed signs and left of the current speed.
-    x = max(rect.width * .24, 500.)
-    y = max(rect.height * .30, 275.)
-    limit = rect.width * .47
-    if limit - x < 400.:
-      x, y = 60., max(rect.height * .40, 435.)
-    width = min(width, limit - x)
-    if width < 376. or y + height > rect.height * .62:
+  def _readout_bounds(rect, *, bottom_debug=False, right_debug=False, alert_height=0):
+    # Use the same reserved icon/status stack as the gear, even when gear is hidden.
+    scale = .5 if rect.height < 700 else 1.
+    gear = gear_readout_rect(rect, 440. * scale, bottom_debug=bottom_debug,
+                             right_debug=right_debug, alert_height=alert_height)
+    if gear is None:
       return None
-    return rl.Rectangle(rect.x + x, rect.y + y, width, height)
+    height, gap = 112. * scale, 12. * scale
+    bounds = rl.Rectangle(gear.x, gear.y - gap - height, gear.width, height)
+    return bounds if bounds.y >= rect.y + 24. * scale else None
 
   @classmethod
-  def _draw_readout(cls, bounds, vision, radar, *, metric=True):
+  def _draw_readout(cls, bounds, vision, radar, *, metric=True, audit=None):
     font = font_fallback(gui_app.font(FontWeight.BOLD))
     rl.draw_rectangle_rounded(bounds, .24, 8, rl.Color(0, 0, 0, 174))
-    padding = 14.
-    value_width = bounds.width - 2 * padding
+    scale = bounds.height / 112.
+    padding = 14. * scale
+    available_width = bounds.width - 2 * padding
     for i, (target, color) in enumerate(((vision, COMMA_COLOR), (radar, RADAR_COLOR))):
       value = cls._format_target(target, metric=metric, include_slot=False)
-      label = cls._slot_label(target) if i == 1 else ''
-      label_size = measure_text_cached(font, label, READOUT_SLOT_SIZE) if label else rl.Vector2(0., 0.)
-      # Keep the slot smaller so the existing large numeric values retain space.
-      available_width = value_width - (label_size.x + 12. if label else 0.)
       center_y = bounds.y + bounds.height * (.25 + i * .5)
-      text_width = measure_text_cached(font, value, READOUT_VALUE_SIZE).x
-      size = READOUT_VALUE_SIZE * min(1., available_width / max(text_width, 1.))
+      base_size = READOUT_VALUE_SIZE * scale
+      text_width = measure_text_cached(font, value, base_size).x
+      size = base_size * min(1., available_width / max(text_width, 1.))
       text_size = measure_text_cached(font, value, size)
       left = bounds.x + bounds.width - padding - text_size.x
-      if label:
-        rl.draw_text_ex(font, label, rl.Vector2(bounds.x + padding, center_y - label_size.y / 2), READOUT_SLOT_SIZE, 0, color)
       rl.draw_text_ex(font, value, rl.Vector2(left, center_y - text_size.y / 2), size, 0, color)
+      if audit is not None:
+        audit.append(Element(True, 'PLACEHOLDER' if target is None else None, value, None,
+                              (left, center_y - text_size.y / 2, text_size.x, text_size.y)))

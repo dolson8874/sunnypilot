@@ -49,6 +49,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DefenderLeadMarkers", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"DefenderGearCandidate", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"DefenderSurroundingRadarMarkers", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"DefenderAllRadarSlots", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"UIRecordingMode", {PERSISTENT, STRING, "markers"}},
     {"ForcePowerDown", {PERSISTENT, BOOL}},
     {"GitBranch", {PERSISTENT, STRING}},
