@@ -23,6 +23,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import render_payload
 from openpilot.selfdrive.ui.landrover.camera_metadata import CAMERA_METADATA_REVISION
 from openpilot.selfdrive.ui.landrover.marker_projection import GROUND_PROJECTION_REVISION
+from openpilot.selfdrive.ui.landrover.distance_comparison import comparison_record, experiment_metadata
 
 
 DIRECTORY = Path('/data/media/0/ui_marker_logs')
@@ -77,7 +78,11 @@ def source_metadata():
            'openpilot/selfdrive/ui/landrover/camera_metadata.py',
            'openpilot/selfdrive/ui/onroad/cameraview.py',
            'openpilot/selfdrive/ui/onroad/model_renderer.py',
-           'openpilot/selfdrive/ui/landrover/marker_projection.py')
+           'openpilot/selfdrive/ui/landrover/marker_projection.py',
+           'openpilot/selfdrive/ui/landrover/distance_comparison.py',
+           'openpilot/selfdrive/ui/landrover/settings.py',
+           'openpilot/selfdrive/ui/ui_state.py',
+           'openpilot/common/params_keys.h')
   def head(directory):
     try:
       result = subprocess.run(['git', '-C', str(directory), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=2)
@@ -125,6 +130,7 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
                                         if decision and decision.get('decision_ns') is not None and record['draw_ns'] is not None else None)
   record['selection_decision_matches_draw'] = bool(latest and latest['gate'] is None and decision and
     latest['decision_ns'] == decision.get('decision_ns') and latest['model_ns'] == decision.get('model_ns'))
+  record['distance_candidate_comparison'] = comparison_record(rendered, selection, lifecycles, context)
   return record
 
 
@@ -260,6 +266,7 @@ class MarkerJournal:
     self._file.write(json.dumps({'kind': 'header', 'schema_version': 1, 'route': route, 'session': self.session,
                                 'camera_metadata_revision': CAMERA_METADATA_REVISION,
                                 'ground_projection_revision': GROUND_PROJECTION_REVISION,
+                                'distance_candidate_experiment': experiment_metadata(),
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,
                                 'unknown_value': None, 'route_association': 'CurrentRoute observation; cross-check rlog times',
                                 'generation_semantics': 'host observations, not physical vehicle identity',
@@ -279,7 +286,9 @@ class MarkerJournal:
       return
     draw, stamp = latest[:2]
     decision = pending[3].get('decision') or {}
-    signature = (pending[0], latest[9], latest[6], decision.get('selected_slot'), decision.get('selection_reason'),
+    candidate = pending[2].get('distance_candidate_display') or {}
+    signature = (pending[0], latest[9], latest[6], pending[2].get('distance_comparison_enabled', False),
+                 candidate.get('drawn'), candidate.get('reason'), decision.get('selected_slot'), decision.get('selection_reason'),
                  decision.get('pairing_reason'), tuple((i.role, i.target.slot if i.target else None,
                   i.triangle.drawn, i.label.drawn, i.numbers.drawn) for i in latest[8] if i.role in ('model', 'radar')))
     transition = signature != self._last_signature

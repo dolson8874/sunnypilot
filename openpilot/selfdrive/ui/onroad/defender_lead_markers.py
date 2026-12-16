@@ -14,6 +14,7 @@ from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import Connector, Element, Item, RenderDiagnostics, render_payload, source_for
 from openpilot.selfdrive.ui.landrover.marker_journal import MarkerJournal
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
+from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_text
 from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -78,6 +79,9 @@ class DefenderLeadMarkers:
     self._journal_pending = None
     self._journal_submitted_draw = 0
     self._journal_at_ns = 0
+    self.distance_comparison = False
+    self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN'}
+    self._readout_backgrounds = ()
     self.camera_context = None
     self.viewport_context = None
     self.model_clock_context = None
@@ -86,6 +90,7 @@ class DefenderLeadMarkers:
     self.camera_context = None
     self.viewport_context = None
     self.model_clock_context = None
+    self.distance_comparison = False
     self.suppress(reason)
     self._enabled = False
     self._stop.set()
@@ -263,7 +268,9 @@ class DefenderLeadMarkers:
           lifecycle = (origin[7][item.target.slot] if origin is not None and len(origin) > 7 and
                        len(origin[7]) > item.target.slot and item.source.publication == origin[3] else None)
           lifecycle_rows.append((item.role, item.target.slot, lifecycle))
-      context = {'camera': self.camera_context, 'viewport': self.viewport_context, 'model_clock': self.model_clock_context,
+      context = {'distance_comparison_enabled': self.distance_comparison,
+                 'distance_candidate_display': dict(self._candidate_display),
+                 'readout_backgrounds': tuple(self._readout_backgrounds), 'camera': self.camera_context, 'viewport': self.viewport_context, 'model_clock': self.model_clock_context,
                  'colors_rgba': {role: (color.r, color.g, color.b, color.a) for role, color in
                                  (('model', COMMA_COLOR), ('radar', RADAR_COLOR), ('surrounding', SURROUNDING_COLOR))},
                  'lifecycle_columns': ['slot', 'host_generation', 'boundary_reason', 'index_raw', 'classification_raw',
@@ -283,10 +290,14 @@ class DefenderLeadMarkers:
       self._journal_pending = None
 
   def suppress(self, reason):
+    self._candidate_display = {'drawn': False, 'reason': reason}
+    self._readout_backgrounds = ()
     self._record_render(time.monotonic_ns(), None, None, None, False, None, (), gate=reason)
 
   def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True, bottom_debug=False, right_debug=False, alert_height=0, all_slots=False):
     self._start()
+    self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN' if self.distance_comparison else 'OPTION_OFF'}
+    self._readout_backgrounds = ()
     now_ns = time.monotonic_ns()
     model = sm['modelV2']
     model_event_ns = sm.logMonoTime['modelV2']
@@ -295,6 +306,7 @@ class DefenderLeadMarkers:
       self._markers = ()
       self._surrounding = ()
       self._last_targets = None
+      self._candidate_display['reason'] = 'MODEL_STALE'
       self._diagnostics.record_model_stale(now_ns, model_time)
       self._pending_audit = self._diagnostics.snapshot()
       self._record_render(now_ns, model_time, model_event_ns, metric, False, self._snapshot, (), gate='MODEL_STALE', all_slots=all_slots)
@@ -333,9 +345,14 @@ class DefenderLeadMarkers:
     occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles)
     readout_bounds = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug,
                                          alert_height=alert_height) if occupied else None
+    comparison_bounds = self._comparison_bounds(rect, readout_bounds) if self.distance_comparison and radar_point is not None else None
+    reserved_readouts = ([readout_bounds] if readout_bounds is not None else []) + ([comparison_bounds] if comparison_bounds is not None else [])
+    if self.distance_comparison:
+      self._candidate_display['reason'] = (projections[1].get('reason') if radar_point is None else
+                                            'NO_READOUT_SPACE' if readout_bounds is None else 'NO_COMPARISON_ROW_SPACE')
     if occupied and radar_point is not None:
       anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
-      reserved = occupied + ([readout_bounds] if readout_bounds is not None else [])
+      reserved = occupied + reserved_readouts
       owner = triangles.get('radar')
       label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels,
                                            connections=connections, owner=owner.bounds if owner is not None else None)
@@ -359,15 +376,19 @@ class DefenderLeadMarkers:
         self._surrounding_all_slots = all_slots
       protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height) if all_slots else ()
       self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
-                             all_slots=all_slots, protected=protected, connections=connections, projections=slot_projections)
+                             all_slots=all_slots, protected=(*protected, *([comparison_bounds] if comparison_bounds is not None else [])),
+                             connections=connections, projections=slot_projections)
     else:
       self._surrounding = ()
       self._surrounding_origin = None
       self._surrounding_all_slots = False
 
+    backgrounds = []
     if readout_bounds is not None:
       self._draw_readout(readout_bounds, vision if vision_point is not None else None,
-                         radar if radar_point is not None else None, metric=metric, audit=readouts)
+                         radar if radar_point is not None else None, metric=metric, audit=readouts,
+                         comparison_bounds=comparison_bounds, comparison_audit=self._candidate_display, background_audit=backgrounds)
+      self._readout_backgrounds = tuple(backgrounds)
 
     line_results = {}
     if connections:
@@ -375,8 +396,7 @@ class DefenderLeadMarkers:
       # than the requesting slot. Lines must not cross those text backgrounds.
       obstacles = list(occupied)
       obstacles.extend(rl.Rectangle(*element.bounds) for _, element in surrounding if element.drawn)
-      if readout_bounds is not None:
-        obstacles.append(readout_bounds)
+      obstacles.extend(reserved_readouts)
       obstacles.extend(self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height))
       line_results = self._draw_connections(connections, obstacles)
 
@@ -679,13 +699,26 @@ class DefenderLeadMarkers:
     bounds = rl.Rectangle(gear.x, gear.y - gap - height, gear.width, height)
     return bounds if bounds.y >= rect.y + 24. * scale else None
 
-  @classmethod
-  def _draw_readout(cls, bounds, vision, radar, *, metric=True, audit=None):
+  @staticmethod
+  def _comparison_bounds(rect, readout_bounds):
+    if readout_bounds is None:
+      return None
+    scale = readout_bounds.height / 112.
     font = font_fallback(gui_app.font(FontWeight.BOLD))
-    rl.draw_rectangle_rounded(bounds, .24, 8, rl.Color(0, 0, 0, 174))
+    text_height = measure_text_cached(font, 'C0123456789.-', READOUT_VALUE_SIZE * scale).y
+    height = max(readout_bounds.height / 2, text_height + 8 * scale)
+    first_text_top = readout_bounds.y + readout_bounds.height / 4 - text_height / 2
+    y = min(readout_bounds.y, first_text_top) - 4 * scale - height
+    return rl.Rectangle(readout_bounds.x, y, readout_bounds.width, height) if y >= rect.y + 24. * scale else None
+
+  @classmethod
+  def _draw_readout(cls, bounds, vision, radar, *, metric=True, audit=None,
+                    comparison_bounds=None, comparison_audit=None, background_audit=None):
+    font = font_fallback(gui_app.font(FontWeight.BOLD))
     scale = bounds.height / 112.
     padding = 14. * scale
     available_width = bounds.width - 2 * padding
+    rows = []
     for i, (target, color) in enumerate(((vision, COMMA_COLOR), (radar, RADAR_COLOR))):
       value = cls._format_target(target, metric=metric, include_slot=False)
       center_y = bounds.y + bounds.height * (.25 + i * .5)
@@ -694,7 +727,39 @@ class DefenderLeadMarkers:
       size = base_size * min(1., available_width / max(text_width, 1.))
       text_size = measure_text_cached(font, value, size)
       left = bounds.x + padding
+      background = rl.Rectangle(bounds.x, bounds.y + i * bounds.height / 2,
+                                 min(bounds.width, text_size.x + 2 * padding), bounds.height / 2)
+      rows.append((target, value, color, size, text_size, left, center_y, background))
+    # Paint both backgrounds before either text: font bounds can exceed the
+    # nominal row spacing, and a later background must not erase an earlier row.
+    for i, row in enumerate(rows):
+      background = row[-1]
+      rl.draw_rectangle_rounded(background, .24, 8, rl.Color(0, 0, 0, 174))
+      if background_audit is not None:
+        background_audit.append((i, (background.x, background.y, background.width, background.height)))
+    for target, value, color, size, text_size, left, center_y, _ in rows:
       rl.draw_text_ex(font, value, rl.Vector2(left, center_y - text_size.y / 2), size, 0, color)
       if audit is not None:
         audit.append(Element(True, 'PLACEHOLDER' if target is None else None, value, None,
                               (left, center_y - text_size.y / 2, text_size.x, text_size.y)))
+    if comparison_bounds is not None and radar is not None:
+      value = candidate_text(radar.distance, metric)
+      if value is None:
+        if comparison_audit is not None:
+          comparison_audit.update(drawn=False, reason='INVALID_DISTANCE')
+        return
+      text_size = measure_text_cached(font, value, READOUT_VALUE_SIZE * scale)
+      if text_size.x > available_width:
+        if comparison_audit is not None:
+          comparison_audit.update(drawn=False, reason='INSUFFICIENT_READOUT_SPACE')
+        return
+      background = rl.Rectangle(comparison_bounds.x, comparison_bounds.y, text_size.x + 2 * padding, comparison_bounds.height)
+      left, top = comparison_bounds.x + padding, comparison_bounds.y + (comparison_bounds.height-text_size.y)/2
+      rl.draw_rectangle_rounded(background, .24, 8, rl.Color(0, 0, 0, 174))
+      rl.draw_text_ex(font, value, rl.Vector2(left, top), READOUT_VALUE_SIZE * scale, 0, SURROUNDING_COLOR)
+      if comparison_audit is not None:
+        comparison_audit.update(drawn=True, reason=None, text=value, distance_unit='m' if metric else 'ft',
+                                color_rgba=(SURROUNDING_COLOR.r, SURROUNDING_COLOR.g, SURROUNDING_COLOR.b, SURROUNDING_COLOR.a),
+                                font_size=READOUT_VALUE_SIZE * scale,
+                                bounds=(left, top, text_size.x, text_size.y),
+                                background_bounds=(background.x, background.y, background.width, background.height))

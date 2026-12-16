@@ -118,6 +118,7 @@ class UIState(UIStateSP):
     self.ignition: bool = False
     self.recording_audio: bool = False
     self.defender_lead_markers: bool = self.params.get_bool("DefenderLeadMarkers")
+    self.defender_distance_comparison: bool = self.params.get_bool("DefenderDistanceComparison")
     self.defender_gear_candidate: bool = self.params.get_bool("DefenderGearCandidate")
     self.defender_surrounding_radar_markers: bool = self.params.get_bool("DefenderSurroundingRadarMarkers")
     self.defender_all_radar_slots: bool = self.params.get_bool("DefenderAllRadarSlots")
@@ -294,6 +295,7 @@ class UIState(UIStateSP):
     from openpilot.selfdrive.ui.landrover.recording_mode import explicit_recording_mode
     self.ui_recording_mode = explicit_recording_mode(self.params)
     self.defender_lead_markers = self.params.get_bool("DefenderLeadMarkers")
+    self.defender_distance_comparison = self.params.get_bool("DefenderDistanceComparison")
     self.defender_gear_candidate = self.params.get_bool("DefenderGearCandidate")
     self.defender_surrounding_radar_markers = self.params.get_bool("DefenderSurroundingRadarMarkers")
     self.defender_all_radar_slots = self.params.get_bool("DefenderAllRadarSlots")

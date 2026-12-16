@@ -78,6 +78,15 @@ class LandRoverLayout(Widget):
         description=lambda: tr("Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."),
         initial_state=self._params.get_bool("DefenderLeadMarkers"), callback=self._on_lead_markers,
       )
+      self._distance_comparison_toggle = toggle_item(
+        lambda: tr("Radar distance comparison (test)"),
+        description=lambda: tr("Show C = radar distance - 4.82 m above the lead values. Display experiment only; marker positions are unchanged."),
+        initial_state=self._params.get_bool("DefenderDistanceComparison"),
+        callback=lambda enabled: self._params.put_bool("DefenderDistanceComparison", enabled, block=True),
+        enabled=self._lead_markers_toggle.action_item.get_state,
+      )
+      self._distance_comparison_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+      self._bindings.append(("DefenderDistanceComparison", self._distance_comparison_toggle))
       self._surrounding_markers_toggle = toggle_item(
         lambda: tr("Surrounding radar slot numbers"),
         description=lambda: tr("Show only orange slot numbers for up to four other radar candidates."),
@@ -98,7 +107,7 @@ class LandRoverLayout(Widget):
       self._bindings.extend([("DefenderLeadMarkers", self._lead_markers_toggle),
                              ("DefenderSurroundingRadarMarkers", self._surrounding_markers_toggle),
                              ("DefenderAllRadarSlots", self._all_radar_slots_toggle)])
-      self.items.extend([self._lead_markers_toggle, self._surrounding_markers_toggle, self._all_radar_slots_toggle])
+      self.items.extend([self._lead_markers_toggle, self._distance_comparison_toggle, self._surrounding_markers_toggle, self._all_radar_slots_toggle])
     if FEATURES.gear:
       self._gear_candidate_toggle = toggle_item(
         lambda: tr("Gear display"),
