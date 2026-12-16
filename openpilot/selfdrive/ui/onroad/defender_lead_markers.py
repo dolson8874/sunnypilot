@@ -329,6 +329,7 @@ class DefenderLeadMarkers:
     # Legacy v2 means projected lead state, not final text/panel success.
     self._diagnostics.record_display(state, radar.slot if radar is not None else None, now_ns)
     triangles, labels, readouts, surrounding, connections = {}, [], [], [], []
+    slot_projections = {}
     occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles)
     readout_bounds = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug,
                                          alert_height=alert_height) if occupied else None
@@ -358,7 +359,7 @@ class DefenderLeadMarkers:
         self._surrounding_all_slots = all_slots
       protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height) if all_slots else ()
       self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
-                             all_slots=all_slots, protected=protected, connections=connections)
+                             all_slots=all_slots, protected=protected, connections=connections, projections=slot_projections)
     else:
       self._surrounding = ()
       self._surrounding_origin = None
@@ -384,16 +385,21 @@ class DefenderLeadMarkers:
     try:
       items = []
       for i, (role, target) in enumerate((('model', vision), ('radar', radar))):
+        # Forty general slots plus empty lead placeholders must not overflow
+        # the 41-item journal bound. Real observations always take precedence.
+        if target is None and len(surrounding) == RADAR_SLOT_COUNT:
+          continue
         reason = projections[i].get('reason') or 'DRAW_NOT_OBSERVED'
         triangle = triangles.get(role, Element(reason=reason))
         label = (labels[0] if labels else Element(reason=reason)) if i else Element(reason='NOT_APPLICABLE')
         numbers = readouts[i] if len(readouts) == 2 else Element(reason='NO_READOUT_SPACE' if occupied else reason)
         items.append(Item(role, target, source_for(target, self._marker_origin), triangle, label, numbers, projections[i].get('anchor'),
-                          line_results.get(target.slot, Connector(reason='ADJACENT' if label.drawn else 'NO_LABEL')) if target is not None and i else Connector(reason='NOT_APPLICABLE')))
+                          line_results.get(target.slot, Connector(reason='ADJACENT' if label.drawn else 'NO_LABEL')) if target is not None and i else Connector(reason='NOT_APPLICABLE'), dict(projections[i])))
       for target, element in surrounding:
         items.append(Item('surrounding', target, source_for(target, self._surrounding_origin),
                           Element(reason='NOT_APPLICABLE'), element, Element(reason='NOT_APPLICABLE'), element.anchor,
-                          line_results.get(target.slot, Connector(reason='ADJACENT' if element.drawn else 'NO_LABEL'))))
+                          line_results.get(target.slot, Connector(reason='ADJACENT' if element.drawn else 'NO_LABEL')),
+                          slot_projections.get(target.slot)))
       self._record_render(now_ns, model_time, model_event_ns, metric,
                            paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.,
                            snapshot, items, all_slots=all_slots, surrounding_enabled=show_surrounding or all_slots)
@@ -422,7 +428,7 @@ class DefenderLeadMarkers:
       return None
     if audit is not None:
       audit['reason'] = 'PROJECTION_UNAVAILABLE'
-    point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral)
+    point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral, audit=audit)
     if point is None:
       return None
     bounds = cls._marker_bounds(point, size)
@@ -500,7 +506,7 @@ class DefenderLeadMarkers:
       reserved.append(rl.Rectangle(rect.x + rect.width - 224., rect.y, 224., rect.height))
     return reserved
 
-  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False, protected=(), connections=None):
+  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False, protected=(), connections=None, projections=None):
     reserved = list(occupied) + list(protected)
     if readout_bounds is not None:
       reserved.append(readout_bounds)
@@ -508,6 +514,8 @@ class DefenderLeadMarkers:
     for target in self._surrounding:
       projection, labels = {}, []
       point = self._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS, audit=projection)
+      if projections is not None:
+        projections[target.slot] = projection
       if point is None:
         if audit is not None:
           audit.append((target, Element(reason=projection['reason'], anchor=projection.get('anchor'))))

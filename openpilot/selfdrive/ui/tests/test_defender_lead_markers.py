@@ -138,7 +138,7 @@ def test_surrounding_is_hidden_when_slot_label_does_not_fit(monkeypatch):
   monkeypatch.setattr(markers.gui_app, "font", Mock())
   monkeypatch.setattr(markers, "font_fallback", lambda font: font)
   monkeypatch.setattr(markers, "measure_text_cached", lambda *args: rl.Vector2(500., 24.))
-  renderer = SimpleNamespace(project_defender_lead=lambda *args: (200., 200.))
+  renderer = SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (200., 200.))
 
   widget._draw_surrounding(START, rl.Rectangle(0., 0., 420., 350.), renderer, [], None)
 
@@ -300,7 +300,7 @@ def test_imperial_readout_shows_numbers_only_and_surrounding_keeps_slot(monkeypa
   assert [call.args[1] for call in draw_text.call_args_list] == ['100  -10.0', '100  -10.0']
   draw_text.reset_mock()
   widget._surrounding = (target,)
-  renderer = SimpleNamespace(project_defender_lead=lambda *args: (200., 200.))
+  renderer = SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (200., 200.))
   widget._draw_surrounding(START, rl.Rectangle(0., 0., 1200., 700.), renderer, [], None)
   assert [call.args[1] for call in draw_text.call_args_list] == ['07']
   assert draw_text.call_args.args[3] == markers.SURROUNDING_SLOT_SIZE
@@ -327,7 +327,7 @@ def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
     valid = {'modelV2': True}
     logMonoTime = {'modelV2': START}
 
-  renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral: (1000. + lateral * 100., 600. - distance * 2.))
+  renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral, **kwargs: (1000. + lateral * 100., 600. - distance * 2.))
   widget.draw(rl.Rectangle(0., 0., 2160., 1080.), renderer, SM(modelV2=model), show_surrounding=True)
   assert widget._markers[2]  # The model and radar pair share one filled marker.
   assert triangles.call_count == 3  # Black outline and green/red halves; no surrounding triangles.
@@ -357,7 +357,7 @@ def test_surrounding_labels_yield_to_reserved_overlays_and_hide_stale_targets(mo
   monkeypatch.setattr(markers.gui_app, 'font', Mock())
   monkeypatch.setattr(markers, 'font_fallback', lambda font: font)
   monkeypatch.setattr(markers, 'measure_text_cached', lambda font, text, size: rl.Vector2(70., size))
-  renderer = SimpleNamespace(project_defender_lead=lambda *args: (500., 300.))
+  renderer = SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (500., 300.))
   rect = rl.Rectangle(0., 0., 2160., 1080.)
   widget._draw_surrounding(START, rect, renderer, [rl.Rectangle(400., 200., 200., 200.)], None)
   widget._draw_surrounding(START + SCAN_TIMEOUT_NS + 1, rect, renderer, [], None)

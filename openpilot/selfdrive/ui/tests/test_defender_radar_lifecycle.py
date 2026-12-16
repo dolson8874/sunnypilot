@@ -234,7 +234,7 @@ def test_display_uses_new_snapshot_immediately_and_keeps_fresh_model_separate(mo
   monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: now)
   model.timestampEof = now
   widget._targets = scans.targets
-  renderer = SimpleNamespace(project_defender_lead=lambda *args: (100., 100.))
+  renderer = SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (100., 100.))
   rect = rl.Rectangle(0., 0., 2160., 1080.)
   widget.draw(rect, renderer, State())
   assert draw.call_args.args[2] == (100., 100.)
@@ -286,7 +286,7 @@ def display_fixture(monkeypatch):
       assert key == 'modelV2'
       return model
 
-  return widget, model, State(), rl.Rectangle(0., 0., 2160., 1080.), SimpleNamespace(project_defender_lead=lambda *args: (100., 100.))
+  return widget, model, State(), rl.Rectangle(0., 0., 2160., 1080.), SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (100., 100.))
 
 
 def test_fast_display_refresh_samples_only_detailed_audit(monkeypatch):

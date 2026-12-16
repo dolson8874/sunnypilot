@@ -49,7 +49,7 @@ def scene(monkeypatch):
     valid = {'modelV2': True}
     logMonoTime = {'modelV2': NOW - 100}
   sm = SM(modelV2=model)
-  renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral: (1000. + lateral * 150., 600. - distance * 2.))
+  renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral, **kwargs: (1000. + lateral * 150., 600. - distance * 2.))
   rect = rl.Rectangle(0., 0., 2160., 1080.)
   return SimpleNamespace(widget=widget, target=target, model=model, sm=sm, renderer=renderer, rect=rect, calls=calls)
 
@@ -266,7 +266,7 @@ def test_actual_outer_gate_records_suppression(condition, reason, monkeypatch):
     valid = {'carParams': True, 'extrinsicsCalibration': condition != 'calibration'}
     recv_frame = {'carParams': 10, 'extrinsicsCalibration': 10, 'modelV2': 9 if condition == 'model' else 10}
   sm = SM(carParams=SimpleNamespace(carFingerprint=CAR.LANDROVER_DEFENDER_2023),
-          extrinsicsCalibration=SimpleNamespace(calStatus=road.CALIBRATED,rpyCalib=[0,0,0]),
+          extrinsicsCalibration=SimpleNamespace(calStatus=road.CALIBRATED,rpyCalib=[0,0,0],height=[1.4]),
           selfdriveState=SimpleNamespace(alertSize=log.SelfdriveState.AlertSize.mid if condition == 'alert' else log.SelfdriveState.AlertSize.none))
   monkeypatch.setattr(road, 'ui_state', SimpleNamespace(sm=sm,started_frame=10,defender_lead_markers=condition!='disabled'))
   widget = markers.DefenderLeadMarkers()

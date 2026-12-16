@@ -39,6 +39,7 @@ class Item(NamedTuple):
   numbers: Element = Element()
   projected_anchor: tuple | None = None
   connector: Connector = Connector()
+  projection: dict | None = None
 
 
 def source_for(target, snapshot):
@@ -101,9 +102,12 @@ def render_payload(snapshot, instance, after_sequence, after_draw, *, byte_limit
     return publications.index(value)
 
   def item_row(item):
-    return {'role': item.role, 'target': item.target._asdict() if item.target is not None else None,
+    row = {'role': item.role, 'target': item.target._asdict() if item.target is not None else None,
             'source': [publication_index(item.source.publication), item.source.receipt],
             'triangle': item.triangle, 'label': item.label, 'numbers': item.numbers, 'projected_anchor': item.projected_anchor, 'connector': item.connector}
+    if byte_limit is not None:  # Detailed journal; keep legacy diagnostic byte budgets unchanged.
+      row['projection'] = item.projection
+    return row
 
   report = None
   if latest is not None:

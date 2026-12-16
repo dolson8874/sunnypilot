@@ -93,6 +93,8 @@ def select_radar_target(targets, vision, path_x, path_y, now_ns, *, audit=None, 
   if len(path_x) < 2 or len(path_x) != len(path_y):
     return finish(None, False, 'INVALID_PATH', 'NO_RADAR')
   path_x, path_y = np.asarray(path_x), np.asarray(path_y)
+  if (not np.isfinite(path_x).all() or not np.isfinite(path_y).all() or not (np.diff(path_x) > 0).all()):
+    return finish(None, False, 'INVALID_PATH', 'NO_RADAR')
   fresh_targets = []
   for target in targets:
     current = target_is_current(target, now_ns)

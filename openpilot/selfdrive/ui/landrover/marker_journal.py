@@ -22,6 +22,7 @@ from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import render_payload
 from openpilot.selfdrive.ui.landrover.camera_metadata import CAMERA_METADATA_REVISION
+from openpilot.selfdrive.ui.landrover.marker_projection import GROUND_PROJECTION_REVISION
 
 
 DIRECTORY = Path('/data/media/0/ui_marker_logs')
@@ -74,7 +75,9 @@ def source_metadata():
            'openpilot/selfdrive/ui/landrover/marker_diagnostics.py',
            'openpilot/selfdrive/ui/landrover/marker_journal.py',
            'openpilot/selfdrive/ui/landrover/camera_metadata.py',
-           'openpilot/selfdrive/ui/onroad/cameraview.py')
+           'openpilot/selfdrive/ui/onroad/cameraview.py',
+           'openpilot/selfdrive/ui/onroad/model_renderer.py',
+           'openpilot/selfdrive/ui/landrover/marker_projection.py')
   def head(directory):
     try:
       result = subprocess.run(['git', '-C', str(directory), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=2)
@@ -256,6 +259,7 @@ class MarkerJournal:
     self._file = gzip.open(self._partial, 'xt', encoding='utf-8', compresslevel=1)
     self._file.write(json.dumps({'kind': 'header', 'schema_version': 1, 'route': route, 'session': self.session,
                                 'camera_metadata_revision': CAMERA_METADATA_REVISION,
+                                'ground_projection_revision': GROUND_PROJECTION_REVISION,
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,
                                 'unknown_value': None, 'route_association': 'CurrentRoute observation; cross-check rlog times',
                                 'generation_semantics': 'host observations, not physical vehicle identity',

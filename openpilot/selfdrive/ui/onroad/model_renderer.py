@@ -139,6 +139,7 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     for i, road_edge in enumerate(model.roadEdges):
       self._road_edges[i].raw_points = np.array([road_edge.x, np.array(road_edge.y) + self._camera_offset, road_edge.z], dtype=np.float32).T
 
+    self._defender_lane_stds = tuple(model.laneLineStds)
     self._lane_line_probs = np.array(model.laneLineProbs, dtype=np.float32)
     self._road_edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
     self._acceleration_x = np.array(model.acceleration.x, dtype=np.float32)
@@ -305,12 +306,14 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     indices = np.where(pos_x_array <= path_distance)[0]
     return indices[-1] if indices.size > 0 else 0
 
-  def project_defender_lead(self, distance, lateral):
-    path = self._path.raw_points
-    if not len(path) or not path[0, 0] <= distance <= path[-1, 0]:
-      return None
-    height = np.interp(distance, path[:, 0], path[:, 2]) + self._path_offset_z
-    return self._map_to_screen(distance, -lateral, height)
+  def project_defender_lead(self, distance, lateral, *, audit=None):
+    from openpilot.selfdrive.ui.landrover.marker_projection import GroundSurface
+    if getattr(self, '_defender_surface_path', None) is not self._path.raw_points:
+      self._defender_surface_path = self._path.raw_points
+      self._defender_surface = GroundSurface(self._path.raw_points, [line.raw_points for line in self._lane_lines],
+                                             self._lane_line_probs, self._defender_lane_stds, self._camera_offset)
+    return self._defender_surface.project(distance, lateral, self._path_offset_z, self._car_space_transform,
+                                           self._clip_region, audit=audit)
 
   def _map_to_screen(self, in_x, in_y, in_z):
     """Project a point in car space to screen space"""

@@ -7,6 +7,7 @@ from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMark
 from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
 from openpilot.selfdrive.ui.landrover.fpga_notice import OnroadFpgaNotice
 from openpilot.selfdrive.ui.landrover.camera_metadata import CameraFrameMetadata
+from openpilot.selfdrive.ui.landrover.marker_projection import valid_ground_calibration
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
@@ -182,7 +183,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     reason = None
     if (not sm.valid["extrinsicsCalibration"] or calibration.calStatus != CALIBRATED or len(calibration.rpyCalib) != 3
         or (self.stream_type == WIDE_CAM and len(calibration.wideFromDeviceEuler) != 3)
-        or sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame):
+        or sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame
+        or not valid_ground_calibration(calibration, self.stream_type == WIDE_CAM)):
       reason = 'CALIBRATION_UNAVAILABLE'
     elif sm.recv_frame["modelV2"] < ui_state.started_frame:
       reason = 'MODEL_NOT_STARTED'
