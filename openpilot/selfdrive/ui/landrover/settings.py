@@ -80,7 +80,7 @@ class LandRoverLayout(Widget):
       )
       self._distance_comparison_toggle = toggle_item(
         lambda: tr("Radar distance comparison (test)"),
-        description=lambda: tr("Show C = radar distance - 4.82 m above the lead values. Display experiment only; marker positions are unchanged."),
+        description=lambda: tr("Show test, model and radar distances on one row, with relative speeds below. Yellow test distance = radar - 4.82 m; marker positions stay unchanged."),
         initial_state=self._params.get_bool("DefenderDistanceComparison"),
         callback=lambda enabled: self._params.put_bool("DefenderDistanceComparison", enabled, block=True),
         enabled=self._lead_markers_toggle.action_item.get_state,

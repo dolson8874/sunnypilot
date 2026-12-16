@@ -6,6 +6,8 @@ import uuid
 
 
 RENDER_HISTORY = 16
+READOUT_LAYOUT_REVISION = 1
+LEAD_SOURCE_REVISION = 2
 NORMAL_BYTES = 8192
 ALL_SLOT_BYTES = 32768
 
@@ -120,7 +122,7 @@ def render_payload(snapshot, instance, after_sequence, after_draw, *, byte_limit
               'items': [item_row(item) for item in items],
               'slots': [[s.slot, s.state, s.reason, s.target, s.receipt] for s in slots]}
   events = [event for event in history if event[0] > after_sequence]
-  result = {'version': 1, 'instance': instance, 'semantics': 'draw_calls_not_present',
+  result = {'version': 1, 'lead_source_revision': LEAD_SOURCE_REVISION, 'instance': instance, 'semantics': 'draw_calls_not_present',
             'element_columns': ['drawn', 'reason', 'text', 'anchor', 'bounds'],
             'connector_columns': ['drawn', 'reason', 'start', 'end'],
             'element_state_columns': ['role', 'slot', 'triangle_drawn', 'triangle_reason', 'label_drawn', 'label_reason',

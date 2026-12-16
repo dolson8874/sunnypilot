@@ -7,7 +7,7 @@ import pytest
 
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
 from openpilot.selfdrive.ui.onroad.defender_radar import (
-  DISPLAY_TRANSITION_HISTORY, MAX_RECEIVE_GAP_NS, MarkerDiagnostics, RadarMarkerScans, Target, model_target, select_radar_target,
+  DISPLAY_TRANSITION_HISTORY, MAX_RECEIVE_GAP_NS, MarkerDiagnostics, RadarMarkerScans, Target, select_radar_target,
 )
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.tests.radar_test_messages import seal_frames
@@ -18,12 +18,16 @@ START = 2_000_000_000
 PERIOD = 50_000_000
 
 
-def test_model_relative_speed_and_projection_sign():
-  lead = SimpleNamespace(prob=.9, x=[31.52], y=[.5], v=[15.])
-  model = SimpleNamespace(leadsV3=[lead], velocity=SimpleNamespace(x=[18.]))
-  assert model_target(model, START) == Target(START, 30., -.5, -3.)
-  lead.prob = math.nan
-  assert model_target(model, START) is None
+def test_processed_relative_speed_and_projection_sign():
+  from openpilot.selfdrive.ui.landrover.lead_distance import read_lead_one
+  class SM(dict):
+    valid = {'radarState': True}
+    logMonoTime = {'radarState': START}
+  lead = SimpleNamespace(present=True, dRel=30., yRel=-.5, vRel=-3.)
+  sm = SM(radarState=SimpleNamespace(leadOne=lead))
+  assert read_lead_one(sm, START).target == Target(START, 30., -.5, -3., valid_until_ns=START+SCAN_TIMEOUT_NS)
+  lead.yRel = math.nan
+  assert read_lead_one(sm, START).target is None
 
 
 def test_radar_candidate_on_curved_path_and_match_ambiguity():
@@ -158,13 +162,15 @@ def test_readout_prioritizes_large_numeric_values(monkeypatch):
   bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
   widget._draw_readout(bounds, Target(START, 100., 0., -8.4), Target(START, 19., 0., 1.2))
 
-  model_value, radar_value = [call.args for call in draw_text.call_args_list]
-  assert model_value[1] == "100  -8.4"
-  assert radar_value[1] == "19  +1.2"
-  assert model_value[3] == radar_value[3] == markers.READOUT_VALUE_SIZE
-  assert model_value[5] == markers.COMMA_COLOR and radar_value[5] == markers.RADAR_COLOR
+  model_distance, radar_distance, model_speed, radar_speed = [call.args for call in draw_text.call_args_list]
+  assert [c[1] for c in (model_distance,radar_distance,model_speed,radar_speed)] == ['100.0','19','-8.4','+1.2']
+  assert all(c[3] == markers.READOUT_VALUE_SIZE for c in (model_distance,radar_distance,model_speed,radar_speed))
+  assert model_distance[5] == model_speed[5] == markers.COMMA_COLOR
+  assert radar_distance[5] == radar_speed[5] == markers.RADAR_COLOR
   assert markers.READOUT_VALUE_SIZE == 56.
-  assert model_value[2].x == radar_value[2].x == bounds.x + 14.
+  assert model_distance[2].x == model_speed[2].x == bounds.x+14.
+  assert radar_distance[2].x == radar_speed[2].x > model_distance[2].x
+  assert model_speed[2].y > model_distance[2].y
 
 
 def test_selection_audit_never_uses_model_or_a_new_200ms_gate_to_promote_farther_target():
@@ -280,7 +286,7 @@ def test_metric_and_imperial_target_formats_preserve_internal_si_values():
   target = Target(START, 30.48, .5, -4.4704)
   assert markers.DefenderLeadMarkers._format_target(target) == '30  -4.5'
   assert markers.DefenderLeadMarkers._format_target(target, metric=False) == '100  -10.0'
-  assert markers.DefenderLeadMarkers._format_target(None, metric=False) == '—'
+  assert markers.DefenderLeadMarkers._format_target(None, metric=False) == '-'
   assert target.distance == 30.48 and target.speed == -4.4704
   assert markers.DefenderLeadMarkers._format_target(target._replace(speed=0), metric=False) == '100  +0.0'
 
@@ -297,7 +303,7 @@ def test_imperial_readout_shows_numbers_only_and_surrounding_keeps_slot(monkeypa
   monkeypatch.setattr(widget, '_draw_marker', Mock())
   bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
   widget._draw_readout(bounds, target, target, metric=False)
-  assert [call.args[1] for call in draw_text.call_args_list] == ['100  -10.0', '100  -10.0']
+  assert [call.args[1] for call in draw_text.call_args_list] == ['100.0', '100', '-10.0', '-10.0']
   draw_text.reset_mock()
   widget._surrounding = (target,)
   renderer = SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (200., 200.))
@@ -308,7 +314,9 @@ def test_imperial_readout_shows_numbers_only_and_surrounding_keeps_slot(monkeypa
 
 
 def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
+  from openpilot.selfdrive.ui.landrover.radar_motion import Motion
   widget = markers.DefenderLeadMarkers()
+  widget._motion = Motion(time_ns=START, car_ns=START, speed=20., curvature_error=.0001, reason=None)
   widget._targets = (Target(START, 30., 0., 0., slot=4), Target(START, 40., 3., 0., slot=7),
                      Target(START, 50., -3., 0., slot=8))
   monkeypatch.setattr(widget, '_start', Mock())
@@ -324,13 +332,13 @@ def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
                           velocity=SimpleNamespace(x=[10.]), position=SimpleNamespace(x=[0., 100.], y=[0., 0.]))
 
   class SM(dict):
-    valid = {'modelV2': True}
-    logMonoTime = {'modelV2': START}
+    valid = {'modelV2': True, 'radarState': True}
+    logMonoTime = {'modelV2': START, 'radarState': START}
 
   renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral, **kwargs: (1000. + lateral * 100., 600. - distance * 2.))
-  widget.draw(rl.Rectangle(0., 0., 2160., 1080.), renderer, SM(modelV2=model), show_surrounding=True)
-  assert widget._markers[2]  # The model and radar pair share one filled marker.
-  assert triangles.call_count == 3  # Black outline and green/red halves; no surrounding triangles.
+  widget.draw(rl.Rectangle(0., 0., 2160., 1080.), renderer, SM(modelV2=model, radarState=SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=30., yRel=0., vRel=0.))), show_surrounding=True)
+  assert not widget._markers[2]  # Numeric similarity cannot merge independent candidates.
+  assert triangles.call_count == 4  # Outline + solid fill for each independent marker.
   assert markers.LEAD_MARKER_SIZE == (56., 44.) and markers.MARKER_OUTLINE == 5.
   labels = [c.args for c in texts.call_args_list if c.args[1] in ('04', '07', '08')]
   assert [(c[1], c[3]) for c in labels] == [('04', 48.), ('07', 42.), ('08', 42.)]

@@ -5,6 +5,7 @@ import pyray as rl
 import pytest
 
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
+from openpilot.selfdrive.ui.landrover.radar_motion import Motion
 from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS, RadarMarkerScans, Target, select_radar_target, target_is_current
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.tests.radar_test_messages import seal_frames
@@ -216,7 +217,10 @@ def test_counter_wrap_and_zero_relative_speed_preserve_occupied_track():
 def test_display_uses_new_snapshot_immediately_and_keeps_fresh_model_separate(monkeypatch):
   scans = tracked_scan()
   widget = markers.DefenderLeadMarkers()
+  widget._motion = Motion(time_ns=scans.received_ns+PERIOD-1,car_ns=scans.received_ns+PERIOD-1,
+                          speed=20.,curvature=.0022,curvature_error=.0001,reason=None)
   monkeypatch.setattr(widget, '_start', lambda: None)
+  monkeypatch.setattr(widget, '_readout_bounds', lambda *a, **kw: None)
   draw = Mock(return_value=[])
   monkeypatch.setattr(widget, '_draw_leads', draw)
   model = SimpleNamespace(timestampEof=0, leadsV3=[], velocity=SimpleNamespace(x=[10.]),
@@ -272,7 +276,9 @@ def test_receiver_expires_on_socket_timeout_without_any_new_can(monkeypatch):
 
 def display_fixture(monkeypatch):
   widget = markers.DefenderLeadMarkers()
+  widget._motion = Motion(time_ns=START,car_ns=START,speed=20.,curvature=.0022,curvature_error=.0001,reason=None)
   monkeypatch.setattr(widget, '_start', lambda: None)
+  monkeypatch.setattr(widget, '_readout_bounds', lambda *a, **kw: None)
   monkeypatch.setattr(widget, '_draw_leads', Mock(return_value=[]))
   widget._targets = (Target(START, 30., 1., -1., slot=SLOT, valid_until_ns=START + 1_000_000_000),)
   model = SimpleNamespace(timestampEof=START, leadsV3=[], velocity=SimpleNamespace(x=[10.]),
@@ -291,12 +297,13 @@ def display_fixture(monkeypatch):
 
 def test_fast_display_refresh_samples_only_detailed_audit(monkeypatch):
   widget, model, sm, rect, renderer = display_fixture(monkeypatch)
-  selector = Mock(wraps=markers.select_radar_target)
-  monkeypatch.setattr(markers, 'select_radar_target', selector)
+  selector = Mock(wraps=markers.select_motion_target)
+  monkeypatch.setattr(markers, 'select_motion_target', selector)
   now = START
   monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: now)
   for offset in range(0, 300_000_000, 10_000_000):
     now = model.timestampEof = START + offset
+    widget._motion = Motion(time_ns=now,car_ns=now,speed=20.,curvature=.0022,curvature_error=.0001,reason=None)
     widget.draw(rect, renderer, sm)
     assert widget._markers[1] is widget._targets[0] and not widget._markers[2]
     assert widget._pending_audit['decision']['decision_ns'] == now
@@ -316,7 +323,7 @@ def test_model_stale_and_same_slot_recovery_have_separate_display_transitions(mo
   now += 10_000_000
   widget.draw(rect, renderer, sm)
   trace = widget._pending_audit['trace']
-  assert widget._markers == () and trace['display_state'] == 'MODEL_STALE'
+  assert widget._markers[1] is widget._targets[0] and trace['display_state'] == 'RADAR_NOT_PROJECTED'
   assert trace['last_selector_slot'] == trace['last_valid_radar_slot'] == SLOT
   assert trace['last_selection_change'] is selected_change
   # Repeated stale draws must not grow history; recovery does not invent a new radar track.
@@ -332,7 +339,7 @@ def test_model_stale_and_same_slot_recovery_have_separate_display_transitions(mo
   assert widget._markers[1] is widget._targets[0]
   events = widget._pending_audit['display_transitions']
   assert [(e['to_state'], e['to_slot'], e['time_ns']) for e in events] == [
-    ('RADAR_VISIBLE', SLOT, START), ('MODEL_STALE', None, START + 10_000_000), ('RADAR_VISIBLE', SLOT, START + 30_000_000),
+    ('RADAR_VISIBLE', SLOT, START), ('RADAR_NOT_PROJECTED', SLOT, START + 10_000_000), ('RADAR_VISIBLE', SLOT, START + 30_000_000),
   ]
   assert events[-1]['previous_since_ns'] == START + 10_000_000
 

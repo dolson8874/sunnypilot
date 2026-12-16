@@ -11,11 +11,13 @@ from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
-from openpilot.selfdrive.ui.landrover.marker_diagnostics import Connector, Element, Item, RenderDiagnostics, render_payload, source_for
+from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, Connector, Element, Item, RenderDiagnostics, render_payload, source_for
 from openpilot.selfdrive.ui.landrover.marker_journal import MarkerJournal
+from openpilot.selfdrive.ui.landrover.lead_distance import LEAD_SOURCE_REVISION, LeadObservation, read_lead_one
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
 from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_text
-from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, RadarMarkerScans, model_target, select_radar_target, target_is_current
+from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_AGE_NS, MOTION_SELECTION_REVISION, Motion, MotionEstimator, select_motion_target
+from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, RadarMarkerScans, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from opendbc.car.can_definitions import CanData
@@ -27,6 +29,7 @@ from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 COMMA_COLOR = rl.Color(45, 255, 85, 255)
 RADAR_COLOR = rl.Color(0, 220, 255, 255)
 SURROUNDING_COLOR = rl.Color(255, 160, 25, 255)
+TRIAL_COLOR = rl.Color(255, 235, 65, 255)
 MAX_SURROUNDING_MARKERS = 4
 LEAD_MARKER_SIZE = (56., 44.)
 SURROUNDING_LABEL_BOUNDS = (112., 64.)
@@ -34,6 +37,7 @@ LEAD_SLOT_SIZE = 48.
 SURROUNDING_SLOT_SIZE = 42.
 MARKER_OUTLINE = 5.
 READOUT_VALUE_SIZE = 56.
+READOUT_HEIGHT = 144.
 CONNECTOR_WIDTH = 2.
 CONNECTOR_PADDING = 2.
 
@@ -55,6 +59,7 @@ class DefenderLeadMarkers:
     self._enabled = False
     self._last_targets = None
     self._last_model_time = 0
+    self._last_model_current = False
     self._markers = ()
     self._surrounding = ()
     self._snapshot = None
@@ -82,15 +87,25 @@ class DefenderLeadMarkers:
     self.distance_comparison = False
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN'}
     self._readout_backgrounds = ()
+    self._readout_cells = ()
+    self._readout_layout_reason = None
     self.camera_context = None
     self.viewport_context = None
     self.model_clock_context = None
+    self._motion = Motion()
+    self._last_motion = None
+    self.projection_gate_reason = None
+    self._effective_projection_gate = None
+    self.started_frame = None
+    self._lead_one = LeadObservation()
 
   def stop(self, reason="STOPPED"):
     self.camera_context = None
     self.viewport_context = None
     self.model_clock_context = None
     self.distance_comparison = False
+    self._motion = Motion()
+    self._last_motion = None
     self.suppress(reason)
     self._enabled = False
     self._stop.set()
@@ -98,6 +113,7 @@ class DefenderLeadMarkers:
     self._surrounding = ()
     self._last_targets = None
     self._last_model_time = 0
+    self._last_model_current = False
     self._snapshot = None
 
   def _publish_receiver_state(self, decoder):
@@ -190,9 +206,25 @@ class DefenderLeadMarkers:
         self._journal = None
         cloudlog.exception('Marker JSON writer could not start; receiver continues')
       decoder = RadarMarkerScans()
+      motion = MotionEstimator()
+      try:
+        motion_sm = messaging.SubMaster(['carState', 'deviceMotion', 'extrinsicsCalibration'])
+      except (OSError, RuntimeError, KeyError, KjException):
+        motion_sm = None
+        self._motion = Motion(reason='MOTION_OBSERVER_UNAVAILABLE')
+        cloudlog.exception('Defender motion observer unavailable; raw radar receiver continues')
+      motion_at = 0
       sock = messaging.sub_sock('can', timeout=50)
       while not self._stop.is_set():
         msg = messaging.recv_one(sock)
+        now = time.monotonic_ns()
+        if motion_sm is not None and now-motion_at >= 50_000_000:
+          motion_at = now
+          try:
+            motion_sm.update(0)
+            self._motion = motion.update(motion_sm, now)
+          except (ValueError, TypeError, OverflowError, AttributeError, KeyError, RuntimeError, KjException):
+            self._motion = Motion(time_ns=now, reason='MOTION_OBSERVER_ERROR')
         if msg is None or not msg.valid:
           decoder.expire(time.monotonic_ns())
           self._publish_receiver_state(decoder)
@@ -229,6 +261,9 @@ class DefenderLeadMarkers:
     self._enabled = True
     self._stop.clear()
     self._targets = ()
+    self._motion = Motion()
+    self._last_motion = None
+    self._last_model_current = False
     self._snapshot = None
     self._pending_audit = None
     self._diagnostics = MarkerDiagnostics()
@@ -269,10 +304,20 @@ class DefenderLeadMarkers:
                        len(origin[7]) > item.target.slot and item.source.publication == origin[3] else None)
           lifecycle_rows.append((item.role, item.target.slot, lifecycle))
       context = {'distance_comparison_enabled': self.distance_comparison,
+                 'motion_selection_revision': MOTION_SELECTION_REVISION, 'projection_gate': self._effective_projection_gate,
+                 'projection_semantics': 'observed model ground only; never used to select radar candidates',
+                 'lead_source_revision': LEAD_SOURCE_REVISION,
+                 'lead_one': {**self._lead_one.record(),
+                   'numbers_drawn': any(c['role'] == 'model' and c['row'] == 0 and c['reason'] is None for c in self._readout_cells),
+                   'marker_drawn': any(i.role == 'model' and i.triangle.drawn for i in items)},
                  'distance_candidate_display': dict(self._candidate_display),
                  'readout_backgrounds': tuple(self._readout_backgrounds), 'camera': self.camera_context, 'viewport': self.viewport_context, 'model_clock': self.model_clock_context,
+                 'readout_layout_revision': READOUT_LAYOUT_REVISION, 'readout_cells': self._readout_cells,
+                 'readout_layout_reason': self._readout_layout_reason,
+                 'readout_cells_draw_sequence': self._render_diagnostics.draw_sequence, 'readout_cells_draw_ns': now_ns,
+                 'numbers_semantics': 'distance cell; actual speed strings and coordinates are in readout_cells',
                  'colors_rgba': {role: (color.r, color.g, color.b, color.a) for role, color in
-                                 (('model', COMMA_COLOR), ('radar', RADAR_COLOR), ('surrounding', SURROUNDING_COLOR))},
+                                 (('model', COMMA_COLOR), ('radar', RADAR_COLOR), ('surrounding', SURROUNDING_COLOR), ('trial', TRIAL_COLOR))},
                  'lifecycle_columns': ['slot', 'host_generation', 'boundary_reason', 'index_raw', 'classification_raw',
                                        'reinitialized', 'consecutive_publication', 'publication_counter_u8'],
                  'draw_time_semantics': 'CLOCK_MONOTONIC sampled at marker draw entry, before drawing commands'}
@@ -290,53 +335,69 @@ class DefenderLeadMarkers:
       self._journal_pending = None
 
   def suppress(self, reason):
+    self._lead_one = LeadObservation(reason=reason, projection_reason=reason)
     self._candidate_display = {'drawn': False, 'reason': reason}
     self._readout_backgrounds = ()
+    self._readout_cells = ()
+    self._readout_layout_reason = reason
     self._record_render(time.monotonic_ns(), None, None, None, False, None, (), gate=reason)
 
   def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True, bottom_debug=False, right_debug=False, alert_height=0, all_slots=False):
     self._start()
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN' if self.distance_comparison else 'OPTION_OFF'}
     self._readout_backgrounds = ()
+    self._readout_cells = ()
     now_ns = time.monotonic_ns()
     model = sm['modelV2']
     model_event_ns = sm.logMonoTime['modelV2']
     model_time = model.timestampEof or model_event_ns
-    if not sm.valid['modelV2'] or not self._is_fresh(model_time, now_ns):
-      self._markers = ()
-      self._surrounding = ()
-      self._last_targets = None
-      self._candidate_display['reason'] = 'MODEL_STALE'
-      self._diagnostics.record_model_stale(now_ns, model_time)
-      self._pending_audit = self._diagnostics.snapshot()
-      self._record_render(now_ns, model_time, model_event_ns, metric, False, self._snapshot, (), gate='MODEL_STALE', all_slots=all_slots)
-      return
+    model_current = sm.valid['modelV2'] and self._is_fresh(model_time, now_ns)
+    # Model freshness gates ground projection only. Green values come from
+    # radarState.leadOne, independently of the CAN radar candidate selector.
+    projection_gate = self.projection_gate_reason or (None if model_current else 'MODEL_GROUND_UNAVAILABLE')
+    previous_projection_gate = self._effective_projection_gate
+    self._effective_projection_gate = projection_gate
 
     snapshot = self._snapshot
+    motion = self._motion  # One immutable receiver observation for this draw.
     targets = snapshot[0] if snapshot is not None else self._targets
-    receipts = snapshot[1] if snapshot is not None else {}
-    expired = any(target is not None and not target_is_current(target, now_ns) for target in self._markers[:2])
-    refresh = targets is not self._last_targets or model_time != self._last_model_time or expired
+    expired = len(self._markers) >= 2 and self._markers[1] is not None and not target_is_current(self._markers[1], now_ns)
+    motion_expired = not 0 <= now_ns-min(motion.time_ns, motion.car_ns) <= MOTION_AGE_NS
+    refresh = (targets is not self._last_targets or model_time != self._last_model_time or expired
+               or motion is not self._last_motion or model_current != self._last_model_current
+               or (motion_expired and len(self._markers) >= 2 and self._markers[1] is not None))
     if refresh:
-      vision = model_target(model, model_time)
       publication = snapshot[3]._asdict() if snapshot is not None and snapshot[3] is not None else None
       decision = {'decision_ns': now_ns, 'model_ns': model_time, 'publication': publication}
       audit = {'audit_ns': now_ns, 'model_ns': model_time, 'selection_audit_publication': publication} if self._diagnostics.audit_due(now_ns) else None
-      radar, paired = select_radar_target(targets, vision, model.position.x, model.position.y, now_ns,
-                                           audit=audit, receipts=receipts, decision=decision)
+      radar, paired = select_motion_target(targets, motion, now_ns, audit=audit, decision=decision)
       if audit is not None:
         self._diagnostics.record_sample(audit)
       self._diagnostics.record_selection(decision, snapshot[2] if snapshot is not None else ())
-      self._markers = (vision, radar, paired)
+      self._markers = (None, radar, paired)
       self._marker_origin = snapshot
       self._marker_decision_ns = now_ns
       self._last_targets = targets
       self._last_model_time = model_time
+      self._last_model_current = model_current
+      self._last_motion = motion
 
-    vision, radar, paired = self._markers
+    previous_lead = self._lead_one
+    self._lead_one = read_lead_one(sm, now_ns, self.started_frame)
+    vision, radar, paired = self._lead_one.target, self._markers[1], self._markers[2]
+    self._markers = (vision, radar, paired)
     projections = [{}, {}]
-    vision_point = self._project(vision, now_ns, rect, renderer, audit=projections[0])
-    radar_point = self._project(radar, now_ns, rect, renderer, audit=projections[1])
+    if projection_gate is None:
+      vision_point = self._project(vision, now_ns, rect, renderer, audit=projections[0])
+      radar_point = self._project(radar, now_ns, rect, renderer, audit=projections[1])
+      if vision is None:
+        projections[0]['reason'] = self._lead_one.projection_reason
+    else:
+      vision_point = radar_point = None
+      for projection in projections:
+        projection['reason'] = projection_gate
+    projections[0]['data_source'] = 'radarState.leadOne'
+    projections[0]['event_ns'] = self._lead_one.event_ns
     state = 'NO_RADAR_CANDIDATE' if radar is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE'
     # Legacy v2 means projected lead state, not final text/panel success.
     self._diagnostics.record_display(state, radar.slot if radar is not None else None, now_ns)
@@ -344,12 +405,17 @@ class DefenderLeadMarkers:
     slot_projections = {}
     occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles)
     readout_bounds = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug,
-                                         alert_height=alert_height) if occupied else None
-    comparison_bounds = self._comparison_bounds(rect, readout_bounds) if self.distance_comparison and radar_point is not None else None
-    reserved_readouts = ([readout_bounds] if readout_bounds is not None else []) + ([comparison_bounds] if comparison_bounds is not None else [])
+                                         alert_height=alert_height) if vision is not None or radar is not None or self._lead_one.distance_m is not None else None
+    readout_layout = (self._readout_layout(readout_bounds, vision, radar, metric=metric, comparison=self.distance_comparison,
+                                            lead_one=self._lead_one)
+                      if readout_bounds is not None else None)
+    self._readout_layout_reason = (readout_layout['reason'] if readout_layout is not None else
+                                   'NO_TARGET' if vision is None and radar is None else 'NO_READOUT_SPACE')
+    readout_bounds = readout_layout['bounds'] if readout_layout is not None else None
+    reserved_readouts = [readout_bounds] if readout_bounds is not None else []
     if self.distance_comparison:
-      self._candidate_display['reason'] = (projections[1].get('reason') if radar_point is None else
-                                            'NO_READOUT_SPACE' if readout_bounds is None else 'NO_COMPARISON_ROW_SPACE')
+      self._candidate_display['reason'] = ('NO_RADAR_CANDIDATE' if radar is None else
+                                            self._readout_layout_reason if readout_bounds is None else 'NOT_DRAWN')
     if occupied and radar_point is not None:
       anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
       reserved = occupied + reserved_readouts
@@ -359,12 +425,12 @@ class DefenderLeadMarkers:
       if label_bounds is not None:
         occupied.append(label_bounds)
 
-    if show_surrounding or all_slots:
+    if (show_surrounding or all_slots) and projection_gate is None:
       mode_changed = all_slots != getattr(self, '_surrounding_all_slots', False)
       all_source_changed = (all_slots and snapshot is not None and len(snapshot) > 6
                             and (self._surrounding_origin is None or len(self._surrounding_origin) <= 6
                                  or snapshot[6] is not self._surrounding_origin[6]))
-      if refresh or mode_changed or all_source_changed:
+      if refresh or mode_changed or all_source_changed or previous_projection_gate != projection_gate or previous_lead != self._lead_one:
         if all_slots and snapshot is not None and len(snapshot) > 6:
           self._surrounding = tuple(s.target for s in snapshot[6]
                                     if s.state == 'occupied' and s.target is not None and s.target.distance > 0
@@ -376,18 +442,19 @@ class DefenderLeadMarkers:
         self._surrounding_all_slots = all_slots
       protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height) if all_slots else ()
       self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
-                             all_slots=all_slots, protected=(*protected, *([comparison_bounds] if comparison_bounds is not None else [])),
+                             all_slots=all_slots, protected=protected,
                              connections=connections, projections=slot_projections)
     else:
       self._surrounding = ()
       self._surrounding_origin = None
       self._surrounding_all_slots = False
 
-    backgrounds = []
+    backgrounds, cells = [], []
     if readout_bounds is not None:
-      self._draw_readout(readout_bounds, vision if vision_point is not None else None,
-                         radar if radar_point is not None else None, metric=metric, audit=readouts,
-                         comparison_bounds=comparison_bounds, comparison_audit=self._candidate_display, background_audit=backgrounds)
+      self._draw_readout(readout_bounds, vision, radar, metric=metric, audit=readouts, comparison=self.distance_comparison,
+                         comparison_audit=self._candidate_display, background_audit=backgrounds,
+                         cells_audit=cells, layout=readout_layout)
+      self._readout_cells = tuple(cells)
       self._readout_backgrounds = tuple(backgrounds)
 
     line_results = {}
@@ -407,7 +474,7 @@ class DefenderLeadMarkers:
       for i, (role, target) in enumerate((('model', vision), ('radar', radar))):
         # Forty general slots plus empty lead placeholders must not overflow
         # the 41-item journal bound. Real observations always take precedence.
-        if target is None and len(surrounding) == RADAR_SLOT_COUNT:
+        if target is None and len(surrounding) == RADAR_SLOT_COUNT and not (role == 'model' and self._lead_one.distance_m is not None):
           continue
         reason = projections[i].get('reason') or 'DRAW_NOT_OBSERVED'
         triangle = triangles.get(role, Element(reason=reason))
@@ -656,7 +723,7 @@ class DefenderLeadMarkers:
   @classmethod
   def _format_target(cls, target, *, metric=True, include_slot=True):
     if target is None:
-      return '—'
+      return '-'
     if metric:
       value = f'{target.distance:.0f}  {target.speed:+.1f}'
     else:
@@ -695,71 +762,98 @@ class DefenderLeadMarkers:
                              right_debug=right_debug, alert_height=alert_height)
     if gear is None:
       return None
-    height, gap = 112. * scale, 12. * scale
-    bounds = rl.Rectangle(gear.x, gear.y - gap - height, gear.width, height)
+    height, gap = READOUT_HEIGHT * scale, 12. * scale
+    width = min(640.*scale, rect.width*.4,
+                rect.x+rect.width-gear.x-24.*scale-(224. if right_debug else 0.))
+    bounds = rl.Rectangle(gear.x, gear.y - gap - height, width, height)
     return bounds if bounds.y >= rect.y + 24. * scale else None
 
-  @staticmethod
-  def _comparison_bounds(rect, readout_bounds):
-    if readout_bounds is None:
-      return None
-    scale = readout_bounds.height / 112.
+  @classmethod
+  def _readout_layout(cls, bounds, vision, radar, *, metric=True, comparison=False, lead_one=None):
+    """Bounded two-row layout. The trial has no separate relative speed."""
+    if not all(math.isfinite(v) and v > 0 for v in (bounds.width, bounds.height)):
+      return {'bounds': None, 'reason': 'INVALID_READOUT_BOUNDS', 'cells': (), 'font': None, 'scale': 1.}
     font = font_fallback(gui_app.font(FontWeight.BOLD))
-    text_height = measure_text_cached(font, 'C0123456789.-', READOUT_VALUE_SIZE * scale).y
-    height = max(readout_bounds.height / 2, text_height + 8 * scale)
-    first_text_top = readout_bounds.y + readout_bounds.height / 4 - text_height / 2
-    y = min(readout_bounds.y, first_text_top) - 4 * scale - height
-    return rl.Rectangle(readout_bounds.x, y, readout_bounds.width, height) if y >= rect.y + 24. * scale else None
+    scale = bounds.height / READOUT_HEIGHT
+    padding, gap = 14. * scale, 28. * scale
+    base_size = READOUT_VALUE_SIZE * scale
+    columns = []
+    if comparison:
+      value = candidate_text(radar.distance, metric) if radar is not None else None
+      columns.append(('trial', value or '-', None, TRIAL_COLOR,
+                      (None if value is not None else 'NO_RADAR_CANDIDATE' if radar is None else 'INVALID_DISTANCE', None)))
+    for role, target, color in (('model', vision, COMMA_COLOR), ('radar', radar, RADAR_COLOR)):
+      if role == 'model' and lead_one is not None:
+        distance_value, speed_value = lead_one.distance_m, lead_one.relative_speed_mps
+        distance_reason = lead_one.reason or ('INVALID_PROCESSED_DISTANCE' if distance_value is None else None)
+        speed_reason = lead_one.reason or ('INVALID_PROCESSED_SPEED' if speed_value is None else None)
+      else:
+        distance_value, speed_value = (target.distance, target.speed) if target is not None else (None, None)
+        distance_reason = speed_reason = None if target is not None else 'PLACEHOLDER'
+      display_distance = distance_value if metric or distance_value is None else distance_value / .3048
+      distance = format(display_distance, '.1f' if role == 'model' else '.0f') if display_distance is not None else '-'
+      speed = f'{speed_value if metric else speed_value * CV.MS_TO_MPH:+.1f}' if speed_value is not None else '-'
+      columns.append((role, distance, speed, color, (distance_reason, speed_reason)))
+    widths = [max(measure_text_cached(font, text, base_size).x for text in (column[1], column[2]) if text is not None)
+              for column in columns]
+    available = bounds.width-2*padding-gap*(len(columns)-1)
+    factor = min(1., available/max(sum(widths), 1.))
+    if factor < 40./READOUT_VALUE_SIZE or bounds.height <= 0:
+      return {'bounds': None, 'reason': 'INSUFFICIENT_READOUT_SPACE', 'cells': (), 'font': font, 'scale': scale}
+    size = rl.Vector2(base_size*factor, 0.).x  # Match raylib's float argument exactly.
+    left, cells = bounds.x+padding, []
+    for index, (role, distance, speed, color, reasons) in enumerate(columns):
+      for row, text in enumerate((distance, speed)):
+        if text is None:
+          continue
+        measured = measure_text_cached(font, text, size)
+        top = bounds.y+bounds.height*(.25+row*.5)-measured.y/2
+        cells.append((role, row, index, text, color, size,
+                      (left, top, measured.x, measured.y), reasons[row]))
+      left += widths[index]*factor+gap
+    cells.sort(key=lambda cell: (cell[1], cell[2]))
+    width = max(cell[6][0]+cell[6][2] for cell in cells)-bounds.x+padding
+    return {'bounds': rl.Rectangle(bounds.x, bounds.y, width, bounds.height), 'reason': None,
+            'cells': tuple(cells), 'font': font, 'scale': scale}
 
   @classmethod
-  def _draw_readout(cls, bounds, vision, radar, *, metric=True, audit=None,
-                    comparison_bounds=None, comparison_audit=None, background_audit=None):
-    font = font_fallback(gui_app.font(FontWeight.BOLD))
-    scale = bounds.height / 112.
-    padding = 14. * scale
-    available_width = bounds.width - 2 * padding
-    rows = []
-    for i, (target, color) in enumerate(((vision, COMMA_COLOR), (radar, RADAR_COLOR))):
-      value = cls._format_target(target, metric=metric, include_slot=False)
-      center_y = bounds.y + bounds.height * (.25 + i * .5)
-      base_size = READOUT_VALUE_SIZE * scale
-      text_width = measure_text_cached(font, value, base_size).x
-      size = base_size * min(1., available_width / max(text_width, 1.))
-      text_size = measure_text_cached(font, value, size)
-      left = bounds.x + padding
-      background = rl.Rectangle(bounds.x, bounds.y + i * bounds.height / 2,
-                                 min(bounds.width, text_size.x + 2 * padding), bounds.height / 2)
-      rows.append((target, value, color, size, text_size, left, center_y, background))
-    # Paint both backgrounds before either text: font bounds can exceed the
-    # nominal row spacing, and a later background must not erase an earlier row.
-    for i, row in enumerate(rows):
-      background = row[-1]
+  def _draw_readout(cls, bounds, vision, radar, *, metric=True, audit=None, comparison=False,
+                    comparison_audit=None, background_audit=None, cells_audit=None, layout=None):
+    layout = layout if layout is not None else cls._readout_layout(bounds, vision, radar, metric=metric, comparison=comparison)
+    if layout['bounds'] is None:
+      if audit is not None:
+        audit.extend((Element(reason=layout['reason']), Element(reason=layout['reason'])))
+      if comparison_audit is not None and comparison:
+        comparison_audit.update(drawn=False, reason=layout['reason'])
+      return
+    cells, scale, font = layout['cells'], layout['scale'], layout['font']
+    padding = 14.*scale
+    # Paint row backgrounds first, only under the actual strings. The trial's
+    # empty speed cell has no background and no invented speed/placeholder.
+    for row in (0, 1):
+      row_cells = [c for c in cells if c[1] == row]
+      left = min(c[6][0] for c in row_cells)-padding
+      right = max(c[6][0]+c[6][2] for c in row_cells)+padding
+      background = rl.Rectangle(left, bounds.y+row*bounds.height/2, right-left, bounds.height/2)
       rl.draw_rectangle_rounded(background, .24, 8, rl.Color(0, 0, 0, 174))
       if background_audit is not None:
-        background_audit.append((i, (background.x, background.y, background.width, background.height)))
-    for target, value, color, size, text_size, left, center_y, _ in rows:
-      rl.draw_text_ex(font, value, rl.Vector2(left, center_y - text_size.y / 2), size, 0, color)
-      if audit is not None:
-        audit.append(Element(True, 'PLACEHOLDER' if target is None else None, value, None,
-                              (left, center_y - text_size.y / 2, text_size.x, text_size.y)))
-    if comparison_bounds is not None and radar is not None:
-      value = candidate_text(radar.distance, metric)
-      if value is None:
-        if comparison_audit is not None:
-          comparison_audit.update(drawn=False, reason='INVALID_DISTANCE')
-        return
-      text_size = measure_text_cached(font, value, READOUT_VALUE_SIZE * scale)
-      if text_size.x > available_width:
-        if comparison_audit is not None:
-          comparison_audit.update(drawn=False, reason='INSUFFICIENT_READOUT_SPACE')
-        return
-      background = rl.Rectangle(comparison_bounds.x, comparison_bounds.y, text_size.x + 2 * padding, comparison_bounds.height)
-      left, top = comparison_bounds.x + padding, comparison_bounds.y + (comparison_bounds.height-text_size.y)/2
-      rl.draw_rectangle_rounded(background, .24, 8, rl.Color(0, 0, 0, 174))
-      rl.draw_text_ex(font, value, rl.Vector2(left, top), READOUT_VALUE_SIZE * scale, 0, SURROUNDING_COLOR)
-      if comparison_audit is not None:
-        comparison_audit.update(drawn=True, reason=None, text=value, distance_unit='m' if metric else 'ft',
-                                color_rgba=(SURROUNDING_COLOR.r, SURROUNDING_COLOR.g, SURROUNDING_COLOR.b, SURROUNDING_COLOR.a),
-                                font_size=READOUT_VALUE_SIZE * scale,
-                                bounds=(left, top, text_size.x, text_size.y),
-                                background_bounds=(background.x, background.y, background.width, background.height))
+        background_audit.append((row, (background.x, background.y, background.width, background.height)))
+    distances = {}
+    for role, row, column, text, color, size, box, reason in cells:
+      position = rl.Vector2(box[0], box[1])
+      box = (position.x, position.y, box[2], box[3])
+      rl.draw_text_ex(font, text, position, size, 0, color)
+      if cells_audit is not None:
+        cells_audit.append({'role': role, 'row': row, 'column': column, 'text': text, 'drawn': True,
+                            'reason': reason, 'bounds': box, 'font_size': size,
+                            'color_rgba': (color.r, color.g, color.b, color.a),
+                            'unit': ('m' if metric else 'ft') if row == 0 else ('m/s' if metric else 'mph')})
+      if row == 0:
+        distances[role] = Element(True, reason, text, None, box)
+        if role == 'trial' and comparison_audit is not None:
+          comparison_audit.update(drawn=reason is None, reason=reason, placeholder_drawn=reason is not None,
+                                  text=text, distance_unit='m' if metric else 'ft',
+                                  color_rgba=(color.r, color.g, color.b, color.a), font_size=size, bounds=box,
+                                  layout_revision=READOUT_LAYOUT_REVISION, row=row, column=column)
+    if audit is not None:
+      audit.extend(distances[role] for role in ('model', 'radar'))

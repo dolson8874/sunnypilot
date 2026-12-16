@@ -58,20 +58,6 @@ def target_is_current(target, now_ns):
   return now_ns <= deadline
 
 
-def model_target(model, time_ns):
-  if not len(model.leadsV3) or not len(model.velocity.x):
-    return None
-  lead = model.leadsV3[0]
-  if not lead.prob >= 0.60 or not (len(lead.x) and len(lead.y) and len(lead.v)):
-    return None
-  distance = lead.x[0] - RADAR_TO_CAMERA
-  lateral = -lead.y[0]
-  speed = lead.v[0] - model.velocity.x[0]
-  if 0 < distance <= MAX_DISTANCE and math.isfinite(lateral) and math.isfinite(speed):
-    return Target(time_ns, distance, lateral, speed)
-  return None
-
-
 def select_radar_target(targets, vision, path_x, path_y, now_ns, *, audit=None, receipts=None, decision=None):
   # Diagnostics describe the existing selector; they do not add an age gate or
   # promote a farther candidate when a nearer observation becomes invalid.

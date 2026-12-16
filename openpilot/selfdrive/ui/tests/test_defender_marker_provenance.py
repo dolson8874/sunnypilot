@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.landrover.marker_diagnostics import (
 )
 from openpilot.selfdrive.ui.onroad import augmented_road_view as road, defender_lead_markers as markers
 from openpilot.selfdrive.ui.onroad.defender_radar import SlotObservation, Target
+from openpilot.selfdrive.ui.landrover.radar_motion import Motion
 from opendbc.car.landrover.radar_interface import ScanResult, SlotReceipt
 from opendbc.car.landrover.values import CAR
 
@@ -42,13 +43,15 @@ def scene(monkeypatch):
     monkeypatch.setattr(rl, name, call)
   target = Target(NOW - 20, 30., 0., -1., slot=4, valid_until_ns=NOW + 400_000_000)
   widget._snapshot = snapshot((target,))
+  widget._motion = Motion(time_ns=NOW, car_ns=NOW, speed=20., curvature_error=.0001, reason=None)
   model = SimpleNamespace(timestampEof=NOW, leadsV3=[SimpleNamespace(prob=.9, x=[30. + RADAR_TO_CAMERA], y=[0.], v=[9.])],
                           velocity=SimpleNamespace(x=[10.]), position=SimpleNamespace(x=[0., 100.], y=[0., 0.]))
 
   class SM(dict):
-    valid = {'modelV2': True}
-    logMonoTime = {'modelV2': NOW - 100}
-  sm = SM(modelV2=model)
+    valid = {'modelV2': True, 'radarState': True}
+    logMonoTime = {'modelV2': NOW - 100, 'radarState': NOW}
+  sm = SM(modelV2=model, radarState=SimpleNamespace(mdMonoTime=NOW-100,
+    leadOne=SimpleNamespace(present=True, dRel=30., yRel=0., vRel=-1., radar=False)))
   renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral, **kwargs: (1000. + lateral * 150., 600. - distance * 2.))
   rect = rl.Rectangle(0., 0., 2160., 1080.)
   return SimpleNamespace(widget=widget, target=target, model=model, sm=sm, renderer=renderer, rect=rect, calls=calls)
@@ -65,8 +68,8 @@ def test_report_is_final_draw_result_with_original_receipts_and_exact_strings(sc
   assert p['version'] == 1 and p['semantics'] == 'draw_calls_not_present'
   assert p['latest']['model_ns'] == NOW and p['latest']['model_event_ns'] == NOW - 100
   assert radar['label'][:3] == [True, None, '04']
-  assert radar['numbers'][:3] == [True, None, '30  -1.0']
-  assert radar['triangle'][0] and model['triangle'][0] and p['latest']['merged']
+  assert radar['numbers'][:3] == [True, None, '30']
+  assert radar['triangle'][0] and model['triangle'][0] and not p['latest']['merged']
   assert radar['target']['slot'] == 4 and radar['target']['distance'] == 30.
   assert radar['source'][1][0] == scene.target.time_ns
   assert p['publications'][radar['source'][0]]['closed_ns'] == NOW
@@ -143,10 +146,10 @@ def test_triangle_success_does_not_imply_label_success(scene, monkeypatch):
 
 
 def test_panel_absence_and_placeholder_are_distinct(scene, monkeypatch):
-  scene.model.leadsV3 = []
+  scene.sm['radarState'].leadOne.present = False
   p = draw(scene)
   model = p['latest']['items'][0]
-  assert model['numbers'][:3] == [True, 'PLACEHOLDER', '—'] and model['target'] is None
+  assert model['numbers'][:3] == [True, 'NO_PROCESSED_LEAD', '-'] and model['target'] is None
   monkeypatch.setattr(scene.widget, '_readout_bounds', lambda *args, **kwargs: None)
   radar = draw(scene)['latest']['items'][1]
   assert radar['triangle'][0] and radar['numbers'][:2] == [False, 'NO_READOUT_SPACE']
@@ -154,7 +157,7 @@ def test_panel_absence_and_placeholder_are_distinct(scene, monkeypatch):
 
 def test_imperial_numbers_log_the_actual_string_and_keep_si(scene):
   radar = draw(scene, metric=False)['latest']['items'][1]
-  assert radar['numbers'][2] == '98  -2.2'
+  assert radar['numbers'][2] == '98'
   assert radar['target']['distance'] == 30. and radar['target']['speed'] == -1.
   assert payload(scene.widget)['latest']['distance_unit'] == 'ft'
 
@@ -268,12 +271,22 @@ def test_actual_outer_gate_records_suppression(condition, reason, monkeypatch):
   sm = SM(carParams=SimpleNamespace(carFingerprint=CAR.LANDROVER_DEFENDER_2023),
           extrinsicsCalibration=SimpleNamespace(calStatus=road.CALIBRATED,rpyCalib=[0,0,0],height=[1.4]),
           selfdriveState=SimpleNamespace(alertSize=log.SelfdriveState.AlertSize.mid if condition == 'alert' else log.SelfdriveState.AlertSize.none))
-  monkeypatch.setattr(road, 'ui_state', SimpleNamespace(sm=sm,started_frame=10,defender_lead_markers=condition!='disabled'))
+  monkeypatch.setattr(road, 'ui_state', SimpleNamespace(sm=sm,started_frame=10,defender_lead_markers=condition!='disabled',
+                                                     defender_surrounding_radar_markers=False,is_metric=True))
+  monkeypatch.setattr(road.gui_app, 'sunnypilot_ui', lambda: False)
   widget = markers.DefenderLeadMarkers()
-  view = SimpleNamespace(_lead_markers=widget,stream_type=None,_lane_preference=SimpleNamespace(is_open=condition=='editor'))
+  view = SimpleNamespace(_lead_markers=widget,stream_type=None,_lane_preference=SimpleNamespace(is_open=condition=='editor'),
+                         _content_rect=None,model_renderer=None)
   monkeypatch.setattr(widget, '_start', lambda: None)
+  draw_call = Mock()
+  monkeypatch.setattr(widget, 'draw', draw_call)
   road.AugmentedRoadView._render_defender_leads(view)
-  assert payload(widget)['latest']['gate'] == reason
+  if condition in ('calibration', 'model'):
+    assert widget.projection_gate_reason == reason and draw_call.called
+    assert widget._render_pending is None  # Selection/numbers continue inside draw.
+  else:
+    assert payload(widget)['latest']['gate'] == reason
+    assert not draw_call.called
   assert widget._thread is None
 
 
@@ -282,11 +295,16 @@ def test_camera_context_is_observed_not_inferred_when_metadata_does_not_match(mo
   class SM(dict):
     valid = {'carParams': True, 'extrinsicsCalibration': False}
     recv_frame = {'carParams': 1}
-  sm = SM(carParams=SimpleNamespace(carFingerprint=CAR.LANDROVER_DEFENDER_2023), extrinsicsCalibration=None)
-  monkeypatch.setattr(road, 'ui_state', SimpleNamespace(sm=sm, started_frame=1, defender_lead_markers=True))
+  sm = SM(carParams=SimpleNamespace(carFingerprint=CAR.LANDROVER_DEFENDER_2023), extrinsicsCalibration=None,
+          selfdriveState=SimpleNamespace(alertSize=log.SelfdriveState.AlertSize.none))
+  monkeypatch.setattr(road, 'ui_state', SimpleNamespace(sm=sm, started_frame=1, defender_lead_markers=True,
+                                                     defender_surrounding_radar_markers=False,is_metric=True))
+  monkeypatch.setattr(road.gui_app, 'sunnypilot_ui', lambda: False)
   widget = markers.DefenderLeadMarkers()
   monkeypatch.setattr(widget, '_start', lambda: None)
-  view = SimpleNamespace(_lead_markers=widget, stream_type=road.NARROW_ROAD_CAM,
+  monkeypatch.setattr(widget, 'draw', Mock())
+  view = SimpleNamespace(_lead_markers=widget, stream_type=road.NARROW_ROAD_CAM,_lane_preference=None,
+                         _content_rect=None,model_renderer=None,
                          _camera_metadata=road.CameraFrameMetadata(clock=lambda: NOW),
                          frame=SimpleNamespace(frame_id=7, idx=0),
                          client=SimpleNamespace(valid=False, frame_id=7 if match else 8, timestamp_sof=900, timestamp_eof=1000,
@@ -397,11 +415,11 @@ def test_receiver_failure_cleanup_does_not_restore_old_live_targets(scene, monke
   assert scene.widget._targets == () and scene.widget._snapshot is None
 
 
-def test_merged_triangle_keeps_raw_radar_projection_separate_from_actual_anchor(scene):
-  scene.model.leadsV3[0].x[0] += 1.
+def test_model_numeric_similarity_does_not_merge_independently_selected_radar(scene):
+  scene.sm['radarState'].leadOne.dRel += 1.
   p = draw(scene)
   radar = p['latest']['items'][1]
   model = p['latest']['items'][0]
-  assert p['latest']['merged']
-  assert radar['triangle'][3] == model['triangle'][3]
-  assert radar['projected_anchor'] != radar['triangle'][3]
+  assert not p['latest']['merged']
+  assert radar['triangle'][3] != model['triangle'][3]
+  assert radar['projected_anchor'] == radar['triangle'][3]

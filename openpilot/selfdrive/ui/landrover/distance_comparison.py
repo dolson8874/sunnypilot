@@ -18,7 +18,7 @@ def candidate_distance(distance):
 
 def candidate_text(distance, metric):
   value = candidate_distance(distance)
-  return f'C{value if metric else value / .3048:.1f}' if value is not None else None
+  return f'{value if metric else value / .3048:.1f}' if value is not None else None
 
 
 def comparison_record(rendered, selection, lifecycles, context):
@@ -31,6 +31,7 @@ def comparison_record(rendered, selection, lifecycles, context):
             'uncorrected_distance_m': None, 'candidate_distance_m': None, 'model_distance_m': None,
             'radar_minus_model_m': None, 'candidate_minus_model_m': None,
             'model_time_ns': None, 'radar_time_ns': None,
+            'green_source': 'radarState.leadOne' if context.get('lead_source_revision') == 2 else 'modelV2.leadsV3[0]',
             'radar_relative_speed_mps': None, 'model_relative_speed_mps': None, 'draw_ns': latest['draw_ns'] if latest else None,
             'decision_ns': latest['decision_ns'] if latest else None, 'source': None,
             'paired': (selection.get('decision') or {}).get('paired') if selection else None,
@@ -43,6 +44,9 @@ def comparison_record(rendered, selection, lifecycles, context):
   radar = items.get('radar', {})
   target = radar.get('target')
   model = items.get('model', {}).get('target')
+  observation = context.get('lead_one') or {}
+  if context.get('lead_source_revision') == 2 and observation.get('distance_m') is not None:
+    model = {'distance': observation['distance_m'], 'speed': observation['relative_speed_mps'], 'time_ns': observation['event_ns']}
   if model:
     result.update(model_distance_m=model['distance'], model_time_ns=model['time_ns'],
                   model_relative_speed_mps=model['speed'])

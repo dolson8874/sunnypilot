@@ -178,18 +178,20 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       'event_log_mono_ns': sm.logMonoTime['modelV2'],
       'draw_model_time_basis': 'timestampEof' if sm['modelV2'].timestampEof else 'Event.logMonoTime fallback',
     } if sm.valid.get('modelV2', False) else None)
+    self._lead_markers.started_frame = ui_state.started_frame
     self._lead_markers.distance_comparison = bool(getattr(ui_state, 'defender_distance_comparison', False))
     self._lead_markers._start()  # Record suppression too, independently of screen recording.
     calibration = sm["extrinsicsCalibration"]
     reason = None
+    self._lead_markers.projection_gate_reason = None
     if (not sm.valid["extrinsicsCalibration"] or calibration.calStatus != CALIBRATED or len(calibration.rpyCalib) != 3
         or (self.stream_type == WIDE_CAM and len(calibration.wideFromDeviceEuler) != 3)
         or sm.recv_frame["extrinsicsCalibration"] < ui_state.started_frame
         or not valid_ground_calibration(calibration, self.stream_type == WIDE_CAM)):
-      reason = 'CALIBRATION_UNAVAILABLE'
+      self._lead_markers.projection_gate_reason = 'CALIBRATION_UNAVAILABLE'
     elif sm.recv_frame["modelV2"] < ui_state.started_frame:
-      reason = 'MODEL_NOT_STARTED'
-    elif sm["selfdriveState"].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full):
+      self._lead_markers.projection_gate_reason = 'MODEL_NOT_STARTED'
+    if sm["selfdriveState"].alertSize in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full):
       reason = 'ALERT_PRIORITY'
     elif self._lane_preference is not None and self._lane_preference.is_open:
       reason = 'LANE_EDITOR'

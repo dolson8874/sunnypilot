@@ -6,16 +6,17 @@ import pytest
 
 from openpilot.selfdrive.ui.landrover.distance_comparison import OFFSET_M, candidate_distance, candidate_text
 from openpilot.selfdrive.ui.landrover.marker_journal import bounded_record
-from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
-from openpilot.selfdrive.ui.tests.test_defender_marker_provenance import scene, snapshot, NOW
+from openpilot.selfdrive.ui.tests.test_defender_marker_provenance import scene as marker_scene, snapshot, NOW
 from openpilot.selfdrive.ui.onroad.defender_radar import Target, SlotLifecycle
+
+scene = marker_scene
 
 
 @pytest.mark.parametrize('raw,expected', [(23.6,18.78),(22.8,17.98),(22.4,17.58),(16.6,11.78),(2.2,-2.62)])
 def test_diagnostic_arithmetic_is_separate_and_preserves_negative_values(raw,expected):
   assert candidate_distance(raw) == pytest.approx(expected)
-  assert candidate_text(raw,True) == f'C{expected:.1f}'
-  assert candidate_text(raw,False) == f'C{expected/.3048:.1f}'
+  assert candidate_text(raw,True) == f'{expected:.1f}'
+  assert candidate_text(raw,False) == f'{expected/.3048:.1f}'
 
 
 @pytest.mark.parametrize('value', [None,0.,-1.,float('nan'),float('inf')])
@@ -29,71 +30,112 @@ def draw(scene, **kwargs):
 
 
 @pytest.mark.parametrize('metric', [True,False])
-def test_numeric_experiment_is_above_existing_rows_with_compact_backgrounds(scene,metric):
+def test_two_rows_put_trial_first_and_preserve_original_values(scene,metric):
   baseline = draw(scene,metric=metric)
-  old = baseline['render']['latest']
-  original = {i['role']:i for i in old['items']}
-  texts = [c.args for c in scene.calls['draw_text_ex'].call_args_list if c.args[1] in {i['numbers'][2] for i in old['items']}]
+  original = {i['role']:i for i in baseline['render']['latest']['items']}
   scene.calls['draw_text_ex'].reset_mock()
   scene.widget.distance_comparison = True
   active = draw(scene,metric=metric)
-  latest = active['render']['latest'];items = {i['role']:i for i in latest['items']}
+  items = {i['role']:i for i in active['render']['latest']['items']}
   for role in ('model','radar'):
-    for field in ('target','source','triangle','label','numbers','projected_anchor','connector','projection'):
+    for field in ('target','source','triangle','projected_anchor','projection'):
       assert items[role][field] == original[role][field]
-  after = [c.args for c in scene.calls['draw_text_ex'].call_args_list]
-  original_values = {c[1] for c in texts}
-  for old_call,new_call in zip(texts,[c for c in after if c[1] in original_values],strict=True):
-    assert (new_call[2].x,new_call[2].y,new_call[3]) == (old_call[2].x,old_call[2].y,old_call[3])
+    assert items[role]['numbers'][2] == original[role]['numbers'][2]
+  cells = active['context']['readout_cells']
+  assert [(c['role'],c['row'],c['column']) for c in cells] == [
+    ('trial',0,0),('model',0,1),('radar',0,2),('model',1,1),('radar',1,2)]
+  calls = [c.args for c in scene.calls['draw_text_ex'].call_args_list]
+  for cell in cells:
+    assert any(c[1] == cell['text'] and c[2].x == cell['bounds'][0] and c[2].y == cell['bounds'][1] for c in calls)
+    assert cell['font_size'] == 56.
+  for role in ('model','radar'):
+    column = [c for c in cells if c['role'] == role]
+    assert column[0]['bounds'][0] == column[1]['bounds'][0]
+    assert column[0]['bounds'][1]+column[0]['bounds'][3] <= column[1]['bounds'][1]
+    assert column[1]['unit'] == ('m/s' if metric else 'mph')
   display = active['distance_candidate_comparison']['display']
   assert display['drawn'] and display['text'] == candidate_text(scene.target.distance,metric)
-  first_top = items['model']['numbers'][4][1]
-  assert display['bounds'][1]+display['bounds'][3] <= first_top
+  assert not display['text'].startswith('C') and (display['row'],display['column']) == (0,0)
+  assert display['bounds'][0] < items['model']['numbers'][4][0] < items['radar']['numbers'][4][0]
   assert display['distance_unit'] == ('m' if metric else 'ft')
-  # Both original rows retain their reserved area but paint only actual text.
   for row,background in active['context']['readout_backgrounds']:
-    item = items[('model','radar')[row]]
-    text_bounds = item['numbers'][4]
-    assert background[2] == pytest.approx(text_bounds[2]+28.)
-    assert background[2] < scene.widget._readout_bounds(scene.rect).width
+    row_cells = [c for c in cells if c['row'] == row]
+    assert background[0] == pytest.approx(min(c['bounds'][0] for c in row_cells)-14.)
+    assert background[0]+background[2] == pytest.approx(max(c['bounds'][0]+c['bounds'][2] for c in row_cells)+14.)
   comparison = active['distance_candidate_comparison']
   assert comparison['uncorrected_distance_m'] == scene.target.distance
   assert comparison['candidate_distance_m'] == pytest.approx(scene.target.distance-OFFSET_M)
   assert comparison['candidate_minus_model_m'] == pytest.approx(-OFFSET_M)
-  assert comparison['model_distance_m'] == old['items'][0]['target']['distance']
   assert comparison['same_physical_vehicle'] is None and comparison['time_extrapolation']=='none'
   assert active['lead_distance_comparison'] == baseline['lead_distance_comparison']
   assert comparison['source']['member2_member3_completed_closed_ns'][0] == scene.target.time_ns
   assert scene.widget._markers[1] is scene.target
 
 
-def test_comparison_row_does_not_move_existing_panel_and_is_hidden_if_no_space(scene,monkeypatch):
-  existing = scene.widget._readout_bounds(scene.rect)
-  extra = scene.widget._comparison_bounds(scene.rect,existing)
-  assert extra.y+extra.height <= existing.y-4.
+def test_option_off_has_two_columns_and_no_hidden_trial_speed(scene):
+  base = draw(scene)
+  assert [(c['role'],c['row'],c['column']) for c in base['context']['readout_cells']] == [
+    ('model',0,0),('radar',0,1),('model',1,0),('radar',1,1)]
   scene.widget.distance_comparison = True
-  monkeypatch.setattr(scene.widget,'_comparison_bounds',lambda *args:None)
-  record = draw(scene)
-  c = record['distance_candidate_comparison']
-  assert c['state']=='AVAILABLE' and not c['display']['drawn']
-  assert c['display']['reason']=='NO_COMPARISON_ROW_SPACE'
-  assert c['candidate_distance_m'] == pytest.approx(scene.target.distance-OFFSET_M)
-  assert scene.widget._comparison_bounds(scene.rect,None) is None
+  active = draw(scene)
+  cells = active['context']['readout_cells']
+  assert not any(c['role']=='trial' and c['row']==1 for c in cells)
+  bgs = active['context']['readout_backgrounds']
+  assert len(bgs) == 2 and bgs[1][1][0] > bgs[0][1][0]
+  assert active['readout_layout_revision'] == active['context']['readout_layout_revision'] == 1
+  assert active['context']['readout_cells_draw_sequence'] == active['render']['latest']['draw_sequence']
+  assert active['context']['readout_cells_draw_ns'] == active['render']['latest']['draw_ns']
 
 
-def test_candidate_width_failure_hides_only_the_trial_value(scene):
-  base = rl.Rectangle(100.,400.,80.,112.)
-  extra = rl.Rectangle(100.,344.,80.,56.)
-  audit = {};original=[]
+@pytest.mark.parametrize('metric', [True,False])
+@pytest.mark.parametrize('raw,speed', [(2.2,-102.4),(60.,102.3),(99.9,-8.4)])
+def test_large_negative_and_imperial_cells_stay_legible_aligned_and_inside_panel(scene,metric,raw,speed):
+  model=scene.target._replace(distance=99.9,speed=-102.4,slot=None)
+  radar=scene.target._replace(distance=raw,speed=speed)
+  bounds=scene.widget._readout_bounds(scene.rect)
+  cells=[];original=[];trial={};background=[]
+  scene.widget._draw_readout(bounds,model,radar,metric=metric,comparison=True,audit=original,
+                            cells_audit=cells,comparison_audit=trial,background_audit=background)
+  assert len(cells)==5 and all(c['font_size']>=40. for c in cells)
+  for cell in cells:
+    x,y,w,h=cell['bounds']
+    assert bounds.x<=x and x+w<=bounds.x+bounds.width
+    assert bounds.y<=y and y+h<=bounds.y+bounds.height
+  for row in (0,1):
+    c=[c for c in cells if c['row']==row]
+    assert all(a['bounds'][0]+a['bounds'][2] < b['bounds'][0] for a,b in zip(c,c[1:]))
+  assert trial['text']==candidate_text(raw,metric)
+  assert not trial['text'].startswith('C')
+  assert original[0].text in [c['text'] for c in cells if c['role']=='model' and c['row']==0]
+
+
+def test_missing_radar_uses_explicit_trial_placeholder_without_invented_speed(scene):
+  scene.widget.distance_comparison=True
+  scene.widget._snapshot=snapshot(())
+  record=draw(scene)
+  cells=record['context']['readout_cells']
+  trial=next(c for c in cells if c['role']=='trial')
+  display=record['distance_candidate_comparison']['display']
+  assert trial['text']=='-' and trial['reason']=='NO_RADAR_CANDIDATE'
+  assert not any(c['role']=='trial' and c['row']==1 for c in cells)
+  assert display['placeholder_drawn'] and not display['drawn']
+  assert record['distance_candidate_comparison']['candidate_distance_m'] is None
+
+
+def test_insufficient_width_hides_numeric_panel_without_changing_targets(scene):
+  base = rl.Rectangle(100.,400.,80.,128.)
+  audit = {};original=[];cells=[]
+  target = tuple(scene.target)
   scene.widget._draw_readout(base,scene.target,scene.target,audit=original,
-                            comparison_bounds=extra,comparison_audit=audit)
-  assert len(original)==2 and all(i.drawn for i in original)
-  assert not audit['drawn'] and audit['reason']=='INSUFFICIENT_READOUT_SPACE'
+                            comparison=True,comparison_audit=audit,cells_audit=cells)
+  assert len(original)==2 and not any(i.drawn for i in original)
+  assert not audit['drawn'] and audit['reason']=='INSUFFICIENT_READOUT_SPACE' and not cells
+  assert tuple(scene.target) == target
 
 
 def test_missing_model_and_missing_radar_are_independent(scene):
   scene.widget.distance_comparison = True
-  scene.model.leadsV3 = []
+  scene.sm['radarState'].leadOne.present = False
   c = draw(scene)['distance_candidate_comparison']
   assert c['model_distance_m'] is None and c['candidate_distance_m'] is not None
   scene.widget._snapshot = snapshot(())
@@ -139,10 +181,10 @@ def test_expired_and_40_slot_placeholder_cases_do_not_manufacture_candidate(scen
   assert draw(scene)['distance_candidate_comparison']['candidate_distance_m'] is None
   install_all_slots(scene)
   scene.model.position.x=[0.,1.843]
-  scene.model.leadsV3=[]
+  scene.sm['radarState'].leadOne.present=False
   r=draw(scene,all_slots=True)
   assert len(r['render']['latest']['slots'])==40 and len(r['render']['latest']['items'])<=41
-  assert r['distance_candidate_comparison']['state']=='NO_RADAR_CANDIDATE'
+  assert r['distance_candidate_comparison']['state']=='AVAILABLE'  # Short model path cannot suppress motion selection.
   assert len(json.dumps(r,allow_nan=False).encode())<=131072
 
 
@@ -161,7 +203,9 @@ def test_experiment_header_and_gzip_roundtrip_keep_revision_and_scalar_separate(
 
 
 # Exercise the existing real parameter/menu path; no vehicle or developer menu.
-from openpilot.selfdrive.ui.landrover.tests.test_settings import panel
+from openpilot.selfdrive.ui.landrover.tests.test_settings import panel as settings_panel
+
+panel = settings_panel
 
 
 def test_menu_option_defaults_off_is_defender_only_and_preserves_other_preferences(panel):
@@ -181,7 +225,7 @@ def test_menu_option_defaults_off_is_defender_only_and_preserves_other_preferenc
   assert not state.params.get_bool('DefenderDistanceComparison')
 
 
-def test_extra_row_protects_its_space_without_moving_marker_anchors(scene):
+def test_two_row_panel_protects_labels_without_moving_marker_anchors(scene):
   from openpilot.selfdrive.ui.onroad.defender_radar import SlotObservation
   other=Target(NOW-20,50.,-6.,0.,True,8,NOW+200_000_000)
   observations=tuple(SlotObservation(t.slot,'occupied',None,t,None) for t in (scene.target,other))
@@ -192,8 +236,11 @@ def test_extra_row_protects_its_space_without_moving_marker_anchors(scene):
   a=next(i for i in off['render']['latest']['items'] if i['role']=='surrounding')
   b=next(i for i in on['render']['latest']['items'] if i['role']=='surrounding')
   assert a['projected_anchor']==b['projected_anchor'] and a['target']==b['target']
-  assert a['label'][0] and not b['label'][0]
-  assert b['label'][1] in ('LABEL_COLLISION','NO_LABEL_PLACEMENT')
+  if b['label'][0]:
+    assert all(not rl.check_collision_recs(rl.Rectangle(*b['label'][4]),rl.Rectangle(*box))
+               for _,box in on['context']['readout_backgrounds'])
+  else:
+    assert b['label'][1] in ('LABEL_COLLISION','NO_LABEL_PLACEMENT')
 
 
 def test_mode_visibility_transitions_use_existing_10Hz_cap_not_value_changes(tmp_path):

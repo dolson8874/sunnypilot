@@ -20,10 +20,12 @@ import uuid
 
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.landrover.marker_diagnostics import render_payload
+from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, render_payload
 from openpilot.selfdrive.ui.landrover.camera_metadata import CAMERA_METADATA_REVISION
 from openpilot.selfdrive.ui.landrover.marker_projection import GROUND_PROJECTION_REVISION
 from openpilot.selfdrive.ui.landrover.distance_comparison import comparison_record, experiment_metadata
+from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_SELECTION_REVISION
+from openpilot.selfdrive.ui.landrover.marker_diagnostics import LEAD_SOURCE_REVISION
 
 
 DIRECTORY = Path('/data/media/0/ui_marker_logs')
@@ -70,7 +72,8 @@ def source_metadata():
   root = Path(BASEDIR)
   name = DBC[CAR.LANDROVER_DEFENDER_2023][Bus.radar]
   dbc = Path(DBC_PATH) / f'{name}.dbc'
-  files = ('openpilot/selfdrive/ui/onroad/defender_lead_markers.py',
+  files = ('openpilot/selfdrive/ui/landrover/lead_distance.py',
+           'openpilot/selfdrive/ui/onroad/defender_lead_markers.py',
            'openpilot/selfdrive/ui/onroad/augmented_road_view.py',
            'openpilot/selfdrive/ui/onroad/defender_radar.py',
            'openpilot/selfdrive/ui/landrover/marker_diagnostics.py',
@@ -80,6 +83,7 @@ def source_metadata():
            'openpilot/selfdrive/ui/onroad/model_renderer.py',
            'openpilot/selfdrive/ui/landrover/marker_projection.py',
            'openpilot/selfdrive/ui/landrover/distance_comparison.py',
+           'openpilot/selfdrive/ui/landrover/radar_motion.py',
            'openpilot/selfdrive/ui/landrover/settings.py',
            'openpilot/selfdrive/ui/ui_state.py',
            'openpilot/common/params_keys.h')
@@ -96,6 +100,7 @@ def source_metadata():
     boot_id = None
   return {'app_commit': head(root), 'opendbc_commit': head(dbc.parent), 'dbc_name': name, 'radar_bus': RADAR_BUS, 'boot_id': boot_id,
           'existing_model_distance_offset_m': -RADAR_TO_CAMERA,
+          'green_display_source': 'radarState.leadOne', 'green_numeric_distance_transform': 'none',
           'dbc_sha256': fingerprint(dbc), 'runtime_file_sha256': {name: fingerprint(root / name) for name in files},
           'commit_semantics': 'checkout HEAD; runtime file hashes identify local changes; not a clean-tree assertion'}
 
@@ -106,6 +111,11 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
   rendered = render_payload(snapshot, instance, after_sequence, after_draw, byte_limit=65536)
   latest = rendered.get('latest')
   leads = {item['role']: item['target'] for item in latest.get('items', []) if item.get('target') and item['role'] in ('model', 'radar')} if latest else {}
+  observation = context.get('lead_one') or {}
+  if context.get('lead_source_revision') == LEAD_SOURCE_REVISION and observation.get('distance_m') is not None:
+    leads['model'] = {'distance': observation['distance_m'], 'time_ns': observation['event_ns']}
+  lead_source = ('radarState.leadOne' if context.get('lead_source_revision') == LEAD_SOURCE_REVISION else 'modelV2.leadsV3[0]')
+  rendered['lead_source_revision'] = context.get('lead_source_revision', 1)
   residual = None
   if len(leads) == 2:
     model, radar = leads['model'], leads['radar']
@@ -113,7 +123,8 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
                 'model_minus_radar_m': model['distance'] - radar['distance'],
                 'model_ns': model['time_ns'], 'radar_receipt_ns': radar['time_ns'],
                 'time_difference_ms': (model['time_ns'] - radar['time_ns']) / 1e6,
-                'same_physical_vehicle': None, 'additional_distance_correction_m': 0}
+                'same_physical_vehicle': None, 'additional_distance_correction_m': 0,
+                'green_source': lead_source, 'model_fields_semantics': 'refer to green_source; field names retained for compatibility'}
   # Selection audit is independently sampled; explicitly retain its timestamp.
   audit = selection.get('sample') if selection else None
   record = {'kind': 'sample', 'clock': 'CLOCK_MONOTONIC', 'render': rendered, 'context': context,
@@ -121,7 +132,9 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
               audit['audit_ns'] == selection['decision'].get('decision_ns')),
             'source_lifecycles': lifecycles, 'lead_distance_comparison': residual,
             'semantics': 'computed_candidates_and_draw_calls_not_final_screen_present',
-            'role_semantics': 'radar=path-selected candidate, not verified OEM ACC target; slot is not a vehicle ID'}
+            'motion_selection_revision': MOTION_SELECTION_REVISION,
+            'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': context.get('lead_source_revision', 1),
+            'role_semantics': f'model={lead_source} display (legacy role name); radar=vehicle-motion corridor candidate, not verified OEM ACC target; slot is not a vehicle ID'}
   record['draw_ns'] = latest['draw_ns'] if latest else None
   record['selection_audit_age_ms'] = ((record['draw_ns'] - audit['audit_ns']) / 1e6
                                      if audit and record['draw_ns'] is not None else None)
@@ -266,6 +279,8 @@ class MarkerJournal:
     self._file.write(json.dumps({'kind': 'header', 'schema_version': 1, 'route': route, 'session': self.session,
                                 'camera_metadata_revision': CAMERA_METADATA_REVISION,
                                 'ground_projection_revision': GROUND_PROJECTION_REVISION,
+                                'motion_selection_revision': MOTION_SELECTION_REVISION,
+                                'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': LEAD_SOURCE_REVISION,
                                 'distance_candidate_experiment': experiment_metadata(),
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,
                                 'unknown_value': None, 'route_association': 'CurrentRoute observation; cross-check rlog times',

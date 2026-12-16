@@ -9,7 +9,9 @@ from openpilot.selfdrive.ui.landrover.marker_diagnostics import render_payload
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.defender_radar import Target, select_radar_target
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
-from openpilot.selfdrive.ui.tests.test_defender_marker_provenance import scene, snapshot, NOW
+from openpilot.selfdrive.ui.tests.test_defender_marker_provenance import scene as marker_scene, snapshot, NOW
+
+scene = marker_scene
 
 
 def surface(*, end=1.843, probabilities=(.9,)*4, stds=(.2,)*4, bend=0., bank=0.):
@@ -104,6 +106,7 @@ def detailed(widget):
 
 def test_stationary_start_stop_and_slot_retirement_preserve_general_display(scene, monkeypatch):
   from openpilot.selfdrive.ui.onroad.defender_radar import SlotObservation
+  from openpilot.selfdrive.ui.landrover.radar_motion import Motion
   clock = [NOW]
   monkeypatch.setattr(markers.time,'monotonic_ns',lambda: clock[0])
   for i,end in enumerate((1.843,100.,1.843)):
@@ -111,20 +114,20 @@ def test_stationary_start_stop_and_slot_retirement_preserve_general_display(scen
     scene.model.timestampEof = clock[0]
     scene.model.position.x = [0.,end]
     scene.model.position.y = [0.,0.]
-    scene.model.leadsV3 = []
+    scene.sm['radarState'].leadOne.present = False
     target = Target(clock[0]-20,8.,0.,0.,True,22,clock[0]+200_000_000)
     obs = SlotObservation(22,'occupied',None,target,None)
     scene.widget._snapshot = snapshot((target,),stamp=clock[0],observations=(obs,))
+    scene.widget._motion = Motion(time_ns=clock[0],car_ns=clock[0],standstill=True,
+                                  curvature_error=.0001,reason=None,moving_ns=NOW)
     scene.widget.draw(scene.rect,renderer_for(surface(end=end)),scene.sm,all_slots=True)
     p = detailed(scene.widget)
-    if end < 8.:
-      assert scene.widget._markers[1] is None
-      item = next(i for i in p['latest']['items'] if i['role']=='surrounding')
-      assert item['label'][0] and item['projection']['source'] == 'lane_ground'
-      assert item['target']['time_ns'] == target.time_ns
-    else:
-      assert scene.widget._markers[1].slot == 22
-      assert not any(i['role']=='surrounding' for i in p['latest']['items'])
+    assert scene.widget._markers[1].slot == 22
+    assert not any(i['role']=='surrounding' for i in p['latest']['items'])
+    item = next(i for i in p['latest']['items'] if i['role']=='radar')
+    assert item['triangle'][0]
+    assert item['projection']['source'] == ('lane_ground' if end < 8. else 'motion_path_ground')
+    assert item['target']['time_ns'] == target.time_ns
   # Empty publication removes it immediately; reusing the number starts at the
   # new receipt/value, without a cached old label or a new lead promotion.
   scene.widget._snapshot = snapshot((),stamp=clock[0],observations=(SlotObservation(22,'vacant','VACANT',None,None),))
@@ -165,15 +168,16 @@ def test_new_model_rebuilds_surface_and_keeps_the_old_snapshot_immutable():
 
 def test_projection_diagnostics_are_separate_from_selection_exclusion(scene):
   scene.model.position.x = [0.,1.843]
-  scene.model.leadsV3 = []
+  scene.sm['radarState'].leadOne.present = False
   target = scene.target._replace(distance=8.)
   from openpilot.selfdrive.ui.onroad.defender_radar import SlotObservation
   scene.widget._snapshot = snapshot((target,),observations=(SlotObservation(target.slot,'occupied',None,target,None),))
   scene.widget.draw(scene.rect,renderer_for(surface(probabilities=(.1,)*4)),scene.sm,all_slots=True)
   decision = scene.widget._diagnostics.snapshot()
-  assert decision['sample']['candidates'][0]['reason'] == 'OUTSIDE_PATH_RANGE'
-  item = next(i for i in detailed(scene.widget)['latest']['items'] if i['role']=='surrounding')
-  assert item['projection']['reason'] == 'NO_CONFIDENT_GROUND_SUPPORT' and not item['label'][0]
+  assert decision['sample']['candidates'][0]['reason'] == 'ELIGIBLE'
+  item = next(i for i in detailed(scene.widget)['latest']['items'] if i['role']=='radar')
+  assert item['projection']['reason'] == 'NO_CONFIDENT_GROUND_SUPPORT' and not item['triangle'][0]
+  assert item['numbers'][0]  # Numeric observation does not require terrain projection.
 
 
 def test_real_projection_details_fit_the_existing_40_slot_journal_budget(scene):
@@ -182,7 +186,7 @@ def test_real_projection_details_fit_the_existing_40_slot_journal_budget(scene):
   from openpilot.selfdrive.ui.landrover.marker_journal import bounded_record
   install_all_slots(scene)
   scene.model.position.x = [0.,1.843]
-  scene.model.leadsV3 = []
+  scene.sm['radarState'].leadOne.present = False
   scene.widget.draw(scene.rect,renderer_for(surface()),scene.sm,all_slots=True)
   pending = scene.widget._journal_pending
   record = bounded_record(pending)
