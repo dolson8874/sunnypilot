@@ -250,3 +250,50 @@ def test_real_uem_off_needs_lca_action_and_never_uses_acc_edges(coupled):
   update(80_001, 0x1FB, 1, hud(2, 0xC0, 6), 55.)
   _, engine, command = update(90_001, 0x1FB, 1, hud(3, 0x30, 3), 55.)
   assert not engine.active and not command.latActive
+
+
+@pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
+@pytest.mark.parametrize('speed', (40., 55.))
+def test_first_set_after_mode0_off_gray_respects_uem_speed_and_button(coupled, speed):
+  update, _, safety = coupled
+  cs, engine, command = update(1, 0x1FB, 1, hud(0, 0xC0, 0), speed)
+  update(5_001, 0x24, 0, bytes(8), speed)
+  assert not cs.cruiseState.enabled and not engine.enabled and not command.latActive
+  assert not safety.get_controls_allowed_lateral()
+
+  cs, engine, command = update(50_001, 0x1FB, 1, hud(1, 0x30, 3), speed)
+  assert cs.cruiseState.enabled and not cs.blockPcmEnable
+  uem = engine.landrover.uem
+  assert engine.enabled == uem
+  assert bool(safety.get_controls_allowed_lateral()) == uem
+  assert command.latActive == (uem and speed > 50.)
+
+  # The OEM bit was OFF throughout the first SET. A new button action still
+  # toggles steering independently of ACC and honors the same speed limit.
+  _, engine, command = update(60_001, 0x24, 0, ON, speed)
+  assert engine.enabled == (not uem)
+  assert bool(safety.get_controls_allowed_lateral()) == (not uem)
+  assert command.latActive == (not uem and speed > 50.)
+
+
+@pytest.mark.parametrize('coupled', (0, 1, 2), indirect=True)
+def test_mode0_off_gray_does_not_turn_startup_or_recovery_on_into_requests(coupled):
+  update, _, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0x30, 3), 55.)
+  update(5_001, 0x24, 0, bytes(8), 55.)
+  _, engine, _ = update(50_001, 0x1FB, 1, hud(1, 0x30, 3), 55.)
+  assert not engine.enabled and not safety.get_controls_allowed_lateral()
+
+  update(60_001, 0x1FB, 1, hud(2, 0xC0, 0), 55.)
+  _, engine, command = update(100_001, 0x1FB, 1, hud(3, 0x30, 3), 55.)
+  assert engine.enabled and command.latActive
+  _, engine, _ = update(110_001, 0x1FB, 1, bytes(8), 55.)
+  assert not engine.enabled and not safety.get_controls_allowed_lateral()
+
+  update(120_001, 0x1FB, 1, hud(4, 0x30, 3), 55.)
+  update(130_001, 0x24, 0, bytes(8), 55.)
+  _, engine, _ = update(150_001, 0x1FB, 1, hud(5, 0x30, 3), 55.)
+  assert not engine.enabled and not safety.get_controls_allowed_lateral()
+  update(160_001, 0x1FB, 1, hud(6, 0xC0, 0), 55.)
+  _, engine, command = update(170_001, 0x1FB, 1, hud(7, 0x30, 3), 55.)
+  assert engine.enabled and command.latActive
