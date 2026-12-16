@@ -287,13 +287,17 @@ def test_camera_context_is_observed_not_inferred_when_metadata_does_not_match(mo
   widget = markers.DefenderLeadMarkers()
   monkeypatch.setattr(widget, '_start', lambda: None)
   view = SimpleNamespace(_lead_markers=widget, stream_type=road.NARROW_ROAD_CAM,
-                         frame=SimpleNamespace(frame_id=7),
-                         client=SimpleNamespace(valid=True, frame_id=7 if match else 8, timestamp_sof=900, timestamp_eof=1000))
+                         _camera_metadata=road.CameraFrameMetadata(clock=lambda: NOW),
+                         frame=SimpleNamespace(frame_id=7, idx=0),
+                         client=SimpleNamespace(valid=False, frame_id=7 if match else 8, timestamp_sof=900, timestamp_eof=1000,
+                                                is_connected=lambda: True))
+  for event in ('received', 'draw_begin', 'draw_end'):
+    view._camera_metadata.observe(event, view.frame, view.client, view.stream_type)
   road.AugmentedRoadView._render_defender_leads(view)
   assert widget.camera_context['stream'] == 'narrowRoad'
   assert widget.camera_context['frame_id'] == (7 if match else None)
   assert widget.camera_context['timestamp_eof_ns'] == (1000 if match else None)
-  assert widget.camera_context['unknown_reason'] == (None if match else 'NO_MATCHING_BUFFER_METADATA')
+  assert widget.camera_context['unknown_reason'] == (None if match else 'RECEIVE_ID_MISMATCH')
 
 
 def test_retained_transition_has_its_own_value_and_receipt_not_latest(scene):

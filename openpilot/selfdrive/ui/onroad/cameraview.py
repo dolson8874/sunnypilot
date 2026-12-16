@@ -113,6 +113,7 @@ class CameraView(Widget):
       # Prevent old frames from showing when going onroad. Qt has a separate thread
       # which drains the VisionIpcClient SubSocket for us. Re-connecting is not enough
       # and only clears internal buffers, not the message queue.
+      self._observe_camera_frame('ONROAD_RECONNECT')
       self.frame = None
       self.available_streams.clear()
       if self.client:
@@ -144,6 +145,7 @@ class CameraView(Widget):
     return self._stream_type
 
   def close(self) -> None:
+    self._observe_camera_frame('CLOSED')
     self._clear_textures()
 
     # Clean up EGL texture
@@ -181,6 +183,7 @@ class CameraView(Widget):
     ])
 
   def _render(self, rect: rl.Rectangle):
+    self._observe_camera_frame('render')
     if self._switching:
       self._handle_switch()
 
@@ -193,9 +196,11 @@ class CameraView(Widget):
     if buffer:
       self._texture_needs_update = True
       self.frame = buffer
+      self._observe_camera_frame('received', buffer, self.client, self._stream_type)
     elif not self.client.is_connected():
       # ensure we clear the displayed frame when the connection is lost
       self.frame = None
+      self._observe_camera_frame('DISCONNECTED')
 
     if not self.frame:
       self._draw_placeholder(rect)
@@ -230,6 +235,10 @@ class CameraView(Widget):
     if self._placeholder_color:
       rl.draw_rectangle_rec(rect, self._placeholder_color)
 
+  def _observe_camera_frame(self, event, frame=None, client=None, stream=None):
+    """Optional metadata observer; it must not alter rendering or retain buffers."""
+    pass
+
   def _render_egl(self, src_rect: rl.Rectangle, dst_rect: rl.Rectangle) -> None:
     """Render using EGL for direct buffer access"""
     if self.frame is None or self.egl_texture is None:
@@ -255,7 +264,9 @@ class CameraView(Widget):
 
     # Render with shader
     rl.begin_shader_mode(self.shader)
+    self._observe_camera_frame('draw_begin', self.frame, self.client, self._stream_type)
     rl.draw_texture_pro(self.egl_texture, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    self._observe_camera_frame('draw_end', self.frame, self.client, self._stream_type)
     rl.end_shader_mode()
 
   def _render_textures(self, src_rect: rl.Rectangle, dst_rect: rl.Rectangle) -> None:
@@ -275,11 +286,14 @@ class CameraView(Widget):
     # Render with shader
     rl.begin_shader_mode(self.shader)
     rl.set_shader_value_texture(self.shader, self._texture1_loc, self.texture_uv)
+    self._observe_camera_frame('draw_begin', self.frame, self.client, self._stream_type)
     rl.draw_texture_pro(self.texture_y, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    self._observe_camera_frame('draw_end', self.frame, self.client, self._stream_type)
     rl.end_shader_mode()
 
   def _ensure_connection(self) -> bool:
     if not self.client.is_connected():
+      self._observe_camera_frame('DISCONNECTED')
       self.frame = None
       self.available_streams.clear()
 
@@ -314,6 +328,7 @@ class CameraView(Widget):
     target_frame = self._target_client.recv(timeout_ms=0)
     if target_frame:
       self.frame = target_frame  # Update current frame to target frame
+      self._observe_camera_frame('received', target_frame, self._target_client, self._target_stream_type)
       self._complete_switch()
 
   def _complete_switch(self) -> None:

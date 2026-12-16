@@ -6,6 +6,7 @@ from opendbc.car.landrover.values import CAR
 from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMarkers
 from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
 from openpilot.selfdrive.ui.landrover.fpga_notice import OnroadFpgaNotice
+from openpilot.selfdrive.ui.landrover.camera_metadata import CameraFrameMetadata
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
@@ -62,6 +63,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     self.model_renderer = ModelRenderer()
     self._lead_markers = DefenderLeadMarkers() if HARDWARE.get_device_type() == "tici" else None
+    self._camera_metadata = CameraFrameMetadata() if self._lead_markers is not None else None
+    self._camera_metadata_enabled = False
     self._gear_readout = DefenderGearReadout() if HARDWARE.get_device_type() == "tici" else None
     self._fpga_notice = OnroadFpgaNotice()
     self._hud_renderer = HudRenderer()
@@ -73,11 +76,21 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
     if not ui_state.started:
+      self._camera_metadata_enabled = False
+      if self._camera_metadata is not None:
+        self._camera_metadata.reset('STOPPED')
       if self._lead_markers is not None:
         self._lead_markers.stop()
       if self._gear_readout is not None:
         self._gear_readout.stop()
       return
+
+    sm = ui_state.sm
+    self._camera_metadata_enabled = bool(self._camera_metadata is not None and ui_state.defender_lead_markers
+                                        and sm.valid['carParams'] and sm.recv_frame['carParams'] >= ui_state.started_frame
+                                        and sm['carParams'].carFingerprint == CAR.LANDROVER_DEFENDER_2023)
+    if self._camera_metadata is not None and not self._camera_metadata_enabled:
+      self._camera_metadata.reset('INACTIVE')
 
     self._switch_stream_if_needed(ui_state.sm)
 
@@ -131,6 +144,12 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # Draw colored border based on driving state
     self._draw_border(rect)
 
+  def _observe_camera_frame(self, event, frame=None, client=None, stream=None):
+    metadata = getattr(self, '_camera_metadata', None)
+    if metadata is not None and (getattr(self, '_camera_metadata_enabled', False) or
+                                 event in ('DISCONNECTED', 'ONROAD_RECONNECT', 'CLOSED')):
+      metadata.observe(event, frame, client, stream)
+
   def _render_defender_leads(self):
     if self._lead_markers is None:
       return
@@ -140,20 +159,14 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
         or cp.carFingerprint != CAR.LANDROVER_DEFENDER_2023):
       reason = ('OPTION_OFF' if not ui_state.defender_lead_markers else 'INVALID_CAR_PARAMS' if not sm.valid['carParams']
                 else 'OLD_CAR_PARAMS' if sm.recv_frame['carParams'] < ui_state.started_frame else 'UNSUPPORTED_VEHICLE')
+      metadata = getattr(self, '_camera_metadata', None)
+      if metadata is not None:
+        metadata.reset(reason)
       self._lead_markers.stop(reason)
       return
-    frame = getattr(self, 'frame', None)
-    client = getattr(self, 'client', None)
-    matched = frame is not None and client is not None and client.valid and frame.frame_id == client.frame_id
-    self._lead_markers.camera_context = {
-      'stream': 'narrowRoad' if self.stream_type == NARROW_ROAD_CAM else 'wideRoad' if self.stream_type == WIDE_CAM else None,
-      'stream_id': int(self.stream_type) if self.stream_type is not None else None,
-      'frame_id': int(frame.frame_id) if matched else None,
-      'timestamp_sof_ns': (int(client.timestamp_sof) or None) if matched else None,
-      'timestamp_eof_ns': (int(client.timestamp_eof) or None) if matched else None,
-      'unknown_reason': None if matched else 'NO_MATCHING_BUFFER_METADATA',
-      'semantics': 'camera-buffer metadata after camera draw; not a presentation acknowledgement',
-    }
+    metadata = getattr(self, '_camera_metadata', None)
+    self._lead_markers.camera_context = (metadata.context(getattr(self, 'frame', None), getattr(self, 'client', None), self.stream_type)
+                                         if metadata is not None else None)
     content = getattr(self, '_content_rect', None)
     self._lead_markers.viewport_context = {
       'rect': (content.x, content.y, content.width, content.height) if content is not None else None,
