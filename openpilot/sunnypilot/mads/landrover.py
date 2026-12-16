@@ -122,6 +122,12 @@ class LandroverMadsPolicy:
       events_sp.add(EventNameSP.manualSteeringRequired)
     return True
 
+  def filter_lateral_advice(self, mads_enabled, events):
+    # Stock ACC can keep the shared WARNING category active after the driver
+    # switches MADS off. Retain the speed limit; suppress only irrelevant advice.
+    if self.acc_linked and not mads_enabled:
+      events.remove(EventName.belowSteerSpeed)
+
   def enforce_acc_startup(self, cs, mads_enabled, events, events_sp) -> None:
     if not self.rr2017:
       return
