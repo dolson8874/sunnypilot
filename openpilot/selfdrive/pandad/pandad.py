@@ -5,6 +5,7 @@ import usb1
 import time
 import signal
 import subprocess
+from typing import TYPE_CHECKING
 
 from panda import Panda, PandaDFU, PandaProtocolMismatch, McuType, FW_PATH
 from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
@@ -15,9 +16,13 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.pandad.rivian_long_flasher import flash_rivian_long
 
+if TYPE_CHECKING:
+  from openpilot.selfdrive.pandad.tici_usb_panda_probe import ExternalRedPanda
+
 
 # The internal C3 Panda is behind the SOM USB hub.
 TICI_DOS_USB_PORT = (1, (1, 2))
+TICI_RED_PANDA_UPDATE_WINDOW = 300
 
 
 def get_expected_signature(mcu_type: McuType = McuType.H7) -> bytes:
@@ -99,6 +104,35 @@ def tici_uses_external_red_panda(params: Params) -> bool:
   return isinstance(bundle, dict) and bundle.get("platform") == HYUNDAI_CAR.KIA_CARNIVAL_4TH_GEN
 
 
+def tici_red_panda_update_permitted(params: Params) -> bool:
+  deadline = params.get("TiciRedPandaUpdateUntil")
+  now = time.monotonic()
+  return (isinstance(deadline, int) and now < deadline <= now + TICI_RED_PANDA_UPDATE_WINDOW and
+          params.get_bool("IsOffroad") and not params.get_bool("IsEngaged"))
+
+
+def flash_tici_red_panda(board: "ExternalRedPanda") -> None:
+  from openpilot.selfdrive.pandad.tici_usb_panda_probe import UPDATABLE_STATUSES
+
+  if board.usb_port == TICI_DOS_USB_PORT or board.status not in UPDATABLE_STATUSES:
+    raise PandaProtocolMismatch("Invalid external H7 update target")
+
+  image = os.path.join(FW_PATH, McuType.H7.config.app_fn)
+  expected_signature = get_expected_signature(McuType.H7)
+  if len(expected_signature) != 128:
+    raise PandaProtocolMismatch("Invalid H7 firmware reference")
+
+  # The USB port and serial constrain both the initial claim and the bootstub/app reopens.
+  with Panda(board.serial, disable_checks=False, usb_port=board.usb_port) as panda:
+    if panda.bootstub or panda.get_type() != Panda.HW_TYPE_RED_PANDA or panda.get_usb_serial() != board.serial:
+      raise PandaProtocolMismatch("External Red Panda identity changed")
+    panda.flash(fn=image)
+    if (panda.bootstub or panda.get_type() != Panda.HW_TYPE_RED_PANDA or panda.get_usb_serial() != board.serial or
+        panda.get_packets_versions() != (Panda.HEALTH_PACKET_VERSION, Panda.CAN_PACKET_VERSION) or
+        panda.get_signature() != expected_signature):
+      raise PandaProtocolMismatch("External Red Panda verification failed after flashing")
+
+
 def check_panda_support(panda_serials: list[str]) -> list[str]:
   spi_serials = set(Panda.spi_list())
   for serial in panda_serials:
@@ -129,26 +163,85 @@ def main() -> None:
   signal.signal(signal.SIGINT, signal_handler)
 
   if HARDWARE.get_device_type() == "tici":
-    from openpilot.selfdrive.pandad.tici_usb_panda_probe import select_external_red_panda
+    from openpilot.selfdrive.pandad.tici_usb_panda_probe import detect_external_red_panda
+    from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 
     # Select once at startup. Disconnecting the Red Panda must never assign CAN to the DOS.
-    external = tici_uses_external_red_panda(Params())
+    params = Params()
+    external = tici_uses_external_red_panda(params)
     external_started = False
-    waiting_for_red_panda = False
+    update_failed = False
+    offroad_message = None
+    dos_serial = None
+
+    def report_red_panda(message: str | None):
+      nonlocal offroad_message
+      if message != offroad_message:
+        set_offroad_alert("Offroad_TiciRedPanda", message is not None, message)
+        if message is not None:
+          cloudlog.warning("KA4 Red Panda: %s", message)
+        offroad_message = message
+
     while not do_exit:
       try:
         if external_started:
           time.sleep(1)
           continue
-        red_serial = select_external_red_panda() if external else None
-        if external and red_serial is None:
-          if not waiting_for_red_panda:
-            cloudlog.warning("KA4 requires a compatible external USB Red Panda")
-            waiting_for_red_panda = True
-          time.sleep(1)
-          continue
-        serial = prepare_tici_panda()
-        if serial is not None:
+
+        red_serial = None
+        if external:
+          if dos_serial is None:
+            dos_serial = prepare_tici_panda()
+          if dos_serial is None:
+            report_red_panda("Waiting for the internal F4 Panda.")
+            time.sleep(1)
+            continue
+
+          try:
+            red = detect_external_red_panda()
+          except (PandaProtocolMismatch, usb1.USBError) as error:
+            prefix = "Firmware update failed. " if update_failed else ""
+            report_red_panda(f"{prefix}{error}")
+            time.sleep(1)
+            continue
+
+          if red is None:
+            report_red_panda("Connect the external Red Panda to USB.")
+            time.sleep(1)
+            continue
+          if red.status != "compatible":
+            if do_exit:
+              break
+            if not tici_red_panda_update_permitted(params):
+              details = "3-byte legacy response" if red.status == "legacy_protocol" else red.status
+              reason = "Firmware update failed" if update_failed else f"Firmware update required ({details})"
+              report_red_panda(f"{reason}. Disconnect vehicle CAN and prepare the update in Developer settings.")
+              time.sleep(1)
+              continue
+            # Consume the user's bench confirmation before any USB writes. No automatic retry after failure.
+            params.remove("TiciRedPandaUpdateUntil")
+            report_red_panda("Updating firmware. Keep USB connected.")
+            cloudlog.event("KA4 Red Panda H7 update", usb_port=red.usb_port, status=red.status,
+                           protocol_length=3 if red.status == "legacy_protocol" else 8)
+            try:
+              flash_tici_red_panda(red)
+            except Exception as error:
+              update_failed = True
+              detail = str(error) if isinstance(error, PandaProtocolMismatch) else type(error).__name__
+              report_red_panda(f"Firmware update failed ({detail}).")
+              time.sleep(1)
+              continue
+            finally:
+              params.remove("TiciRedPandaUpdateUntil")
+            cloudlog.info("KA4 Red Panda H7 firmware verified after update")
+          red_serial = red.serial
+          params.remove("TiciRedPandaUpdateUntil")
+          report_red_panda(None)
+          serial = dos_serial
+        else:
+          serial = prepare_tici_panda()
+
+        if serial is not None and not do_exit:
           os.environ["MANAGER_DAEMON"] = "pandad"
           command = ["./pandad", serial]
           if red_serial is not None:
@@ -159,7 +252,7 @@ def main() -> None:
             process.send_signal(signal.SIGINT)
           process.wait()
           if external and not do_exit:
-            cloudlog.error("KA4 Panda session stopped; reboot offroad to reconnect")
+            report_red_panda("Panda session stopped. Restart offroad to reconnect.")
       except Exception:
         cloudlog.exception("pandad.tici_usb")
       if not do_exit:

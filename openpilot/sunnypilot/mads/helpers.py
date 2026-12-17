@@ -7,8 +7,9 @@ See the LICENSE.md file in the root directory for more details.
 
 from openpilot.common.params import Params
 from opendbc.car import structs
+from opendbc.car.landrover.values import CAR as LANDROVER, defender_acc_linked
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
-from openpilot.sunnypilot.mads.landrover import configure_rr2017_mads
+from openpilot.sunnypilot.mads.landrover import configure_defender_mads, configure_rr2017_mads
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP, HyundaiSafetyFlagsSP
 from opendbc.sunnypilot.car.tesla.values import MadsScreenButtonType, TeslaFlagsSP
 
@@ -35,6 +36,14 @@ def get_mads_limited_brands(CP: structs.CarParams, CP_SP: structs.CarParamsSP, p
 
 
 def read_steering_mode_param(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params: Params):
+  if defender_acc_linked(CP) or CP.carFingerprint == LANDROVER.RANGEROVER_VOGUE_2017:
+    # Use the mode installed in this driving session, including its Panda profile.
+    # Edits saved onroad take effect on the next process start.
+    if CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE:
+      return MadsSteeringModeOnBrake.DISENGAGE
+    if CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.MADS_PAUSE_LATERAL_ON_BRAKE:
+      return MadsSteeringModeOnBrake.PAUSE
+    return MadsSteeringModeOnBrake.REMAIN_ACTIVE
   if get_mads_limited_brands(CP, CP_SP, params):
     return MadsSteeringModeOnBrake.DISENGAGE
 
@@ -42,7 +51,7 @@ def read_steering_mode_param(CP: structs.CarParams, CP_SP: structs.CarParamsSP, 
 
 
 def set_alternative_experience(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params: Params):
-  if configure_rr2017_mads(CP, params):
+  if configure_rr2017_mads(CP, params) or configure_defender_mads(CP, params):
     return
 
   enabled = params.get_bool("Mads")

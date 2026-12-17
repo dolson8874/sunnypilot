@@ -12,7 +12,7 @@ from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.common.params import Params
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param, MADS_NO_ACC_MAIN_BUTTON
-from openpilot.sunnypilot.mads.landrover import LandroverMadsPolicy
+from openpilot.sunnypilot.mads.landrover import LandroverMadsPolicy, mads_time_ns
 from openpilot.sunnypilot.mads.state import StateMachine, GEARS_ALLOW_PAUSED_SILENT
 
 State = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
@@ -58,7 +58,7 @@ class ModularAssistiveDrivingSystem:
     # read params on init
     if self.rr2017:
       self.enabled_toggle = bool(self.CP.alternativeExperience & ALTERNATIVE_EXPERIENCE.ENABLE_MADS)
-      self.steering_mode_on_brake = MadsSteeringModeOnBrake.REMAIN_ACTIVE
+      self.steering_mode_on_brake = read_steering_mode_param(self.CP, self.CP_SP, self.params)
     else:
       self.enabled_toggle = self.params.get_bool("Mads")
       self.steering_mode_on_brake = read_steering_mode_param(self.CP, self.CP_SP, self.params)
@@ -70,7 +70,7 @@ class ModularAssistiveDrivingSystem:
 
   def read_params(self):
     self.main_enabled_toggle = not self.rr2017 and self.params.get_bool("MadsMainCruiseAllowed")
-    self.unified_engagement_mode = self.rr2017 or self.params.get_bool("MadsUnifiedEngagementMode")
+    self.unified_engagement_mode = self.landrover.uem if self.rr2017 or self.landrover.acc_linked else self.params.get_bool("MadsUnifiedEngagementMode")
 
   def pedal_pressed_non_gas_pressed(self, CS: structs.CarState) -> bool:
     # ignore `pedalPressed` events caused by gas presses
@@ -121,7 +121,7 @@ class ModularAssistiveDrivingSystem:
     # we want to disengage sunnypilot. However the status from the panda goes through
     # another socket other than the CAN messages and one can arrive earlier than the other.
     # The counter is measured in control cycles.
-    if not self.active or (self.selfdrive.enabled and not self.rr2017):
+    if not self.active or (self.selfdrive.enabled and not (self.rr2017 or self.landrover.acc_linked)):
       self.lateral_mismatch_counter = 0
     elif any(not ps.controlsAllowedLateral for ps in self.selfdrive.sm['pandaStates']
              if ps.safetyModel not in IGNORED_SAFETY_MODES):
@@ -231,9 +231,14 @@ class ModularAssistiveDrivingSystem:
     self.update_events(CS)
 
     self.landrover.enforce_acc_startup(CS, self.enabled, self.events, self.events_sp)
+    if self.landrover.acc_linked:
+      self.landrover.update_defender(CS, self.enabled, self.events, self.events_sp, self.selfdrive.sm,
+                                    mads_time_ns(self.selfdrive.sm))
 
     if not self.CP.passive and self.selfdrive.initialized:
       self.enabled, self.active = self.state_machine.update()
+
+    self.landrover.filter_lateral_advice(self.enabled, self.events)
 
     # Copy of previous SelfdriveD states for MADS events handling
     self.selfdrive.enabled_prev = self.selfdrive.enabled

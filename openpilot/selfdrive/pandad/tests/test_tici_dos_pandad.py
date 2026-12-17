@@ -4,6 +4,7 @@ import pytest
 
 from panda import McuType, Panda, PandaProtocolMismatch
 from openpilot.selfdrive.pandad import pandad, tici_usb_panda_probe
+from openpilot.selfdrive.selfdrived import alertmanager
 
 
 SERIAL = "ABCDEF0123456789ABCDEF01"
@@ -94,8 +95,10 @@ def test_tici_pandad_selects_one_vehicle_can_source(monkeypatch, platform, red_p
   monkeypatch.setattr(pandad, "Params", lambda: params)
   monkeypatch.setattr(pandad.HARDWARE, "get_device_type", lambda: "tici")
   monkeypatch.setattr(pandad, "prepare_tici_panda", prepare_dos := MagicMock(return_value=SERIAL))
-  monkeypatch.setattr(tici_usb_panda_probe, "select_external_red_panda", find_red := MagicMock(
-    return_value="external-red-serial" if red_present else None))
+  red = tici_usb_panda_probe.ExternalRedPanda("external-red-serial", (3, (1,)), "compatible")
+  monkeypatch.setattr(tici_usb_panda_probe, "detect_external_red_panda", find_red := MagicMock(
+    return_value=red if red_present else None))
+  monkeypatch.setattr(alertmanager, "set_offroad_alert", MagicMock())
   monkeypatch.setattr(pandad.subprocess, "Popen", popen := MagicMock())
   monkeypatch.setenv("MANAGER_DAEMON", "test")
   monkeypatch.setattr(pandad.signal, "signal", install_handler := MagicMock())
@@ -114,9 +117,98 @@ def test_tici_pandad_selects_one_vehicle_can_source(monkeypatch, platform, red_p
 
   if expected_args is None:
     popen.assert_not_called()
-    prepare_dos.assert_not_called()
   else:
     assert popen.call_args.args[0] == ["./pandad", SERIAL, *expected_args]
     popen.assert_called_once()
     prepare_dos.assert_called_once()
   assert find_red.call_count == (1 if platform == "KIA_CARNIVAL_4TH_GEN" else 0)
+  prepare_dos.assert_called_once()
+
+
+@pytest.mark.parametrize("port,board_type,after_valid", [
+  ((3, (1,)), Panda.HW_TYPE_RED_PANDA, True),
+  ((3, (1,)), Panda.HW_TYPE_RED_PANDA, False),
+  ((3, (1,)), Panda.HW_TYPE_DOS, True),
+  ((1, (1, 2)), Panda.HW_TYPE_RED_PANDA, True),
+])
+def test_flash_confines_h7_to_port_and_serial_and_verifies_app(monkeypatch, port, board_type, after_valid):
+  red = tici_usb_panda_probe.ExternalRedPanda(SERIAL, port, "legacy_protocol")
+  board = MagicMock(bootstub=False)
+  board.__enter__.return_value = board
+  board.get_type.return_value = board_type
+  board.get_usb_serial.return_value = SERIAL
+  board.get_packets_versions.return_value = (Panda.HEALTH_PACKET_VERSION, Panda.CAN_PACKET_VERSION) if after_valid else (0, 0)
+  board.get_signature.return_value = b"a" * 128
+  monkeypatch.setattr(pandad, "Panda", open_panda := MagicMock(return_value=board))
+  open_panda.HW_TYPE_RED_PANDA = Panda.HW_TYPE_RED_PANDA
+  open_panda.HEALTH_PACKET_VERSION = Panda.HEALTH_PACKET_VERSION
+  open_panda.CAN_PACKET_VERSION = Panda.CAN_PACKET_VERSION
+  monkeypatch.setattr(pandad, "get_expected_signature", lambda mcu: b"a" * 128)
+
+  if port != pandad.TICI_DOS_USB_PORT and board_type == Panda.HW_TYPE_RED_PANDA and after_valid:
+    pandad.flash_tici_red_panda(red)
+  else:
+    with pytest.raises(PandaProtocolMismatch):
+      pandad.flash_tici_red_panda(red)
+
+  if port == pandad.TICI_DOS_USB_PORT:
+    open_panda.assert_not_called()
+  else:
+    open_panda.assert_called_once_with(SERIAL, disable_checks=False, usb_port=port)
+  if port != pandad.TICI_DOS_USB_PORT and board_type == Panda.HW_TYPE_RED_PANDA:
+    board.flash.assert_called_once_with(fn=pandad.os.path.join(pandad.FW_PATH, McuType.H7.config.app_fn))
+  else:
+    board.flash.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["success", "failed", "unconfirmed", "expired", "onroad", "engaged", "ambiguous"])
+def test_ka4_first_connection_updates_only_in_armed_session(monkeypatch, case):
+  port = (3, (1,))
+  outdated = tici_usb_panda_probe.ExternalRedPanda("external-red-serial", port, "legacy_protocol")
+  options = {"CarPlatformBundle": {"platform": "KIA_CARNIVAL_4TH_GEN"}, "IsOffroad": True}
+  if case not in ("unconfirmed",):
+    options["TiciRedPandaUpdateUntil"] = 99 if case == "expired" else 110
+  if case == "onroad":
+    options["IsOffroad"] = False
+  elif case == "engaged":
+    options["IsEngaged"] = True
+  params = MagicMock()
+  params.get.side_effect = options.get
+  params.get_bool.side_effect = lambda key: bool(options.get(key))
+  params.remove.side_effect = lambda key: options.pop(key, None)
+  monkeypatch.setattr(pandad, "Params", lambda: params)
+  monkeypatch.setattr(pandad.HARDWARE, "get_device_type", lambda: "tici")
+  monkeypatch.setattr(pandad, "prepare_tici_panda", prepare_dos := MagicMock(return_value=SERIAL))
+  response = PandaProtocolMismatch("Multiple external Panda candidates") if case == "ambiguous" else outdated
+  monkeypatch.setattr(tici_usb_panda_probe, "detect_external_red_panda", find_red := MagicMock(side_effect=[None, *[response] * 3]))
+  monkeypatch.setattr(alertmanager, "set_offroad_alert", report := MagicMock())
+  monkeypatch.setattr(pandad.subprocess, "Popen", popen := MagicMock())
+  monkeypatch.setattr(pandad.signal, "signal", install_handler := MagicMock())
+  monkeypatch.setattr(pandad.time, "monotonic", lambda: 100)
+
+  def flash(board):
+    assert "TiciRedPandaUpdateUntil" not in options
+    assert board == outdated
+    if case == "failed":
+      raise PandaProtocolMismatch("Simulated USB removal")
+
+  monkeypatch.setattr(pandad, "flash_tici_red_panda", flash_mock := MagicMock(side_effect=flash))
+  sleeps = 0
+
+  def wait(_):
+    nonlocal sleeps
+    sleeps += 1
+    if sleeps == 4:
+      install_handler.call_args.args[1](pandad.signal.SIGINT, None)
+
+  monkeypatch.setattr(pandad.time, "sleep", wait)
+  pandad.main()
+  prepare_dos.assert_called_once()
+  if case == "success":
+    popen.assert_called_once()
+    assert "--tici-red-panda" in popen.call_args.args[0]
+    assert find_red.call_count == 2
+  else:
+    popen.assert_not_called()
+  assert flash_mock.call_count == (1 if case in ("success", "failed") else 0)
+  assert any("USB" in args[2] for args, _ in report.call_args_list if args[1])

@@ -3,6 +3,7 @@
 import json
 import struct
 from contextlib import closing
+from dataclasses import dataclass, field
 
 import usb1
 
@@ -12,6 +13,14 @@ from openpilot.selfdrive.pandad.pandad import TICI_DOS_USB_PORT, get_expected_si
 
 PANDA_BOOTSTUB_PID = 0xDDEE
 USB_TIMEOUT_MS = 100
+UPDATABLE_STATUSES = frozenset({"legacy_protocol", "protocol_mismatch", "firmware_signature_mismatch"})
+
+
+@dataclass(frozen=True)
+class ExternalRedPanda:
+  serial: str = field(repr=False)
+  usb_port: tuple[int, tuple[int, ...]]
+  status: str
 
 
 def _probe_device(device: usb1.USBDevice) -> dict:
@@ -36,21 +45,30 @@ def _probe_device(device: usb1.USBDevice) -> dict:
         return result | {"status": "other_panda"}
 
       versions = read(0xDD, 8)
-      if len(versions) != 8:
+      result["protocol_length"] = len(versions)
+      if len(versions) not in (3, 8):
         return result | {"status": "invalid_protocol_response"}
-      health_version, can_version = struct.unpack("<II", versions)
-      result.update(health_version=health_version, can_version=can_version)
-      if (health_version, can_version) != (Panda.HEALTH_PACKET_VERSION, Panda.CAN_PACKET_VERSION):
-        return result | {"status": "protocol_mismatch"}
+      legacy_protocol = len(versions) == 3
+      protocol_matches = False
+      if not legacy_protocol:
+        health_version, can_version = struct.unpack("<II", versions)
+        result.update(health_version=health_version, can_version=can_version)
+        protocol_matches = (health_version, can_version) == (Panda.HEALTH_PACKET_VERSION, Panda.CAN_PACKET_VERSION)
 
       try:
         expected_signature = get_expected_signature(McuType.H7)
       except OSError:
         return result | {"status": "firmware_reference_unavailable"}
+      if len(expected_signature) != 128:
+        return result | {"status": "firmware_reference_unavailable"}
       part_1, part_2 = read(0xD3, 64), read(0xD4, 64)
       if len(part_1) != 64 or len(part_2) != 64:
         return result | {"status": "invalid_signature_response"}
-      status = "compatible" if part_1 + part_2 == expected_signature else "firmware_signature_mismatch"
+      signature_matches = part_1 + part_2 == expected_signature
+      if not protocol_matches:
+        status = "protocol_signature_conflict" if signature_matches else ("legacy_protocol" if legacy_protocol else "protocol_mismatch")
+      else:
+        status = "compatible" if signature_matches else "firmware_signature_mismatch"
       return result | {"status": status}
   except usb1.USBError as exc:
     return result | {"status": "usb_error", "error": type(exc).__name__}
@@ -69,27 +87,31 @@ def probe_external_usb_pandas() -> list[dict]:
     return [_probe_device(device) for device in _external_usb_pandas(context)]
 
 
-def select_external_red_panda() -> str | None:
+def detect_external_red_panda() -> ExternalRedPanda | None:
   with usb1.USBContext() as context:
-    red_pandas = []
+    candidates = []
     for device in _external_usb_pandas(context):
       result = _probe_device(device)
-      if result.get("hardware_type") == Panda.HW_TYPE_RED_PANDA.hex():
-        red_pandas.append((device, result["status"]))
+      if result["status"] != "other_panda":
+        candidates.append((device, result))
 
-    if not red_pandas:
+    if not candidates:
       return None
-    if len(red_pandas) != 1:
-      raise PandaProtocolMismatch("Expected one external Red Panda for KA4")
-
-    device, status = red_pandas[0]
-    if status != "compatible":
-      raise PandaProtocolMismatch(f"External Red Panda is unavailable: {status}")
+    if len(candidates) != 1:
+      raise PandaProtocolMismatch("Multiple external Panda candidates")
+    device, result = candidates[0]
+    status = result["status"]
+    if status != "compatible" and status not in UPDATABLE_STATUSES:
+      detail = result.get("error") or status
+      if "protocol_length" in result:
+        detail += f" ({result['protocol_length']} protocol bytes)"
+      raise PandaProtocolMismatch(f"USB {result['port']}: {detail}")
 
     serial = device.getSerialNumber()
-    if len(serial) != 24:
-      raise PandaProtocolMismatch("Invalid external Red Panda USB serial")
-    return serial
+    ports = tuple(device.getPortNumberList())
+    if not serial or len(serial) != 24 or not ports:
+      raise PandaProtocolMismatch("Invalid external Red Panda USB identity")
+    return ExternalRedPanda(serial, (device.getBusNumber(), ports), status)
 
 
 if __name__ == "__main__":

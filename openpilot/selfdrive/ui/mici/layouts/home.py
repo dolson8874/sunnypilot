@@ -13,6 +13,7 @@ from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment, TextAlignmentVertical
 from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.common.version import RELEASE_BRANCHES
+from openpilot.selfdrive.ui.landrover.fpga_mici import FirmwareNoticeMici
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
@@ -122,6 +123,7 @@ class NetworkIcon(Widget):
 class MiciHomeLayout(Widget):
   def __init__(self):
     super().__init__()
+    self._fpga_notice = FirmwareNoticeMici()
     self._on_settings_click: Callable | None = None
     self._on_alerts_click: Callable | None = None
     self._alert_count_callback: Callable[[], int] | None = None
@@ -218,6 +220,8 @@ class MiciHomeLayout(Widget):
         self._version_commit_label.set_text(self._version_text[2])
         self._version_commit_label.set_position(version_pos.x, version_pos.y + self._date_label.font_size + 7)
         self._version_commit_label.render()
+
+    self._fpga_notice.render(self.rect, getattr(ui_state, "defender_fpga", None), onroad=False)
 
     # ***** Center-aligned bottom section icons *****
     usb_connected = ui_state.usb_connected

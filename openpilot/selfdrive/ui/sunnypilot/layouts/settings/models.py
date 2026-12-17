@@ -15,6 +15,7 @@ from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFEREN
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, resolve_bundle_by_ref
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import device, ui_state
+from openpilot.selfdrive.ui.landrover.steering import landrover_selected
 from openpilot.selfdrive.ui.sunnypilot.model_info import (big_model_state, bundles_for_source, carrying_model, default_model_name,
                                                            model_cache_size_mb, queued_name, refresh_in_progress, refresh_model_list)
 from openpilot.system.ui.lib.multilang import tr
@@ -338,7 +339,7 @@ class ModelsLayout(Widget):
     self.lane_turn_value_control.set_visible(turn_desire and advanced_controls)
     self.lagd_toggle.action_item.set_state(live_delay)
 
-    self.lane_preference.set_visible(lane_preference_available())
+    self.lane_preference.set_visible(lane_preference_available() and not landrover_selected())
 
     blendful_allowed = ui_state.active_runner_tinygrad
     if blendful_allowed:
