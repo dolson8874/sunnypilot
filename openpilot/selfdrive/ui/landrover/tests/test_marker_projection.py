@@ -133,7 +133,8 @@ def test_stationary_start_stop_and_slot_retirement_preserve_general_display(scen
   scene.widget._snapshot = snapshot((),stamp=clock[0],observations=(SlotObservation(22,'vacant','VACANT',None,None),))
   scene.widget.draw(scene.rect,renderer_for(surface()),scene.sm,all_slots=True)
   assert not any(i['role']=='surrounding' for i in detailed(scene.widget)['latest']['items'])
-  target = target._replace(time_ns=clock[0]-10,distance=20.)
+  # A reused slot needs new trajectory history, not the old distance horizon.
+  target = target._replace(time_ns=clock[0]-10,distance=20.,stable=False)
   scene.widget._snapshot = snapshot((target,),stamp=clock[0],observations=(SlotObservation(22,'occupied',None,target,None),))
   scene.widget.draw(scene.rect,renderer_for(surface()),scene.sm,all_slots=True)
   item = next(i for i in detailed(scene.widget)['latest']['items'] if i['role']=='surrounding')

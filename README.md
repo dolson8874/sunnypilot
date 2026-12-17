@@ -797,3 +797,31 @@ The existing `BlendfulModelSupport` cache records runtime output diagnostics and
 After the owner registers the device with their own sunnylink account, the existing Models and Land Rover settings can expose this branch's Blendful/lane preference, FlexRay recording/status, radar/gear display and explicit screen-recording choices. Vehicle, branch and device capabilities control availability. Lane preference uses the same integer levels (-10 left, 0 center, +10 right), not centimeters, and the device rechecks live edit guards. Existing settings and legacy preference fallback are preserved.
 
 The device validates these added settings again when `saveParams` writes them, including their ranges, parent toggles, actual-model compatibility and current onroad/offroad conditions. Missing or stale device state rejects the change. Generated `settings_ui.json` comes from `settings_ui_src/pages/` YAML; edit the YAML and run the compiler. FPGA programming, USB selection, retry and reboot remain device-menu operations; this change adds no remote firmware action or web-page modification. Account registration and live sunnylink verification are performed separately by the owner.
+
+### Read-only radar marker validity
+
+Marker scan assembly uses relevant CAN Event timestamps. Host idle time only
+expires displayed observations, so delayed processing cannot prematurely destroy
+an in-progress scan. Assembly still checks the existing sequence, member, length
+and CRC contract; display freshness keeps its existing limit and also checks each
+M2/M3 receipt. Motion polling runs independently of bounded CAN processing.
+
+The display has no host minimum/maximum range or speed-based distance horizon.
+Occupied finite observations, vacancy, member age, reinitialization and observed
+slot continuity remain distinct. Geometry still requires a valid calibration and
+observed ground support at the target position; off-screen and warning-priority
+hiding remains. Road-path drawing limits are independent of marker projection.
+
+A radar slot number followed by **?** is a trial candidate: its nominal motion
+corridor fits a continuous observation, but uncertainty overlaps the corridor
+boundary. It is not a confirmed vehicle or OEM ACC target. Ambiguous candidates
+remain unselected, while supported general slots may still be drawn. No model
+lead-distance matching selects radar candidates; radarTracks, radarState.leadOne
+and vehicle control remain unchanged. The known 03D slot-15 distance-jump and
+6.9 m counterexample remains unresolved.
+
+Marker JSON retains sampled candidate ranks, member and processing times,
+uncertainty, projection/layout exclusions and actual draw-call records. JSON
+recording remains independent of optional screen recording, with the same 5 Hz
+sampling, bounded queue and background writer. Recorded draw calls do not prove
+final screen presentation or physical lead accuracy.

@@ -12,13 +12,11 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
-MOTION_SELECTION_REVISION = 2
+MOTION_SELECTION_REVISION = 3
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
 BASE_POSITION_UNCERTAINTY_M = .25
-MAX_RANGE_M = 60.
-MAX_LOOKAHEAD_S = 2.5
 STOP_HOLD_NS = 2_000_000_000
 STOP_TRACK_NS = 30_000_000_000
 STOP_SPEED_EPSILON = .1
@@ -209,7 +207,7 @@ class StationaryTrack:
       self.clear('STOP_HOLD_EXPIRED')
       return None
     if (not all(math.isfinite(v) for v in (current.distance, current.lateral, current.speed)) or
-        not 0 < current.distance <= 12. or abs(current.speed) > 1.):
+        not 0 < current.distance or abs(current.speed) > 1.):
       self.clear('INVALID_STOP_TRACK_POSITION_OR_SPEED')
       return None
     if (not 0 <= now_ns-current.time_ns <= SCAN_TIMEOUT_NS or
@@ -243,7 +241,7 @@ class StationaryTrack:
       self.target, self.key = target, key
 
 
-def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=()):
+def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=(), receipts=None):
   """Choose a *candidate* in an uncertain motion corridor, never an OEM target."""
   rows, candidates = [], []
   motion_reason = motion.reason
@@ -255,11 +253,10 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
                                     and 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS):
     motion_reason = 'STALE_MOTION'
   held = stationary.prepare(targets, motion, now_ns, lifecycles) if stationary is not None else None
-  motion_age = curvature_error = limit = None
+  motion_age = curvature_error = None
   if motion_reason is None:
     motion_age = max(0., (now_ns-(motion.sensor_ns or motion.time_ns))/1e9)
     curvature_error = motion.curvature_error+motion.curvature_rate*motion_age
-    limit = min(MAX_RANGE_M, max(12., motion.speed*MAX_LOOKAHEAD_S)) if not motion.standstill else 12.
 
   def finish(target, reason):
     if stationary is not None:
@@ -268,9 +265,14 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
             'pairing_reason': 'INDEPENDENT_SELECTION_NO_MODEL_PAIRING', 'paired': False,
             'selection_source': 'vehicle_motion_corridor', 'motion': motion.record(),
             'motion_input_reason': motion_reason,
+            'motion_age_at_decision_ns': now_ns-motion.time_ns if motion.time_ns else None,
+            'car_age_at_decision_ns': now_ns-motion.car_ns if motion.car_ns else None,
+            'motion_check_to_decision_ns': now_ns-motion.checked_ns if motion.checked_ns else None,
             'geometry_time_alignment': 'constant ego twist and longitudinal relative speed; raw values unchanged',
-            'corridor': {'half_width_m': CORRIDOR_HALF_WIDTH_M, 'max_range_m': MAX_RANGE_M,
-                         'max_lookahead_s': MAX_LOOKAHEAD_S, 'distance_limit_m': limit,
+            'selection_status': ('trial' if reason == 'TRIAL_UNCERTAIN_MOTION_CANDIDATE' else
+                                 'candidate' if target is not None else 'unconfirmed'),
+            'corridor': {'half_width_m': CORRIDOR_HALF_WIDTH_M, 'distance_limit_m': None,
+                         'host_distance_cut_applied': False,
                          'uncertainty_motion_age_s': motion_age, 'effective_curvature_error': curvature_error,
                          'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
     data['stationary_tracking'] = {'used': reason == 'STATIONARY_TRACK_CONTINUITY',
@@ -282,6 +284,11 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
       decision.update(data)
     if audit is not None:
       audit.update(data, candidates=rows, ranked_slots=[t.slot for t in candidates])
+      evaluated = sorted((r for r in rows if r['motion_residual_m'] is not None),
+                         key=lambda r: (abs(r['motion_residual_m']), r['distance_m']))
+      audit['evaluated_slots'] = [r['slot'] for r in evaluated]
+      for rank, row in enumerate(evaluated):
+        row['evaluation_rank'] = rank
       for rank, t in enumerate(candidates):
         row = next(row for row in rows if row['slot'] == t.slot and row['receipt_ns'] == t.time_ns)
         row.update(rank=rank, selected=t is target)
@@ -289,8 +296,12 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
 
   for target in targets:
     x, y = target.distance, target.lateral
+    receipt = (receipts or {}).get(target.slot)
+    if receipt is not None and receipt.member2_ns != target.time_ns:
+      receipt = None  # Never replace cached target provenance with a newer member.
     deadline = target.valid_until_ns or target.time_ns+SCAN_TIMEOUT_NS
     reason, residual, envelope = motion_reason, None, None
+    uncertainty = 'NOT_EVALUATED'
     if not all(math.isfinite(v) for v in (x, y, target.speed)) or x <= 0:
       reason = 'INVALID_RADAR_POSITION'
     elif not 0 <= now_ns-target.time_ns or now_ns > deadline:
@@ -312,8 +323,10 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
       ynow = -math.sin(theta)*xp+math.cos(theta)*yp
       if age > .5:
         reason = 'MOTION_ALIGNMENT_TOO_OLD'
-      elif xnow <= 0 or xnow > limit or abs(motion.curvature*xnow) > .5:
-        reason = 'OUTSIDE_MOTION_HORIZON'
+      elif xnow <= 0 or abs(motion.curvature*xnow) >= 1.:
+        # This is the domain of the constant-curvature geometry, not a distance
+        # horizon or an assumption that a farther object cannot be displayed.
+        reason = 'CURVATURE_GEOMETRY_UNSUPPORTED'
       else:
         k = motion.curvature
         path_y = 0. if abs(k) < 1e-8 else k*xnow*xnow/(1+math.sqrt(1-(k*xnow)**2))
@@ -322,13 +335,26 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
         # Account for change since the measured motion, rather than multiplying
         # that derivative by the target's entire future travel horizon.
         envelope = BASE_POSITION_UNCERTAINTY_M+.5*xnow*xnow*curvature_error+.5*age
-        reason = ('MOTION_UNCERTAIN' if envelope >= CORRIDOR_HALF_WIDTH_M else
-                  'OUTSIDE_MOTION_CORRIDOR' if abs(residual)+envelope > CORRIDOR_HALF_WIDTH_M else 'ELIGIBLE')
-    if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY'):
+        uncertainty = 'CONTAINED' if abs(residual)+envelope <= CORRIDOR_HALF_WIDTH_M else 'OVERLAPPING'
+        if abs(residual) > CORRIDOR_HALF_WIDTH_M:
+          reason = 'OUTSIDE_MOTION_CORRIDOR'
+        elif uncertainty == 'CONTAINED':
+          reason = 'ELIGIBLE'
+        elif (target.stable and StationaryTrack.lifecycle_key(target, lifecycles) is not None):
+          # Only a consecutive, non-reinitialized observed trajectory can be a
+          # provisional candidate when the nominal corridor fits but its error
+          # envelope overlaps adjacent space. Never label this a certain lead.
+          reason = 'TRIAL_UNCERTAIN_MOTION'
+        else:
+          reason = 'MOTION_UNCERTAIN'
+    if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION'):
       candidates.append(target)
     rows.append({'slot': target.slot, 'receipt_ns': target.time_ns, 'distance_m': x if math.isfinite(x) else None, 'stable': target.stable,
+                 'm2_age_ns': now_ns-target.time_ns,
+                 'm3_ns': receipt.member3_ns if receipt is not None else None,
+                 'm3_age_ns': now_ns-receipt.member3_ns if receipt is not None else None,
                  'reason': reason, 'motion_residual_m': residual, 'uncertainty_envelope_m': envelope,
-                 'rank': None, 'selected': False})
+                 'uncertainty': uncertainty, 'evaluation_rank': None, 'rank': None, 'selected': False})
   candidates.sort(key=lambda t: t.distance)
   if not candidates:
     return finish(None, motion_reason or 'NO_MOTION_CORRIDOR_CANDIDATE')
@@ -336,5 +362,15 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     return finish(None, 'NEAREST_UNSTABLE')
   if len(candidates) > 1 and candidates[1].distance-candidates[0].distance <= 3.:
     return finish(None, 'NEAR_RANGE_AMBIGUITY')
-  return finish(candidates[0], 'STATIONARY_TRACK_CONTINUITY' if candidates[0] is held and motion_reason is not None else
+  selected = candidates[0]
+  # A nearby nominally adjacent observation whose uncertainty overlaps the
+  # corridor also prevents a unique trial assignment. It still remains a slot.
+  if any(r['slot'] != selected.slot and r['motion_residual_m'] is not None and
+         abs(r['distance_m']-selected.distance) <= 3. and r['uncertainty_envelope_m'] is not None and
+         abs(r['motion_residual_m']) <= CORRIDOR_HALF_WIDTH_M+r['uncertainty_envelope_m']
+         for r in rows):
+    return finish(None, 'UNCERTAINTY_OVERLAP_AMBIGUITY')
+  selected_reason = next(r['reason'] for r in rows if r['slot'] == selected.slot and r['receipt_ns'] == selected.time_ns)
+  return finish(selected, 'STATIONARY_TRACK_CONTINUITY' if selected is held and motion_reason is not None else
+                'TRIAL_UNCERTAIN_MOTION_CANDIDATE' if selected_reason == 'TRIAL_UNCERTAIN_MOTION' else
                 'NEAREST_STABLE_MOTION_CANDIDATE')

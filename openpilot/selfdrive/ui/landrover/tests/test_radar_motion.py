@@ -51,7 +51,8 @@ def test_uncertainty_ambiguity_and_unsupported_distance_do_not_promote():
   audit = {}
   assert select_motion_target((t,), uncertain, NOW, audit=audit)[0] is None
   assert audit['candidates'][0]['reason'] == 'MOTION_UNCERTAIN'
-  assert select_motion_target((t._replace(distance=65.),), motion(), NOW)[0] is None
+  far = t._replace(distance=65.)
+  assert select_motion_target((far,), motion(), NOW)[0] is far
 
 
 def test_lifetime_and_stale_motion_are_never_extended_by_candidate_selection():

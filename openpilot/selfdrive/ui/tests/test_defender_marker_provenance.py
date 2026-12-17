@@ -346,9 +346,9 @@ def test_decoder_preserves_40_slot_observations_outside_normal_range_and_expires
         word = (word & ~(2047 << 28)) | 1500 << 28
       frames.append(CanData(address, word.to_bytes(len(data), 'little'), source))
     scans.update(START + counter * PERIOD, [CanData(*f) for f in seal_frames(frames, counter)])
-  assert not scans.targets and len(scans.snapshot()[6]) == 40
+  assert len(scans.targets) == 1 and len(scans.snapshot()[6]) == 40
   observed = scans.observations[4]
-  assert observed.state == 'occupied' and observed.reason == 'RANGE_FILTER'
+  assert observed.state == 'occupied' and observed.reason is None
   assert observed.target.distance == 150.
   scans.expire(scans.deadline_ns + 1)
   assert len(scans.observations) == 40

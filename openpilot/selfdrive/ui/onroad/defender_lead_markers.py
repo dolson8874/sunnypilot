@@ -1,5 +1,6 @@
 import math
 from collections import Counter
+from itertools import islice
 import threading
 import time
 from typing import NamedTuple
@@ -40,6 +41,9 @@ READOUT_VALUE_SIZE = 56.
 READOUT_HEIGHT = 144.
 CONNECTOR_WIDTH = 2.
 CONNECTOR_PADDING = 2.
+CAN_FRAMES_PER_STEP = 64
+RECEIVER_PUBLISH_NS = 20_000_000
+MOTION_POLL_S = .02
 
 
 class LabelConnection(NamedTuple):
@@ -99,6 +103,8 @@ class DefenderLeadMarkers:
     self._effective_projection_gate = None
     self.started_frame = None
     self._lead_one = LeadObservation()
+    self._motion_poll_report = {}
+    self._general_preview = None
 
   def stop(self, reason="STOPPED"):
     self._stationary.clear()
@@ -121,7 +127,7 @@ class DefenderLeadMarkers:
   def _publish_receiver_state(self, decoder):
     snapshot = decoder.snapshot()
     if hasattr(decoder, 'lifecycles'):
-      snapshot = (*snapshot, decoder.lifecycles)
+      snapshot = (*snapshot, decoder.lifecycles, decoder.timing())
     self._snapshot = snapshot
     self._targets = snapshot[0]
     try:
@@ -198,7 +204,57 @@ class DefenderLeadMarkers:
     self._reported_display_sequence = trace.get('transition_sequence', self._reported_display_sequence)
     self._diagnostic_at, self._diagnostic_signature, self._coalesced_changes = now, signature, 0
 
+  def _poll_motion(self, sm, estimator, stop=None):
+    start = time.monotonic_ns()
+    try:
+      sm.update(0)
+      # Sample after SubMaster receives, independently of CAN decode/reporting.
+      value = estimator.update(sm, time.monotonic_ns())
+    except (ValueError, TypeError, OverflowError, AttributeError, KeyError, RuntimeError, KjException):
+      value = Motion(time_ns=time.monotonic_ns(), reason='MOTION_OBSERVER_ERROR')
+    if not self._stop.is_set() and (stop is None or not stop.is_set()):
+      self._motion = value
+      previous = self._motion_poll_report
+      end = time.monotonic_ns()
+      gap = start-previous['started_ns'] if previous else None
+      self._motion_poll_report = {'started_ns': start, 'finished_ns': end, 'duration_ns': end-start,
+        'poll_gap_ns': gap, 'max_poll_gap_ns': max(previous.get('max_poll_gap_ns', 0), gap or 0),
+        'period_s': MOTION_POLL_S, 'clock': 'CLOCK_MONOTONIC', 'last_input_reason': value.reason}
+
+  def _motion_loop(self, sm, estimator, stop):
+    drop_realtime()
+    while not stop.wait(MOTION_POLL_S) and not self._stop.is_set():
+      self._poll_motion(sm, estimator, stop)
+
+  def _consume_can(self, decoder, msg):
+    # Bound work between scheduling points without dropping messages or frames.
+    # Only relevant CAN Event times drive assembly expiration. Unrelated or
+    # invalid Events never advance it. Host time is display expiry only.
+    start = time.monotonic_ns()
+    iterator = iter(msg.can) if msg.valid else iter(())
+    first = True
+    while not self._stop.is_set():
+      chunk = list(islice(iterator, CAN_FRAMES_PER_STEP))
+      if not chunk and not first:
+        break
+      first = False
+      decoder.receive_counts['can_frames'] += len(chunk)
+      decoder.receive_counts['max_can_frames_per_step'] = max(decoder.receive_counts['max_can_frames_per_step'], len(chunk))
+      frames = [CanData(m.address, m.dat, m.src) for m in chunk
+                if m.src == RADAR_BUS and m.address in decoder.decoder.layout.messages]
+      decoder.update(msg.logMonoTime, frames, processed_ns=time.monotonic_ns())
+      decoder.receive_counts['invalid_events'] += int(not msg.valid)
+      if len(chunk) < CAN_FRAMES_PER_STEP:
+        break
+      decoder.receive_counts['scheduling_yields'] += 1
+      time.sleep(0)
+    elapsed = time.monotonic_ns()-start
+    decoder.receive_counts['events'] += 1
+    decoder.receive_counts['max_process_duration_ns'] = max(decoder.receive_counts['max_process_duration_ns'], elapsed)
+
   def _run(self):
+    motion_thread = None
+    motion_stop = threading.Event()
     try:
       drop_realtime()
       try:
@@ -208,42 +264,35 @@ class DefenderLeadMarkers:
         self._journal = None
         cloudlog.exception('Marker JSON writer could not start; receiver continues')
       decoder = RadarMarkerScans()
-      motion = MotionEstimator()
       try:
         motion_sm = messaging.SubMaster(['carState', 'deviceMotion', 'extrinsicsCalibration'])
+        motion = MotionEstimator()
+        self._poll_motion(motion_sm, motion, motion_stop)
+        motion_thread = threading.Thread(target=self._motion_loop, args=(motion_sm, motion, motion_stop),
+                                         name='defender_marker_motion', daemon=True)
+        motion_thread.start()
       except (OSError, RuntimeError, KeyError, KjException):
-        motion_sm = None
         self._motion = Motion(reason='MOTION_OBSERVER_UNAVAILABLE')
         cloudlog.exception('Defender motion observer unavailable; raw radar receiver continues')
-      motion_at = 0
-      sock = messaging.sub_sock('can', timeout=50)
+      publish_at = 0
+      sock = messaging.sub_sock('can', timeout=20)
       while not self._stop.is_set():
         msg = messaging.recv_one(sock)
+        if msg is not None:
+          self._consume_can(decoder, msg)
         now = time.monotonic_ns()
-        if motion_sm is not None and now-motion_at >= 50_000_000:
-          motion_at = now
-          try:
-            motion_sm.update(0)
-            # Receiving can yield while a publisher produces a newer Event.
-            # Compare against a clock sampled after receiving, never before it.
-            self._motion = motion.update(motion_sm, time.monotonic_ns())
-          except (ValueError, TypeError, OverflowError, AttributeError, KeyError, RuntimeError, KjException):
-            self._motion = Motion(time_ns=now, reason='MOTION_OBSERVER_ERROR')
-        if msg is None or not msg.valid:
-          decoder.expire(time.monotonic_ns())
+        decoder.expire_display(now)
+        if now-publish_at >= RECEIVER_PUBLISH_NS or msg is None:
           self._publish_receiver_state(decoder)
-          continue
-        frames = [CanData(m.address, m.dat, m.src) for m in msg.can if m.src == RADAR_BUS and m.address in decoder.decoder.layout.messages]
-        if frames:
-          decoder.update(msg.logMonoTime, frames)
-        else:
-          decoder.expire(time.monotonic_ns())
-        self._publish_receiver_state(decoder)
+          publish_at = now
     except (OSError, RuntimeError, KeyError, AttributeError, KjException):
       cloudlog.exception('Defender radar marker receiver stopped')
       self._targets = ()
       self._snapshot = None
     finally:
+      motion_stop.set()
+      if motion_thread is not None:
+        motion_thread.join(timeout=.2)  # Receiver worker only, never block UI/control.
       # Best effort only: rate limits and shutdown can leave terminal state
       # unreported. No UI wait, new receiver or synchronous UI log is added.
       if 'decoder' in locals():
@@ -266,6 +315,7 @@ class DefenderLeadMarkers:
     self._stop.clear()
     self._targets = ()
     self._motion = Motion()
+    self._motion_poll_report = {}
     self._last_motion = None
     self._last_model_current = False
     self._snapshot = None
@@ -308,6 +358,7 @@ class DefenderLeadMarkers:
                        len(origin[7]) > item.target.slot and item.source.publication == origin[3] else None)
           lifecycle_rows.append((item.role, item.target.slot, lifecycle))
       context = {'distance_comparison_enabled': self.distance_comparison,
+                 'general_slot_evaluation': self._general_preview,
                  'motion_selection_revision': MOTION_SELECTION_REVISION, 'projection_gate': self._effective_projection_gate,
                  'projection_semantics': 'observed model ground only; never used to select radar candidates',
                  'lead_source_revision': LEAD_SOURCE_REVISION,
@@ -330,6 +381,8 @@ class DefenderLeadMarkers:
         'publication': received[3]._asdict() if received[3] is not None else None,
         'slot_states': received[2], 'decode_counts': received[5],
         'lifecycles': received[7] if len(received) > 7 else None,
+        'timing': received[8] if len(received) > 8 else None,
+        'motion_poll': self._motion_poll_report,
         'semantics': 'receiver observation at handoff; may differ from cached draw item sources',
       } if received is not None else None)
       self._journal_pending = (*self._render_pending, context, self._diagnostics.snapshot(), tuple(lifecycle_rows))
@@ -344,6 +397,7 @@ class DefenderLeadMarkers:
     self._readout_backgrounds = ()
     self._readout_cells = ()
     self._readout_layout_reason = reason
+    self._general_preview = {'time_ns': time.monotonic_ns(), 'gate': reason, 'slots': {}}
     self._record_render(time.monotonic_ns(), None, None, None, False, None, (), gate=reason)
 
   def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True, bottom_debug=False, right_debug=False, alert_height=0, all_slots=False):
@@ -376,7 +430,8 @@ class DefenderLeadMarkers:
       audit = {'audit_ns': now_ns, 'model_ns': model_time, 'selection_audit_publication': publication} if self._diagnostics.audit_due(now_ns) else None
       lifecycles = snapshot[7] if snapshot is not None and len(snapshot) > 7 else ()
       radar, paired = select_motion_target(targets, motion, now_ns, audit=audit, decision=decision,
-                                          stationary=self._stationary, lifecycles=lifecycles)
+                                          stationary=self._stationary, lifecycles=lifecycles,
+                                          receipts=snapshot[1] if snapshot is not None else None)
       if audit is not None:
         self._diagnostics.record_sample(audit)
       self._diagnostics.record_selection(decision, snapshot[2] if snapshot is not None else ())
@@ -427,7 +482,8 @@ class DefenderLeadMarkers:
       reserved = occupied + reserved_readouts
       owner = triangles.get('radar')
       label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels,
-                                           connections=connections, owner=owner.bounds if owner is not None else None)
+                                           connections=connections, owner=owner.bounds if owner is not None else None,
+                                           trial=bool(self._diagnostics.decision and self._diagnostics.decision.get('selection_status') == 'trial'))
       if label_bounds is not None:
         occupied.append(label_bounds)
 
@@ -439,21 +495,30 @@ class DefenderLeadMarkers:
       if refresh or mode_changed or all_source_changed or previous_projection_gate != projection_gate or previous_lead != self._lead_one:
         if all_slots and snapshot is not None and len(snapshot) > 6:
           self._surrounding = tuple(s.target for s in snapshot[6]
-                                    if s.state == 'occupied' and s.target is not None and s.target.distance > 0
+                                    if s.state == 'occupied' and s.reason in (None, 'RANGE_FILTER') and s.target is not None and s.target.distance > 0
                                     and all(math.isfinite(v) for v in (s.target.distance, s.target.lateral, s.target.speed))
                                     and (radar is None or s.slot != radar.slot))
         else:
-          self._surrounding = self._visible_surrounding(targets, radar, occupied, now_ns, rect, renderer)
+          general = (tuple(s.target for s in snapshot[6] if s.state == 'occupied' and s.reason in (None, 'RANGE_FILTER')
+                           and s.target is not None) if snapshot is not None and len(snapshot) > 6 and snapshot[6] else targets)
+          preview = {'time_ns': now_ns, 'mode': 'normal_max4', 'slots': {}, 'gate': None,
+                     'semantics': 'layout preselection, not actual drawing; see render items'}
+          self._surrounding = self._visible_surrounding(general, radar, occupied, now_ns, rect, renderer, audit=preview['slots'])
+          self._general_preview = preview
         self._surrounding_origin = snapshot
         self._surrounding_all_slots = all_slots
       protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height) if all_slots else ()
       self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
                              all_slots=all_slots, protected=protected,
                              connections=connections, projections=slot_projections)
+      if all_slots:
+        self._general_preview = {'time_ns': now_ns, 'mode': 'all_occupied_slots', 'slots': slot_projections,
+                                 'gate': None, 'semantics': 'projection attempts; actual draw calls are in render items'}
     else:
       self._surrounding = ()
       self._surrounding_origin = None
       self._surrounding_all_slots = False
+      self._general_preview = {'time_ns': now_ns, 'gate': projection_gate or 'OPTION_OFF', 'slots': {}}
 
     backgrounds, cells = [], []
     if readout_bounds is not None:
@@ -568,20 +633,27 @@ class DefenderLeadMarkers:
     return occupied
 
   @classmethod
-  def _visible_surrounding(cls, targets, radar, occupied, now_ns, rect, renderer):
-    available = (target for target in targets if target.stable and (radar is None or target.slot != radar.slot))
+  def _visible_surrounding(cls, targets, radar, occupied, now_ns, rect, renderer, *, audit=None):
+    available = (target for target in targets if (radar is None or target.slot != radar.slot)
+                 and target.distance > 0 and all(math.isfinite(v) for v in (target.distance, target.lateral, target.speed)))
     visible = []
     reserved = list(occupied)
     for target in sorted(available, key=lambda t: t.distance):
-      point = cls._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS)
+      projection = {}
+      if audit is not None:
+        audit[target.slot] = projection
+      if len(visible) == MAX_SURROUNDING_MARKERS:
+        projection['reason'] = 'NORMAL_SLOT_LIMIT'
+        continue
+      point = cls._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS, audit=projection)
       if point is None:
         continue
       bounds = cls._marker_bounds(point, SURROUNDING_LABEL_BOUNDS)
       if not any(rl.check_collision_recs(bounds, other) for other in reserved):
         visible.append(target)
         reserved.append(bounds)
-        if len(visible) == MAX_SURROUNDING_MARKERS:
-          break
+      else:
+        projection['reason'] = 'NORMAL_LAYOUT_OVERLAP'
     return tuple(visible)
 
   @staticmethod
@@ -621,8 +693,10 @@ class DefenderLeadMarkers:
         audit.append((target, labels[0]))
 
   @classmethod
-  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None):
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False):
     label = cls._slot_label(target)
+    if label and trial:
+      label += '?'
     if not label:
       if audit is not None:
         audit.append(Element(reason='INVALID_SLOT'))

@@ -69,7 +69,7 @@ class LandRoverLayout(Widget):
     if FEATURES.radar:
       self._lead_markers_toggle = toggle_item(
         lambda: tr("Lead markers"),
-        description=lambda: tr("Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."),
+        description=lambda: tr("Show the Comma model lead and the CAN1 radar candidate with distance and relative speed. A ? after the slot number marks a trial candidate."),
         initial_state=self._params.get_bool("DefenderLeadMarkers"), callback=self._on_lead_markers,
       )
       self._distance_comparison_toggle = toggle_item(

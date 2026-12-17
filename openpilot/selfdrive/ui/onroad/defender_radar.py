@@ -12,7 +12,6 @@ from opendbc.car.landrover.values import CAR, DBC
 
 
 RADAR_DBC_NAME = DBC[CAR.LANDROVER_DEFENDER_2023][Bus.radar]
-MAX_DISTANCE = 100.0
 # Display-only receive watchdog: allow three observed scan periods, bounded even
 # if headers or unrelated CAN traffic continue without a complete radar scan.
 MAX_RECEIVE_GAP_NS = 500_000_000
@@ -204,6 +203,7 @@ class RadarMarkerScans:
     self.targets = ()
     self.received_ns = 0
     self.deadline_ns = 0
+    self._tracking_deadline_ns = 0
     self._periods = deque(maxlen=SCAN_PERIOD_WINDOW)
     self.receipts = {}
     self.slot_states = tuple(('incomplete', 'NO_PUBLICATION') for _ in range(RADAR_SLOT_COUNT))
@@ -213,27 +213,66 @@ class RadarMarkerScans:
     self._generations = [0] * RADAR_SLOT_COUNT
     self._previous_metadata = [None] * RADAR_SLOT_COUNT
     self.lifecycles = ()
+    self.receive_counts = Counter()
+    self.last_processed_ns = self.last_event_ns = 0
+    self.max_event_to_process_ns = 0
 
   def expire(self, time_ns):
+    """Advance the assembler only on the ordered CAN Event timeline."""
     self.decoder.expire(time_ns)
-    if self.deadline_ns and time_ns > self.deadline_ns:
+    if self._tracking_deadline_ns and time_ns > self._tracking_deadline_ns:
       self.previous_scan = None
       self.previous_targets = {}
+      self._periods.clear()
+      self._tracking_deadline_ns = 0
+    self.expire_display(time_ns)
+
+  def expire_display(self, now_ns):
+    # A host idle tick must hide stale display data, but cannot consume the
+    # assembler's deadline: delayed CAN members may still precede that deadline.
+    # The pending assembler remains bounded to one scan and expires when its
+    # Event watermark advances. It is never treated as fresh display evidence.
+    if (self.deadline_ns and now_ns > self.deadline_ns and
+        self.slot_states[0] != ('stale', 'RECEIVE_TIMEOUT')):
       self.targets = ()
       self.deadline_ns = 0
-      self._periods.clear()
       self.receipts = {}
       self.slot_states = tuple(('stale', 'RECEIVE_TIMEOUT') for _ in range(RADAR_SLOT_COUNT))
       self.observations = tuple(SlotObservation(i, 'stale', 'RECEIVE_TIMEOUT', None, None) for i in range(RADAR_SLOT_COUNT))
       self.lifecycles = ()
+
+  def timing(self):
+    pending = self.decoder.current
+    return {'event_ns': self.last_event_ns or None, 'processed_ns': self.last_processed_ns or None,
+            'event_to_process_ns': self.last_processed_ns-self.last_event_ns if self.last_processed_ns else None,
+            'max_event_to_process_ns': self.max_event_to_process_ns,
+            'pending_start_ns': pending.start_ns if pending is not None else None,
+            'tracking_event_deadline_ns': self._tracking_deadline_ns or None,
+            'event_watermark_ns': self.decoder.last_ns, 'counts': dict(self.receive_counts),
+            'clock': 'processed=CLOCK_MONOTONIC; event=producer Event.logMonoTime',
+            'semantics': 'signed host processing age, not physical CAN/USB latency; clock origins must be aligned'}
 
   def snapshot(self):
     # Published objects are replaced atomically by the receiver, never edited by UI.
     return (self.targets, self.receipts, self.slot_states, self.publication, self.decoder.last_result,
             tuple(sorted(self.decoder.result_counts.items())), self.observations)
 
-  def update(self, time_ns, frames):
+  def update(self, time_ns, frames, *, processed_ns=None):
+    if processed_ns is not None:
+      self.last_event_ns, self.last_processed_ns = time_ns, processed_ns
+      self.max_event_to_process_ns = max(self.max_event_to_process_ns, processed_ns-time_ns)
+      self.receive_counts['chunks'] += 1
+      self.receive_counts['radar_frames'] += len(frames)
+      if not frames:
+        self.receive_counts['no_radar_chunks'] += 1
+    # An unrelated/invalid CAN Event is not a radar time watermark. Retain one
+    # bounded assembly until relevant Event time advances, even after idle or
+    # delivery delay. Display freshness is enforced independently below.
+    if not frames:
+      self.expire_display(processed_ns if processed_ns is not None else time_ns)
+      return
     if time_ns < self.decoder.last_ns:
+      self.receive_counts['reordered_chunks'] += 1
       return
     self.expire(time_ns)
     self.decoder.update([(time_ns, frames)])
@@ -257,6 +296,7 @@ class RadarMarkerScans:
     receive_gap = min(MAX_RECEIVE_GAP_NS, MISSED_SCAN_PERIODS * max(self._periods)) if self._periods else MAX_RECEIVE_GAP_NS
     self.received_ns = time_ns
     self.deadline_ns = time_ns + receive_gap
+    self._tracking_deadline_ns = self.deadline_ns
     targets = {}
     receipts = {}
     states = []
@@ -288,8 +328,11 @@ class RadarMarkerScans:
       self._previous_metadata[slot] = metadata
       signal = self.decoder.layout.messages[address].sigs['LATERAL_EST_M']
       lateral = estimate.lateral_raw * signal.factor + signal.offset
+      receipt = receipts[slot]
+      member_deadline = (min(receipt.member2_ns, receipt.member3_ns) + MAX_RECEIVE_GAP_NS
+                         if receipt is not None else estimate.mono_time_ns)
       target = Target(estimate.mono_time_ns, estimate.range_est_m, lateral, estimate.relative_speed_est_mps,
-                      slot=slot, stable=False, valid_until_ns=min(self.deadline_ns, estimate.mono_time_ns + MAX_RECEIVE_GAP_NS))
+                      slot=slot, stable=False, valid_until_ns=min(self.deadline_ns, member_deadline))
       all_targets[slot] = target
       if metadata.index_raw == 0:
         states.append(('observed-empty', 'ZERO_SLOT_INDEX'))
@@ -297,9 +340,15 @@ class RadarMarkerScans:
       if metadata.index_raw != slot + 1:
         states.append(('invalid', 'SLOT_INDEX_MISMATCH'))
         continue
+      if receipt is None:
+        states.append(('incomplete', 'MISSING_MEMBER_RECEIPT'))
+        continue
+      if min(receipt.member2_ns, receipt.member3_ns) < scan.start_ns or max(receipt.member2_ns, receipt.member3_ns) > time_ns:
+        states.append(('invalid', 'MEMBER_RECEIPT_OUTSIDE_PUBLICATION'))
+        continue
       classification, restarted = metadata.classification_raw, metadata.reinitialized
-      if not 1.5 <= estimate.range_est_m <= MAX_DISTANCE:
-        states.append(('occupied', 'RANGE_FILTER'))
+      if not all(math.isfinite(v) for v in (target.distance, target.speed, target.lateral)) or target.distance <= 0:
+        states.append(('invalid', 'INVALID_RADAR_POSITION'))
         continue
       states.append(('incomplete', 'REINITIALIZED') if restarted else ('occupied', None))
       targets[slot] = (target._replace(stable=True), None if restarted else classification)

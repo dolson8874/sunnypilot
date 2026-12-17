@@ -2286,3 +2286,6 @@ msgstr "차선이 선명하면 모델의 조향에 부드러운 중앙 보정을
 
 msgid "support not verified"
 msgstr "지원 미확인"
+
+msgid "Show the Comma model lead and the CAN1 radar candidate with distance and relative speed. A ? after the slot number marks a trial candidate."
+msgstr "콤마 선행차와 CAN1 레이더 후보의 거리 및 상대속도를 표시합니다. ? = 시험 후보"
