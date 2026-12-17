@@ -38,13 +38,10 @@ def model_key(runner: str, chestnut: bool, ref: str | None = None) -> str:
 
 
 def selected_model_support(params, source: str) -> 'BlendfulContract':
-  from openpilot.cereal import custom
-  from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS
-  runner = {custom.ModelManagerSP.Runner.stock: 'stock', custom.ModelManagerSP.Runner.tinygrad: 'tinygrad'}.get(
-    params.get('ModelRunnerTypeCache'), 'unknown')
-  bundle = params.get(ACTIVE_BUNDLE_KEYS[source])
-  ref = bundle.get('ref') if isinstance(bundle, dict) else None
-  return cached_support(params, model_key(runner, source == 'chestnut', ref))
+  # The reviewed specification registry permits configuration without inference.
+  # Actual per-frame correction retains the independent guards below.
+  from openpilot.sunnypilot.models.blendful_support import selected_support
+  return selected_support(params, source)
 
 
 def parsed_input_error(output: dict) -> str | None:
@@ -87,6 +84,8 @@ def verify_parser_contract(parser_class, slices: dict, constants) -> BlendfulCon
         continue
       if not isinstance(sl, slice) or sl.step not in (None, 1):
         return BlendfulContract(False, f"outputMissing:{key}")
+      if type(sl.start) is not int or type(sl.stop) is not int or not 0 <= sl.start < sl.stop:
+        return BlendfulContract(False, f"outputSize:{key}")
       size = sl.stop - sl.start
       if not 0 < size <= 32768:
         return BlendfulContract(False, f"outputSize:{key}")

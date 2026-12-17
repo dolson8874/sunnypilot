@@ -41,6 +41,8 @@ from openpilot.sunnypilot.sunnylink.settings_policy import (
   REMOTE_KEYS, DEVICE_ONLY_KEYS, settings_context, validated_value, effective_preference,
 )
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_PARAM
+from openpilot.sunnypilot.modeld_v2.blendful_runner import BlendfulContract
+from openpilot.sunnypilot.models.blendful_support import support_explanation
 
 SUNNYLINK_ATHENA_HOST = os.getenv('SUNNYLINK_ATHENA_HOST', 'wss://athena.sunnylink.ai')
 
@@ -196,7 +198,9 @@ def getParamsMetadata() -> str:
     schema = generate_schema()
     with settings_context() as state:
       schema["capabilities"] = generate_capabilities(sm=state)
-    schema["capability_labels"] = CAPABILITY_LABELS
+    schema["capability_labels"] = dict(CAPABILITY_LABELS)
+    schema["capability_labels"]['blendful_supported'] = support_explanation(BlendfulContract(
+      schema['capabilities']['blendful_supported'], schema['capabilities']['blendful_support_reason']))
     schema["car_capability_fields"] = CAR_CAPABILITY_FIELDS
     schema["default_model"] = DEFAULT_MODEL
     schema["default_big_model"] = DEFAULT_BIG_MODEL

@@ -19,6 +19,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import HARDWARE
 from opendbc.car.landrover.values import CAR as LANDROVER_CAR
 from openpilot.sunnypilot.modeld_v2.blendful_runner import selected_model_support
+from openpilot.sunnypilot.models.blendful_support import support_status
 from openpilot.sunnypilot.modeld_v2.lane_preference_policy import stationary_edit_allowed, driving_edit_allowed
 from openpilot.sunnypilot.models.helpers import get_active_source
 
@@ -53,6 +54,8 @@ CAPABILITY_FIELDS = (
   "toyota_tss2",
   "custom_model_active",
   "blendful_supported",
+  "blendful_support_status",
+  "blendful_support_reason",
   "lane_preference_edit_allowed",
   "landrover_supported",
   "defender_radar_supported",
@@ -84,7 +87,9 @@ CAPABILITY_LABELS: dict[str, str] = {
   "toyota_enhanced_bsm_available": "Toyota Enhanced BSM available",
   "toyota_tss2": "Toyota TSS2 platform",
   "custom_model_active": "Non-Default model selected",
-  "blendful_supported": "Actual model output verified for Blendful",
+  "blendful_supported": "Model output specification compatible with Blendful",
+  "blendful_support_status": "Blendful specification review status",
+  "blendful_support_reason": "Blendful specification review reason",
   "lane_preference_edit_allowed": "Lane position can be changed in the current driving state",
   "landrover_supported": "Supported Land Rover vehicle selected",
   "defender_radar_supported": "Defender radar display supported on this device and branch",
@@ -265,7 +270,10 @@ def generate_capabilities(params: Params | None = None, *, sm=None, now=None) ->
   caps['ui_recording_supported'] = caps['landrover_supported'] and tici and FEATURES.recording
   source = get_active_source(chestnut=bool(sm['deviceState'].chestnutPresent) if live else None,
                             chestnut_active=params.get('ChestnutActive'), chestnut_loading=params.get('ChestnutLoading'), offroad=offroad)
-  caps['blendful_supported'] = selected_model_support(params, source).supported
+  blendful = selected_model_support(params, source)
+  caps['blendful_supported'] = blendful.supported
+  caps['blendful_support_status'] = support_status(blendful)
+  caps['blendful_support_reason'] = blendful.detail
   available = caps['blendful_supported'] and params.get_bool('Blendful')
   caps['lane_preference_edit_allowed'] = bool(available and live and (offroad or
     stationary_edit_allowed(sm, now) or driving_edit_allowed(sm, now)))

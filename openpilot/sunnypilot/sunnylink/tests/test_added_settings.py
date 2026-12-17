@@ -114,6 +114,9 @@ def test_drops_stale_queued_state_and_unknown_model(context):
   assert params.get('DefenderLeadMarkers') is None
   sm.logMonoTime['deviceState'] += 5_000_000_000
   params.remove(SUPPORT_PARAM)
+  # Unknown versions stay pending even if an old onroad result was present.
+  params.put('ModelRunnerTypeCache', int(custom.ModelManagerSP.Runner.tinygrad), block=True)
+  params.put('ModelManager_ActiveBundle', {'ref':'unreviewed'}, block=True)
   sunnylinkd.saveParams({'Blendful':encode(False),PREFERENCE_PARAM:encode(2)})
   assert params.get_bool('Blendful') and params.get(PREFERENCE_PARAM) is None
 
@@ -252,3 +255,24 @@ def test_existing_rpc_with_native_local_messaging_context(context, monkeypatch):
   assert metadata['capabilities']['lane_preference_edit_allowed']
   sunnylinkd.saveParams({PREFERENCE_PARAM:encode(-8)})
   assert params.get(PREFERENCE_PARAM)==-8
+
+
+def test_offroad_settings_use_review_registry_without_an_onroad_cache(context):
+  params, sm = context
+  params.remove(SUPPORT_PARAM)
+  assert not sm['deviceState'].started
+  sunnylinkd.saveParams({'Blendful': encode(True), PREFERENCE_PARAM: encode(-4)})
+  assert params.get_bool('Blendful') and params.get(PREFERENCE_PARAM) == -4
+  schema = json.loads(gzip.decompress(base64.b64decode(sunnylinkd.getParamsMetadata())))
+  assert schema['capabilities']['blendful_supported']
+  assert schema['capabilities']['blendful_support_status'] == 'supported'
+  assert schema['capabilities']['blendful_support_reason'] == 'compatible'
+  assert params.get(SUPPORT_PARAM) is None
+  params.put('ModelRunnerTypeCache', int(custom.ModelManagerSP.Runner.tinygrad), block=True)
+  params.put('ModelManager_ActiveBundle', {'ref':'future', 'runner':'tinygrad','minimumSelectorVersion':21}, block=True)
+  schema = json.loads(gzip.decompress(base64.b64decode(sunnylinkd.getParamsMetadata())))
+  assert not schema['capabilities']['blendful_supported']
+  assert schema['capabilities']['blendful_support_status'] == 'pending'
+  assert 'pending' in schema['capability_labels']['blendful_supported']
+  sunnylinkd.saveParams({PREFERENCE_PARAM: encode(8)})
+  assert params.get(PREFERENCE_PARAM) == -4 and params.get_bool('Blendful')

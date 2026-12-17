@@ -129,6 +129,13 @@ def blendful_available() -> bool:
   return bool(getattr(ui_state, "blendful_supported", False))
 
 
+def blendful_support_description() -> str:
+  from openpilot.sunnypilot.modeld_v2.blendful_runner import BlendfulContract
+  from openpilot.sunnypilot.models.blendful_support import support_explanation
+  detail = getattr(ui_state, 'blendful_support_detail', 'reviewPending:modelVersion')
+  return tr(support_explanation(BlendfulContract(blendful_available(), detail)))
+
+
 def lane_preference_available() -> bool:
   return blendful_available() and ui_state.params.get_bool("Blendful")
 

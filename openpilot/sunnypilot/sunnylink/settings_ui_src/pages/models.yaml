@@ -14,7 +14,7 @@ sections:
   - key: Blendful
     widget: toggle
     title: Blendful (Alpha)
-    description: Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear. Yields around obstacles. Available only after the selected model's actual output has passed Blendful compatibility checks, including supported Default models.
+    description: Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear. Yields around obstacles. Available offroad for models registered with a compatible output specification and parser, including supported Default models. Unreviewed model versions remain pending. Actual correction still requires valid live inputs and existing driving conditions.
     enablement:
       - type: capability
         field: blendful_supported

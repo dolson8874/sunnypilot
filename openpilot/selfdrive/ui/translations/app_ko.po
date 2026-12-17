@@ -2272,8 +2272,17 @@ msgstr "레이더 거리(시험)"
 msgid "Show test, model and radar distances on one row, with relative speeds below. Yellow test distance = radar - 4.82 m; marker positions stay unchanged."
 msgstr "거리 세 값은 위에, 상대속도는 아래에 표시합니다. 황색 시험 거리 = 레이더 거리 - 4.82m. 마커 위치는 그대로 유지됩니다."
 
-msgid "Blendful support is checked when the model starts."
-msgstr "모델이 시작될 때 Blendful 지원 여부를 확인합니다."
+msgid "Blendful compatibility review is pending for this model version and runner."
+msgstr "이 모델 버전과 실행 방식의 Blendful 호환성 확인을 기다리고 있습니다."
+
+msgid "Blendful requires path, lane position, probability and uncertainty outputs."
+msgstr "Blendful에는 경로, 차선 위치, 확률 및 불확실성 출력이 필요합니다."
+
+msgid "The selected model output specification is incompatible with Blendful."
+msgstr "선택한 모델의 출력 규격이 Blendful과 호환되지 않습니다."
+
+msgid "Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear. Yields around obstacles. Available when the selected model's output specification is compatible."
+msgstr "차선이 선명하면 모델의 조향에 부드러운 중앙 보정을 더합니다. 장애물 주변에서는 보정을 줄입니다. 선택한 모델의 출력 규격이 호환되면 설정할 수 있습니다."
 
 msgid "support not verified"
 msgstr "지원 미확인"

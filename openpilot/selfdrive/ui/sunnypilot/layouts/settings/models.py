@@ -9,7 +9,7 @@ import time
 import raylib_nb as rl
 
 from openpilot.cereal import custom
-from openpilot.selfdrive.ui.sunnypilot.model_info import (blendful_available, current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
+from openpilot.selfdrive.ui.sunnypilot.model_info import (blendful_available, blendful_support_description, current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                          lane_preference_label, save_lane_preference)
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_PARAM
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, resolve_bundle_by_ref
@@ -108,7 +108,7 @@ class ModelsLayout(Widget):
     self.lagd_toggle = toggle_item_sp(tr("Live Learning Steer Delay"), "", param="LagdToggle")
 
     self._blendful_desc = tr("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear." +
-                             " Yields around obstacles. Not available with the Default model.")
+                             " Yields around obstacles. Available when the selected model's output specification is compatible.")
     self.blendful_toggle = toggle_item_sp(tr("Blendful (Alpha)"), self._blendful_desc, param="Blendful")
 
     self.lane_preference_control = OptionControlSP(
@@ -354,7 +354,7 @@ class ModelsLayout(Widget):
       self.blendful_toggle.action_item.set_enabled(False)
 
     blendful_desc = self._blendful_desc if blendful_allowed else \
-      f"<b>{tr('Blendful support is checked when the model starts.')}</b><br><br>{self._blendful_desc}"
+      f"<b>{blendful_support_description()}</b><br><br>{self._blendful_desc}"
     if self.blendful_toggle.description != blendful_desc:
       self.blendful_toggle.set_description(blendful_desc)
       self.blendful_toggle.show_description(not blendful_allowed)
