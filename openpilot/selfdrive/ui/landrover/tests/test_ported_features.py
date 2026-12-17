@@ -122,8 +122,8 @@ def test_compact_controls_do_not_reintroduce_brand_specific_mads_toggles(compact
   monkeypatch.setattr(mici,'ui_state',state)
   monkeypatch.setattr(mici,'lane_preference_available',lambda:False)
   panel=mici.LandRoverSettingsMici(lane_preference_page=Mock())
-  assert not hasattr(panel._steering_page,'_independent')
-  assert not hasattr(panel._steering_page,'_rr2017_mads')
+  assert not hasattr(panel, '_steering_page')
+  assert not hasattr(panel, '_steering_button')
   panel._record_screen(True)
   state.set_ui_recording_mode.assert_called_once_with('on')
   assert panel._fpga_page.controller is not None
