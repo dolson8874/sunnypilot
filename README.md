@@ -86,6 +86,8 @@ Run `bash -n /data/continue.sh`, then reboot while the vehicle cable is disconne
 
 On C3, pandad selects the internal DOS USB port and checks the matching firmware signature and protocol. The first bench launch may update the internal Panda firmware. Retain a known-compatible Panda image for rollback as well as the previous app backup.
 
+F4 USB, CAN and fan interrupts use Panda's tracked NVIC helpers so the register check sees their actual configuration. The new relay-pin output readback diagnostic is unverified for the C3/DOS open-drain circuit and is not evaluated on that board; this is not a passed readback test. Its firmware startup log states this limitation. Existing C3 relay commands, harness detection and vehicle safety checks remain active. Red Panda, C3X and C4 retain their existing relay-pin readback checks. Device confirmation after rebuilding and installing the matching Panda firmware remains necessary.
+
 ### Update an existing C3 checkout
 
 From the already active checkout:
