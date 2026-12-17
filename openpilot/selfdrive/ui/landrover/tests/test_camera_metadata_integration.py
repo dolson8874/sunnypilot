@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import json
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 import pytest
 
 from openpilot.selfdrive.ui.onroad import cameraview as camera, augmented_road_view as road
@@ -16,49 +16,39 @@ class Probe(camera.CameraView):
   _observe_camera_frame = road.AugmentedRoadView._observe_camera_frame
 
   def __init__(self):
-    # Skip window, EGL and real IPC setup; exercise the production draw methods.
+    # Skip window and real IPC setup; exercise the production draw methods.
     pass
 
   def close(self):
     pass
 
 
-def make_view(monkeypatch, egl=True, enabled=True):
-  monkeypatch.setattr(camera, 'COMMA_HARDWARE', egl)
-  for name in ('begin_shader_mode', 'end_shader_mode', 'set_shader_value_texture', 'update_texture'):
-    monkeypatch.setattr(rl, name, Mock())
-  monkeypatch.setattr(camera, 'bind_egl_image_to_texture', Mock())
+def make_view(monkeypatch, enabled=True):
+  monkeypatch.setattr(rl.cpu, 'target_raylib', Mock())
   calls = []
-  def record(texture, source, dest, origin, rotation, color):
-    calls.append((texture.id, tuple(getattr(source, n) for n in ('x','y','width','height')),
-                  tuple(getattr(dest, n) for n in ('x','y','width','height')), (origin.x,origin.y), rotation,
-                  tuple(color)))
-  monkeypatch.setattr(rl, 'draw_texture_pro', record)
-  frame = SimpleNamespace(frame_id=7, idx=2, width=4, height=4, uv_offset=16, data=memoryview(bytearray(24)))
+  def record(data, uv_offset, stride, width, height, dest, mirror, curve, saturation, new_frame):
+    calls.append((uv_offset, stride, width, height, (dest.x, dest.y, dest.width, dest.height), mirror, saturation))
+  monkeypatch.setattr(rl.cpu, 'nv12', record)
+  frame = SimpleNamespace(frame_id=7, idx=2, width=4, height=4, stride=4, uv_offset=16, data=memoryview(bytearray(24)))
   buffers = [frame]
   client = SimpleNamespace(frame_id=7, timestamp_sof=STAMP-40, timestamp_eof=STAMP-20, valid=False,
                            is_connected=lambda: True, recv=lambda timeout_ms: buffers.pop(0) if buffers else None)
   view = Probe()
   view._camera_metadata = CameraFrameMetadata(clock=lambda: STAMP) if enabled else None
   view._camera_metadata_enabled = enabled
-  view._stream_type, view._switching = 0, False
+  view._stream_type, view._switching, view._new_frame = 0, False, True
   view.frame, view.client = None, client
   view._ensure_connection = lambda: view.client.is_connected()
   view._calc_frame_matrix = lambda rect: np.eye(3)
   view._placeholder_color = None
-  view._texture_needs_update = False
-  view.texture_y, view.texture_uv = SimpleNamespace(id=2), SimpleNamespace(id=3)
-  view.egl_texture, view.egl_images = SimpleNamespace(id=4), {2: 1}
-  view.shader, view._texture1_loc = SimpleNamespace(id=0), 0
   return view, frame, calls
 
 
-@pytest.mark.parametrize('egl', (False, True))
-def test_actual_draws_are_unchanged_and_reused_frames_keep_received_metadata(monkeypatch, egl):
-  base, _, baseline = make_view(monkeypatch, egl, enabled=False)
+def test_actual_draws_are_unchanged_and_reused_frames_keep_received_metadata(monkeypatch):
+  base, _, baseline = make_view(monkeypatch, enabled=False)
   base._render(rl.Rectangle(10,20,100,100))
   expected = baseline.copy()
-  view, frame, calls = make_view(monkeypatch, egl)
+  view, frame, calls = make_view(monkeypatch)
   view._render(rl.Rectangle(10,20,100,100))
   meta = view._camera_metadata.context(frame, view.client, view.stream_type)
   assert calls == expected and meta['frame_id'] == 7 and meta['draw_called']
@@ -87,20 +77,18 @@ def test_actual_stream_switch_captures_target_receipt_before_client_swap(monkeyp
   assert not meta['reused_buffer'] and meta['unknown_reason'] is None
 
 
-def test_failed_egl_does_not_claim_a_camera_draw(monkeypatch):
+def test_failed_cpu_projection_does_not_claim_a_camera_draw(monkeypatch):
   view, frame, calls = make_view(monkeypatch)
-  view.egl_images = {}
-  frame.stride, frame.fd = 4, 0
-  monkeypatch.setattr(camera, 'create_egl_image', lambda *args: None)
-  view._render(rl.Rectangle(0,0,100,100))
+  monkeypatch.setattr(rl.cpu, 'nv12', Mock(side_effect=RuntimeError('injected projection failure')))
+  with pytest.raises(RuntimeError, match='injected projection failure'):
+    view._render(rl.Rectangle(0,0,100,100))
   meta = view._camera_metadata.context(frame, view.client, 0)
   assert not calls and not meta['draw_called'] and meta['frame_id'] is None
   assert meta['unknown_reason'] == 'NO_CAMERA_DRAW'
 
 
-@pytest.mark.parametrize('egl', (False, True))
-def test_bad_optional_metadata_keeps_camera_rendering(monkeypatch, egl):
-  view, frame, calls = make_view(monkeypatch, egl)
+def test_bad_optional_metadata_keeps_camera_rendering(monkeypatch):
+  view, frame, calls = make_view(monkeypatch)
   view.client.timestamp_sof = -1
   view._render(rl.Rectangle(0,0,100,100))
   meta = view._camera_metadata.context(frame, view.client, 0)

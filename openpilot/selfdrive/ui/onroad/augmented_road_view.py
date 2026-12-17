@@ -1,5 +1,5 @@
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 from openpilot.cereal import log
 from openpilot.common.hardware import HARDWARE
 from opendbc.car.landrover.values import CAR

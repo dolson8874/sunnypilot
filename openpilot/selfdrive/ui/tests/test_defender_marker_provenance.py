@@ -2,7 +2,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 
 from openpilot.cereal import log
@@ -38,7 +38,7 @@ def scene(monkeypatch):
   monkeypatch.setattr(markers.gui_app, 'font', Mock())
   monkeypatch.setattr(markers, 'font_fallback', lambda font: font)
   monkeypatch.setattr(markers, 'measure_text_cached', lambda font, text, size: rl.Vector2(.42 * len(text) * size, size))
-  calls = {name: Mock() for name in ('draw_triangle', 'draw_text_ex', 'draw_rectangle_rounded', 'draw_line_ex')}
+  calls = {name: Mock() for name in ('draw_triangle_fan', 'draw_text_ex', 'draw_rectangle_rounded', 'draw_line_ex')}
   for name, call in calls.items():
     monkeypatch.setattr(rl, name, call)
   target = Target(NOW - 20, 30., 0., -1., slot=4, valid_until_ns=NOW + 400_000_000)
@@ -254,7 +254,7 @@ def test_history_gap_and_payload_cap_are_explicit():
 def test_diagnostic_failure_does_not_stop_draw_or_receiver(scene, monkeypatch):
   monkeypatch.setattr(scene.widget._render_diagnostics, 'record', Mock(side_effect=ValueError('injected')))
   scene.widget.draw(scene.rect, scene.renderer, scene.sm)
-  assert scene.calls['draw_triangle'].called and scene.widget._render_pending is None
+  assert scene.calls['draw_triangle_fan'].called and scene.widget._render_pending is None
   assert scene.widget._render_diagnostics.failures == 1
   monkeypatch.setattr(markers.cloudlog, 'event', Mock(side_effect=OSError('injected')))
   scene.widget._publish_receiver_state(SimpleNamespace(snapshot=lambda: scene.widget._snapshot))

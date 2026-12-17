@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 from opendbc.car.landrover.values import CAR
 from openpilot.cereal import log

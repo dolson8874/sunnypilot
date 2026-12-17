@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import log
 from openpilot.selfdrive.ui.sunnypilot.model_info import (BELOW_STEER_SPEED_WARNING, current_lane_preference, lane_preference_label,
@@ -49,8 +49,8 @@ class OnroadLanePreference:
     panel = self._panel()
     if panel is None:
       trigger = self._press_trigger if self._press_trigger is not None else self._trigger
-      return "open" if trigger is not None and rl.check_collision_point_rec(pos, trigger) else None
-    if not rl.check_collision_point_rec(pos, panel):
+      return "open" if trigger is not None and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), trigger) else None
+    if not rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), panel):
       return None
     if pos.x < panel.x + self._button_width():
       return "left"

@@ -1,6 +1,6 @@
 """Optional receive indicator, independent of engagement and logging control."""
 import time
-import pyray as rl
+import raylib_nb as rl
 
 from opendbc.car.landrover.values import CAR
 

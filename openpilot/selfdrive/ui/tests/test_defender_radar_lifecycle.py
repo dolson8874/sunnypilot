@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers

@@ -2,7 +2,7 @@ import math
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 
 from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
@@ -104,11 +104,11 @@ def test_radar_candidates_require_consecutive_can1_scans():
 
 def test_filled_marker_uses_projected_tip_and_split_colors(monkeypatch):
   draw_triangle = Mock()
-  monkeypatch.setattr(rl, "draw_triangle", draw_triangle)
+  monkeypatch.setattr(rl, "draw_triangle_fan", draw_triangle)
 
   markers.DefenderLeadMarkers._draw_marker((100., 90.), markers.COMMA_COLOR, markers.RADAR_COLOR)
 
-  outline, left, right = [call.args for call in draw_triangle.call_args_list]
+  outline, left, right = [(*call.args[0], call.args[2]) for call in draw_triangle.call_args_list]
   assert outline[1].x == 100. and outline[1].y == 90.
   assert outline[3] == rl.BLACK
   assert left[3] == markers.COMMA_COLOR
@@ -325,7 +325,7 @@ def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
   monkeypatch.setattr(markers, 'font_fallback', lambda font: font)
   monkeypatch.setattr(markers, 'measure_text_cached', lambda font, text, size: rl.Vector2(.42 * len(text) * size, size))
   triangles, texts, backgrounds = Mock(), Mock(), Mock()
-  monkeypatch.setattr(rl, 'draw_triangle', triangles)
+  monkeypatch.setattr(rl, 'draw_triangle_fan', triangles)
   monkeypatch.setattr(rl, 'draw_text_ex', texts)
   monkeypatch.setattr(rl, 'draw_rectangle_rounded', backgrounds)
   model = SimpleNamespace(timestampEof=START, leadsV3=[SimpleNamespace(prob=.9, x=[31.52], y=[0.], v=[10.])],

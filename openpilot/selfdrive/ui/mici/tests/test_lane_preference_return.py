@@ -7,14 +7,14 @@ from openpilot.system.ui.lib.application import GuiApplication
 
 def make_navigation(monkeypatch):
   clock = SimpleNamespace(now=100.0)
-  state = SimpleNamespace(started=True, sm={"carState": SimpleNamespace(standstill=True)})
+  state = SimpleNamespace(started=True, ignition=True, sm={"carState": SimpleNamespace(standstill=True)})
   page = SimpleNamespace(enabled=True, is_dismissing=False, _return_at=None, _level=0,
                          RETURN_DELAY=editor.LanePreferencePage.RETURN_DELAY)
   page.drive_return_due = lambda: editor.LanePreferencePage.drive_return_due(page)
   page.cancel_drive_return = lambda: editor.LanePreferencePage.cancel_drive_return(page)
   scrolls = []
   layout = SimpleNamespace(_onboarding_window=object(), _settings_layout=SimpleNamespace(lane_preference_page=page),
-                           _prev_onroad=True, _prev_standstill=True, _onroad_time_delay=None,
+                           _prev_onroad=True, _prev_standstill=True, _prev_ignition=True, _onroad_time_delay=None,
                            _home_layout="home", _onroad_layout="road", _scroll_to=scrolls.append)
   app = SimpleNamespace(_nav_stack=[layout, object(), page], sunnypilot_ui=lambda: True)
   app.widget_in_stack = lambda widget: any(item is widget for item in app._nav_stack)

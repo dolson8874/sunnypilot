@@ -10,6 +10,12 @@ This README describes **`test/lrmaster-SP-tici-flexraylog-v2-wip`**, the C3 bran
 
 The C3 uses **StarPilot AGNOS 20.5.5** as its operating system. The application, UI, model manager, and vehicle integration come from **sunnypilot `test/lrmaster-SP-wip`**. This port also brings StarPilot’s AR0231 camera support into sunnypilot’s camera service.
 
+### Upstream integration baseline
+
+This WIP integrates sunnypilot master `1f7b11eafae9` (openpilot **1.0**, sunnypilot **2026.003.000**). Land Rover DBCs, MADS behavior, steering limits and branch-specific logging remain enabled. App and submodule commits must be updated together; rebuild the Python environment and native components for the new `raylib_nb` UI and messaging APIs before testing. Native and host checks do not establish vehicle compatibility.
+
+The C3 port retains **StarPilot AGNOS 20.5.5** and F4 support. It does not install upstream AGNOS 20.8 or use the old AGNOS 12.8 branch. Actual C3 OS, camera, USB and steering operation with openpilot 1.0 still require device validation.
+
 ### First install on comma three
 
 Keep the device powered with the vehicle cable disconnected while preparing the app and checking the first boot.
@@ -523,7 +529,7 @@ When integrating an upstream release, merge and publish the forked `panda` and `
 commits first, then record their new pointers here. The commits must be reachable from the URLs in `.gitmodules`.
 This branch integrates upstream master directly; it does not merge the release stabilization history first.
 Source packages now live under `openpilot/`; use the repository root for SCons and dependency setup.
-The base WIP defaults to AGNOS 19.9. This test branch requires StarPilot C3 AGNOS 20.5.5 and awaits device and vehicle validation.
+The base WIP defaults to AGNOS 20.8-sunnypilot.1. This test branch requires StarPilot C3 AGNOS 20.5.5 and awaits device and vehicle validation.
 
 Land Rover uses safety model **39** because upstream uses **35 for BYD**, **36 for Volvo**,
 **37 for BMW**, and **38 for MG**. Upgrade the application and Panda firmware together.

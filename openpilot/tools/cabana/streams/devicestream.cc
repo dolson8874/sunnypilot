@@ -19,7 +19,7 @@
 
 // DeviceStream
 
-DeviceStream::DeviceStream(std::string address) : zmq_address(std::move(address)) {
+DeviceStream::DeviceStream(std::string address) : remote_address(std::move(address)) {
 }
 
 DeviceStream::~DeviceStream() {
@@ -46,10 +46,9 @@ void DeviceStream::stopBridge() {
 }
 
 void DeviceStream::start() {
-  if (!zmq_address.empty()) {
+  if (!remote_address.empty()) {
     stopBridge();
-    const std::string path = (executableDir() / "../../cereal/messaging/bridge").lexically_normal().string();
-    const char *can_filter = "can,flexray";
+    const std::string path = (executableDir() / "../../system/webrtc/bridge.py").lexically_normal().string();
 
     // Self-pipe: write end is CLOEXEC so it closes on successful exec. If exec
     // fails, the child writes errno and the parent aborts stream start.
@@ -63,7 +62,7 @@ void DeviceStream::start() {
     if (pid == 0) {
       ::close(err_pipe[0]);
       ::fcntl(err_pipe[1], F_SETFD, FD_CLOEXEC);
-      execl(path.c_str(), path.c_str(), zmq_address.c_str(), can_filter, static_cast<char *>(nullptr));
+      execl(path.c_str(), path.c_str(), remote_address.c_str(), "can,flexray", static_cast<char *>(nullptr));
       const int err = errno;
       (void)!::write(err_pipe[1], &err, sizeof(err));
       _exit(127);
@@ -94,18 +93,15 @@ void DeviceStream::start() {
 }
 
 void DeviceStream::streamThread() {
-  zmq_address.empty() ? unsetenv("ZMQ") : setenv("ZMQ", "1", 1);
-
-  std::unique_ptr<Context> context(Context::create());
-  std::unique_ptr<Poller> poller(Poller::create());
+  Poller poller;
   std::vector<std::unique_ptr<SubSocket>> sockets;
   for (const auto *name : {"can", "flexray"}) {
-    sockets.emplace_back(SubSocket::create(context.get(), name, "127.0.0.1", false, true, services.at(name).queue_size));
+    sockets.emplace_back(SubSocket::create(name, false, services.at(name).queue_size));
     assert(sockets.back() != nullptr);
-    poller->registerSocket(sockets.back().get());
+    poller.registerSocket(sockets.back().get());
   }
   while (!exit_) {
-    for (auto *socket : poller->poll(50)) {
+    for (auto *socket : poller.poll(50)) {
       std::unique_ptr<Message> msg(socket->receive(true));
       if (msg) handleEvent(kj::ArrayPtr<capnp::word>((capnp::word*)msg->getData(), msg->getSize() / sizeof(capnp::word)));
     }

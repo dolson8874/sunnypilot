@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 from opendbc.car.landrover.values import CAR
 
@@ -45,7 +45,7 @@ def test_rr2017_uses_standard_uem_and_brake_choices(settings, mode):
   assert not hasattr(page, '_rr2017_note')
   assert not page._main_cruise_toggle.action_item.get_state()
   assert params.get_bool('MadsMainCruiseAllowed')
-  assert page._steering_mode.action_item.get_selected_button() == mode
+  assert page._steering_mode.action_item.selected_button == mode
   assert params.get('MadsSteeringMode') == mode and not params.get_bool('MadsUnifiedEngagementMode')
 
 
@@ -56,12 +56,12 @@ def test_linked_brake_display_does_not_overwrite_saved_brake_or_uem(settings, mo
   params.put_bool('MadsUnifiedEngagementMode', True, block=True)
   page = mads_settings.MadsSettingsLayout(lambda: None)
   page._update_toggles()
-  assert page._steering_mode.action_item.get_selected_button() == mode
+  assert page._steering_mode.action_item.selected_button == mode
   assert params.get('MadsSteeringMode') == mode
   assert params.get_bool('MadsUnifiedEngagementMode')
   params.put_bool("MadsUnifiedEngagementMode", False, block=True)
   page._update_toggles()
-  assert page._steering_mode.action_item.get_selected_button() == mode
+  assert page._steering_mode.action_item.selected_button == mode
 
 
 @pytest.mark.parametrize('mode', (0, 1, 2))
@@ -74,7 +74,7 @@ def test_linked_brake_options_remain_selectable_onroad(settings, mode):
   page = mads_settings.MadsSettingsLayout(lambda: None)
   page._update_toggles()
   assert page._steering_mode.action_item.enabled
-  assert page._steering_mode.action_item.get_selected_button() == mode
+  assert page._steering_mode.action_item.selected_button == mode
   assert not page._unified_engagement_toggle.action_item.enabled
 
 

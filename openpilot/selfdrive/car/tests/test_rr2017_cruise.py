@@ -231,7 +231,7 @@ def test_rr2017_wire_target_and_legacy_cluster_display_are_separate(monkeypatch,
   controls = SimpleNamespace(deprecated=SimpleNamespace(vCruise=255))
   class Streams(dict):
     recv_frame = {'carState': 1}
-  ui = SimpleNamespace(is_metric=metric_ui, started_frame=0, sm=Streams(carState=state, controlsState=controls))
+  ui = SimpleNamespace(is_metric=metric_ui, received_since_started=lambda _: True, started_frame=0, sm=Streams(carState=state, controlsState=controls))
   monkeypatch.setattr(hud_renderer, 'ui_state', ui)
   renderer = hud_renderer.HudRenderer.__new__(hud_renderer.HudRenderer)
   renderer.v_ego_cluster_seen = False

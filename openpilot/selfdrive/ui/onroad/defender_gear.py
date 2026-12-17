@@ -2,7 +2,7 @@ import threading
 import time
 
 from capnp import KjException
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime

@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 import pytest
 
 from openpilot.selfdrive.ui.landrover.marker_projection import GroundSurface

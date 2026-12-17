@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import sys
 import hashlib
 import json
 import lzma

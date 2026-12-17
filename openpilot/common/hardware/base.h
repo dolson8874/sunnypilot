@@ -13,7 +13,6 @@ public:
   static std::string get_name() { return ""; }
   static cereal::InitData::DeviceType get_device_type() { return cereal::InitData::DeviceType::UNKNOWN; }
 
-  static std::string get_serial() { return "cccccc"; }
 
   static int get_voltage() { return -1; }
   static int get_current() { return -1; }

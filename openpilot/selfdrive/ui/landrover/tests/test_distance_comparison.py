@@ -1,7 +1,7 @@
 import gzip
 import json
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 
 from openpilot.selfdrive.ui.landrover.distance_comparison import OFFSET_M, candidate_distance, candidate_text

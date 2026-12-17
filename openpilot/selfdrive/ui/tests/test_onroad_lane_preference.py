@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import log
 from openpilot.selfdrive.ui.mici.onroad import augmented_road_view as compact_view
@@ -287,8 +287,9 @@ def test_compact_wheel_target_tracks_the_visible_normal_wheel(monkeypatch):
 
     def update(self, value):
       self.x = value
+      return value
 
-  state = SimpleNamespace(status=compact_hud.UIStatus.LAT_ONLY, sm={"carState": SimpleNamespace(steeringAngleDeg=15)})
+  state = SimpleNamespace(started=True, received_since_started=lambda _: True, status=compact_hud.UIStatus.LAT_ONLY, sm={"carState": SimpleNamespace(steeringAngleDeg=15)})
   monkeypatch.setattr(compact_hud, "ui_state", state)
   monkeypatch.setattr(compact_hud.gui_app, "sunnypilot_ui", lambda: True)
   for method in ("draw_texture_pro", "draw_texture_ex"):
@@ -297,14 +298,16 @@ def test_compact_wheel_target_tracks_the_visible_normal_wheel(monkeypatch):
   hud._txt_wheel = hud._txt_wheel_critical = SimpleNamespace(width=50, height=50)
   hud._txt_exclamation_point = SimpleNamespace(width=9, height=44)
   hud._turn_intent = SimpleNamespace(render=lambda _: None)
-  hud._wheel_alpha_filter, hud._wheel_y_filter = Filter(), Filter()
+  hud._wheel_angle_filter, hud._wheel_critical_filter = Filter(), Filter()
+  hud._status = SimpleNamespace(weight=lambda status: float(status == state.status), color=lambda _: rl.WHITE)
+  hud._txt_wheel_highlight = hud._txt_wheel
   hud._show_wheel_critical = False
   bsm = SimpleNamespace(detected=False)
   hud._has_blind_spot_detected = lambda: bsm.detected
   rect = rl.Rectangle(5, 7, 476, 240)
   hud._draw_steering_wheel(rect)
   touch_rect = hud.wheel_touch_rect()
-  assert (touch_rect.x, touch_rect.y, touch_rect.width, touch_rect.height) == (26, 183, 50, 50)
+  assert (touch_rect.x, touch_rect.y, touch_rect.width, touch_rect.height) == (218, 187, 50, 50)
   bsm.detected = True
   assert hud.wheel_touch_rect() is None
   hud._draw_steering_wheel(rect)
@@ -386,7 +389,7 @@ def test_blendful_display_units_do_not_change_correction(metric, expected, monke
   monkeypatch.setattr(blendful, 'ui_state', SimpleNamespace(is_metric=metric))
   monkeypatch.setattr(blendful.gui_app, 'font', lambda _: None)
   monkeypatch.setattr(blendful, 'measure_text_cached', lambda *args: rl.Vector2(100, 44))
-  for name in ('draw_rectangle_rounded', 'draw_rectangle', 'draw_triangle'):
+  for name in ('draw_rectangle_rounded', 'draw_rectangle', 'draw_triangle_fan'):
     monkeypatch.setattr(rl, name, Mock())
   drawn = Mock()
   monkeypatch.setattr(rl, 'draw_text_ex', drawn)

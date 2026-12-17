@@ -1,6 +1,6 @@
 """Lane preference editor; existing menu and onroad callers share one instance."""
 import time
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,

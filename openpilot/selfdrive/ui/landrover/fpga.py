@@ -8,7 +8,7 @@ import math
 from html import escape
 from concurrent.futures import Future
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import ACTIVE_PHASES, STATE_DIR, blocked, boot_id, lease, read_status

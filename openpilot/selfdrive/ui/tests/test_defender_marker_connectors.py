@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 
 from openpilot.selfdrive.ui.onroad.defender_lead_markers import (

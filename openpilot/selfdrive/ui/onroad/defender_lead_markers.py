@@ -5,7 +5,7 @@ import time
 from typing import NamedTuple
 
 from capnp import KjException
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.cereal import messaging
 from openpilot.common.realtime import drop_realtime
@@ -746,7 +746,7 @@ class DefenderLeadMarkers:
     half_width = width / 2
     left = rl.Vector2(top_x - half_width, top_y)
     right = rl.Vector2(top_x + half_width, top_y)
-    rl.draw_triangle(left, rl.Vector2(x, y), right, rl.BLACK)
+    rl.draw_triangle_fan([left, rl.Vector2(x, y), right], 3, rl.BLACK)
 
     inset = MARKER_OUTLINE / height
     inner_y = top_y + MARKER_OUTLINE
@@ -754,11 +754,11 @@ class DefenderLeadMarkers:
     inner_right = rl.Vector2(right.x + (x - right.x) * inset - MARKER_OUTLINE, inner_y)
     inner_tip = rl.Vector2(x + 1.7 * inset * top_offset, y - 1.7 * MARKER_OUTLINE)
     if left_color == right_color:
-      rl.draw_triangle(inner_left, inner_tip, inner_right, left_color)
+      rl.draw_triangle_fan([inner_left, inner_tip, inner_right], 3, left_color)
     else:
       middle = rl.Vector2((inner_left.x + inner_right.x) / 2, inner_y)
-      rl.draw_triangle(inner_left, inner_tip, middle, left_color)
-      rl.draw_triangle(middle, inner_tip, inner_right, right_color)
+      rl.draw_triangle_fan([inner_left, inner_tip, middle], 3, left_color)
+      rl.draw_triangle_fan([middle, inner_tip, inner_right], 3, right_color)
 
   @staticmethod
   def _readout_bounds(rect, *, bottom_debug=False, right_debug=False, alert_height=0):

@@ -2,7 +2,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.car.landrover.fpga.monitor import NoticeView, TARGET
 from openpilot.selfdrive.ui.landrover import fpga_notice as module

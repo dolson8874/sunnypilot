@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from threading import Event
 
-import pyray as rl
+import raylib_nb as rl
 import pytest
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.landrover import fpga
