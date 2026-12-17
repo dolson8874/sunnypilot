@@ -2,6 +2,8 @@ import time
 import pyray as rl
 from enum import IntEnum
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.landrover.fpga_notice import OffroadFpgaNotice
 from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert, OffroadAlert
 from openpilot.selfdrive.ui.widgets.prime import PrimeWidget
 from openpilot.selfdrive.ui.widgets.setup import SetupWidget
@@ -52,6 +54,7 @@ class HomeLayout(Widget):
     self.update_notif_rect = rl.Rectangle(0, 0, 200, HEADER_HEIGHT - 10)
     self.alert_notif_rect = rl.Rectangle(0, 0, 220, HEADER_HEIGHT - 10)
 
+    self._fpga_notice = OffroadFpgaNotice()
     self._prime_widget = PrimeWidget()
     self._setup_widget = SetupWidget()
 
@@ -179,7 +182,8 @@ class HomeLayout(Widget):
     self.offroad_alert.render(self.content_rect)
 
   def _render_left_column(self):
-    self._prime_widget.render(self.left_column_rect)
+    if not self._fpga_notice.render_if_needed(self.left_column_rect, getattr(ui_state, 'defender_fpga', None)):
+      self._prime_widget.render(self.left_column_rect)
 
   def _render_right_column(self):
     self._setup_widget.render(self.right_column_rect)

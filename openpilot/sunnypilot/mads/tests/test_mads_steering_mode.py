@@ -92,6 +92,7 @@ class TestRR2017Mads(OpenpilotTestCase):
   def test_gas_press_and_new_acc_edge_with_pedal_held(self, mocker, disengage_on_accelerator, mads_active):
     mads, sd = make_mads(mocker, MadsSteeringModeOnBrake.REMAIN_ACTIVE)
     mads.landrover.rr2017 = mads.landrover.acc_off_seen = mads.unified_engagement_mode = True
+    mads.landrover.previous_acc = False  # This fixture represents a previously observed ACC-off state.
     mads.disengage_on_accelerator = disengage_on_accelerator
     mads.enabled = mads.active = mads_active
     mads.state_machine.state = State.enabled if mads_active else State.disabled

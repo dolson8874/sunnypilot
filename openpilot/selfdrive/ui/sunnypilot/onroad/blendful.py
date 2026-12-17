@@ -121,7 +121,10 @@ class BlendfulRenderer:
     cx, cy = x + w / 2, y + h / 2 - 8
     rl.draw_rectangle_rounded(rect, 0.5, 12, self._color((0, 0, 0), 170))
 
-    text = f"{abs(pull) * 100:.0f}" + (" cm" if show_units else "")
+    if ui_state.is_metric:
+      text = f"{abs(pull) * 100:.0f}" + (" cm" if show_units else "")
+    else:
+      text = f"{abs(pull) / .0254:.1f} in"
     text_w = measure_text_cached(self._font, text, 44, 0).x
     rl.draw_text_ex(self._font, text, rl.Vector2(cx - text_w / 2, cy - 24), 44, 0, self._color((255, 255, 255), 255))
 

@@ -1,5 +1,5 @@
 from opendbc.car.landrover.values import CAR as LANDROVER
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.sunnypilot.selfdrive.car.sync_sunnylink_params import load_car_list, store_vehicle_selection
@@ -15,20 +15,8 @@ class RangeRoverSettingsMici(NavScroller):
     super().__init__()
     self._vehicle = BigButton(tr("vehicle selection"))
     self._vehicle.set_click_callback(self._confirm_vehicle_selection)
-    self._mads = BigParamControl(tr("MADS"), "Mads")
-    self._rr2017_mads = BigParamControl(
-      tr("Range Rover MADS"),
-      "RR2017Mads",
-      description=tr(
-        "Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."
-      ),
-    )
-
-    for item in (self._vehicle, self._mads, self._rr2017_mads):
-      item.set_enabled(ui_state.is_offroad)
-    self._mads.set_visible(self._has_rr2017)
-    self._rr2017_mads.set_visible(self._has_rr2017)
-    self._scroller.add_widgets([self._vehicle, self._mads, self._rr2017_mads])
+    self._vehicle.set_enabled(ui_state.is_offroad)
+    self._scroller.add_widgets([self._vehicle])
 
   @staticmethod
   def _has_rr2017() -> bool:
@@ -39,8 +27,6 @@ class RangeRoverSettingsMici(NavScroller):
   def _refresh(self):
     bundle = ui_state.params.get("CarPlatformBundle")
     self._vehicle.set_value(bundle.get("name", bundle.get("platform", "")) if bundle else tr("automatic"))
-    self._mads.refresh()
-    self._rr2017_mads.set_checked(bool(ui_state.params.get("RR2017Mads", return_default=True)))
 
   def show_event(self):
     super().show_event()
