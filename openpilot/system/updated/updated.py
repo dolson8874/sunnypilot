@@ -171,23 +171,46 @@ def init_overlay() -> None:
   cloudlog.info(f"git diff output:\n{git_diff}")
 
 
-def finalize_update() -> None:
-  """Take the current OverlayFS merged view and finalize a copy outside of
-  OverlayFS, ready to be swapped-in at BASEDIR. Copy using shutil.copytree"""
+def ignore_update_cache(directory: str, names: list[str]) -> list[str]:
+  # LFS working files are already materialized; this Git download cache is not
+  # part of the app and can otherwise double the internal-storage requirement.
+  if Path(directory) == Path(OVERLAY_MERGED) / '.git':
+    return ['lfs'] if 'lfs' in names else []
+  return []
 
-  # Remove the update ready flag and any old updates
+
+def update_copy_bytes() -> int:
+  total = 0
+  for directory, dirs, files in os.walk(OVERLAY_MERGED, followlinks=False):
+    ignored = ignore_update_cache(directory, dirs + files)
+    dirs[:] = [name for name in dirs if name not in ignored]
+    for name in files:
+      path = Path(directory) / name
+      if name not in ignored and not path.is_symlink():
+        total += path.stat().st_size
+  return total
+
+
+def finalize_update() -> None:
+  """Prepare a complete app snapshot without copying disposable LFS cache."""
   cloudlog.info("creating finalized version of the overlay")
   set_consistent_flag(False)
-
-  # Copy the merged overlay view and set the update ready flag
   if os.path.exists(FINALIZED):
     shutil.rmtree(FINALIZED)
-  shutil.copytree(OVERLAY_MERGED, FINALIZED, symlinks=True)
-
-  run(["git", "reset", "--hard"], FINALIZED)
-  run(["git", "submodule", "foreach", "--recursive", "git", "reset", "--hard"], FINALIZED)
-
-  set_consistent_flag(True)
+  # Keep space for the next boot's native build, in addition to the snapshot.
+  required = update_copy_bytes() + 2 * 1024**3
+  available = shutil.disk_usage(STAGING_ROOT).free
+  if available < required:
+    raise RuntimeError(f"Insufficient space for app update and build: need {required} bytes, available {available}")
+  try:
+    shutil.copytree(OVERLAY_MERGED, FINALIZED, symlinks=True, ignore=ignore_update_cache)
+    run(["git", "reset", "--hard"], FINALIZED)
+    run(["git", "submodule", "foreach", "--recursive", "git", "reset", "--hard"], FINALIZED)
+    set_consistent_flag(True)
+  except Exception:
+    if os.path.exists(FINALIZED):
+      shutil.rmtree(FINALIZED)
+    raise
   cloudlog.info("done finalizing overlay")
 
 

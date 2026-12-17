@@ -1,4 +1,5 @@
 import copy
+from types import SimpleNamespace
 import json
 import logging
 import shutil
@@ -253,3 +254,49 @@ class TestStarPilotAgnos(unittest.TestCase):
       path.chmod(0o666)
       with self.assertRaisesRegex(RuntimeError, 'root-owned'):
         starpilot_agnos.trusted_nvme_unit(path)
+
+  def test_update_snapshot_omits_only_git_lfs_cache(self):
+    from openpilot.system.updated import updated
+    with tempfile.TemporaryDirectory() as folder:
+      root = Path(folder)
+      merged, final = root / 'merged', root / 'final'
+      (merged / '.git/lfs').mkdir(parents=True)
+      (merged / '.git/lfs/blob').write_bytes(b'cache')
+      (merged / 'lfs').mkdir()
+      (merged / 'lfs/source').write_bytes(b'source')
+      (merged / 'model.onnx').write_bytes(b'materialized model')
+      with patch.multiple(updated, OVERLAY_MERGED=str(merged), FINALIZED=str(final), STAGING_ROOT=str(root)), \
+           patch.object(updated, 'set_consistent_flag') as flag, patch.object(updated, 'run'):
+        self.assertEqual(updated.update_copy_bytes(), len(b'source') + len(b'materialized model'))
+        updated.finalize_update()
+        self.assertFalse((final / '.git/lfs').exists())
+        self.assertEqual((final / 'model.onnx').read_bytes(), b'materialized model')
+        self.assertTrue((final / 'lfs/source').is_file())
+        flag.assert_any_call(True)
+
+  def test_update_snapshot_space_and_failure_keep_current_app(self):
+    from openpilot.system.updated import updated
+    with tempfile.TemporaryDirectory() as folder:
+      root=Path(folder)
+      merged, final = root / 'merged', root / 'final'
+      merged.mkdir()
+      (merged / 'source').write_text('preserved')
+      with patch.multiple(updated, OVERLAY_MERGED=str(merged), FINALIZED=str(final), STAGING_ROOT=str(root)), \
+           patch.object(updated, 'set_consistent_flag') as flag, \
+           patch.object(updated.shutil, 'disk_usage', return_value=SimpleNamespace(free=0)), \
+           self.assertRaisesRegex(RuntimeError, 'Insufficient space'):
+        updated.finalize_update()
+      self.assertFalse(final.exists())
+      self.assertEqual((merged / 'source').read_text(), 'preserved')
+      flag.assert_called_once_with(False)
+      def failed_copy(*args, **kwargs):
+        final.mkdir()
+        (final / 'partial').write_text('partial')
+        raise OSError('simulated write failure')
+      with patch.multiple(updated, OVERLAY_MERGED=str(merged), FINALIZED=str(final), STAGING_ROOT=str(root)), \
+           patch.object(updated, 'set_consistent_flag') as flag, \
+           patch.object(updated.shutil, 'copytree', side_effect=failed_copy), self.assertRaises(OSError):
+        updated.finalize_update()
+      self.assertFalse(final.exists())
+      self.assertEqual((merged / 'source').read_text(), 'preserved')
+      flag.assert_called_once_with(False)
