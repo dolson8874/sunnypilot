@@ -114,7 +114,7 @@ def test_gear_display_toggle_persists_and_does_not_control_recording(setup_panel
 
 def test_menu_uses_setting_rows_without_duplicate_section_headers(setup_panel):
   panel, _ = setup_panel
-  assert all(item.action_item is not None or item is panel._mads_guidance for item in panel.items)
+  assert not hasattr(panel, "_mads_guidance")
   assert panel.lane_preference.title == 'Lane position'
   assert panel._screen_recording_mode.inline
   assert len(panel._screen_recording_mode.action_item.buttons) == 2
@@ -148,7 +148,7 @@ def test_rr2017_visibility_respects_selected_or_actual_vehicle(setup_panel, plat
     state.CP = None
   refresh(panel)
   assert not hasattr(panel, '_rr2017_toggle')
-  assert panel._mads_guidance.is_visible == (platform in (CAR.RANGEROVER_VOGUE_2017, CAR.LANDROVER_DEFENDER_2023))
+  assert not hasattr(panel, "_mads_guidance")
 
 
 def test_rr2017_mads_page_retains_general_policy_without_parameter_normalization(setup_panel, monkeypatch):
