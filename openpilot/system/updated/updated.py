@@ -16,9 +16,7 @@ from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
 from openpilot.common.hardware.comma.starpilot_agnos import UPDATE_BRANCH, require_app_update, require_supported_device
-from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware import AGNOS, HARDWARE
-from openpilot.common.version import SP_BRANCH_MIGRATIONS
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging_starpilot")
@@ -193,6 +191,19 @@ def finalize_update() -> None:
   cloudlog.info("done finalizing overlay")
 
 
+def handle_agnos_update() -> None:
+  from openpilot.common.hardware.comma.agnos import flash_agnos_update, get_target_slot_number
+  from openpilot.common.hardware.comma.starpilot_agnos import target_version
+
+  version = target_version(Path(OVERLAY_MERGED))
+  if HARDWARE.get_os_version() == version:
+    return
+  set_consistent_flag(False)
+  cloudlog.info("Preparing StarPilot C3 AGNOS %s on the inactive slot", version)
+  manifest = os.path.join(OVERLAY_MERGED, "openpilot/common/hardware/comma/agnos.json")
+  flash_agnos_update(manifest, get_target_slot_number(), cloudlog)
+
+
 class Updater:
   def __init__(self):
     self.params = Params()
@@ -359,6 +370,11 @@ class Updater:
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
     require_app_update(Path(BASEDIR), Path(OVERLAY_MERGED))
+
+    if run(["git", "ls-files", ":(attr:filter=lfs)"], OVERLAY_MERGED):
+      run([os.path.join(OVERLAY_MERGED, "tools/lfs.sh"), "pull"], OVERLAY_MERGED)
+    if AGNOS:
+      handle_agnos_update()
 
     # Create the finalized, ready-to-swap update
     self.params.put("UpdaterState", "finalizing update...", block=True)

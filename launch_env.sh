@@ -17,3 +17,6 @@ export QCOM_PRIORITY=12
 
 export STAGING_ROOT="/data/safe_staging_starpilot"
 export UPDATER_STAGING_ROOT="$STAGING_ROOT"
+
+# StarPilot C3 release: update this setting and the C3 manifest together.
+export AGNOS_VERSION="20.8.3"

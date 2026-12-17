@@ -1,6 +1,8 @@
+import copy
+import json
+import logging
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +22,9 @@ class TestStarPilotAgnos(unittest.TestCase):
         for name, os_version, accepted in (
           ('comma tici\x00', '20.5.5\n', True),
           ('comma tici\x00', '12.8\n', False),
-          ('comma tici\x00', '20.6\n', False),
+          ('comma tici\x00', '20.6\n', True),
+          ('comma tici\x00', '20.8.3\n', True),
+          ('comma tici\x00', '20.9\n', True),
           ('comma tizi\x00', '20.5.5\n', False),
           ('comma mici\x00', '20.5.5\n', False),
         ):
@@ -37,7 +41,8 @@ class TestStarPilotAgnos(unittest.TestCase):
     channel = 'test/lrmaster-SP-tici-flexraylog-v2-wip'
     self.assertEqual(starpilot_agnos.UPDATE_BRANCH, channel)
     for device, version, supported in (
-      ('comma tici', '20.5.5', True),
+      ('comma tici', '20.5.5', False),
+      ('comma tici', '20.8.3', True),
       ('comma tici', '12.8', False),
       ('comma tici', '20.6', False),
       ('comma tizi', '20.5.5', False),
@@ -60,49 +65,154 @@ class TestStarPilotAgnos(unittest.TestCase):
       self.assertFalse(starpilot_agnos.supports_tici_onroad('test/lrmaster-SP-tici-wip', 'feature'))
       self.assertFalse(starpilot_agnos.supports_tici_onroad('test/lrmaster-SP-flexraylog-v2-wip', 'feature'))
 
-  def test_app_only_update(self):
+  def copy_app(self, root):
+    source = Path(__file__).resolve().parents[5]
+    for relative in (*starpilot_agnos.APP_ENTRYPOINTS, 'openpilot/common/hardware/comma/agnos.json'):
+      dest = root / relative
+      dest.parent.mkdir(parents=True, exist_ok=True)
+      shutil.copy2(source / relative, dest)
+
+  def test_app_implementation_changes_are_allowed(self):
     with tempfile.TemporaryDirectory() as folder:
-      current = Path(folder) / 'current'
-      candidate = Path(folder) / 'candidate'
-      root = Path(__file__).resolve().parents[5]
-      for relative_path in starpilot_agnos.POLICY_FILES:
-        for target in (current, candidate):
-          (target / relative_path).parent.mkdir(parents=True, exist_ok=True)
-          shutil.copy2(root / relative_path, target / relative_path)
-
+      current, candidate = Path(folder) / 'current', Path(folder) / 'candidate'
+      self.copy_app(current)
+      self.copy_app(candidate)
+      # Ordinary source changes used to be rejected before finalization.
+      for relative in ('tools/op.sh', 'openpilot/system/updated/updated.py'):
+        with (candidate / relative).open('a') as f:
+          f.write('\n# upstream application implementation change\n')
       starpilot_agnos.require_app_update(current, candidate)
-      entry_point = candidate / 'launch_chffrplus.sh'
-      entry_point.chmod(0o644)
-      with self.assertRaisesRegex(RuntimeError, 'launch_chffrplus'):
-        starpilot_agnos.require_app_update(current, candidate)
-      shutil.copy2(current / 'launch_chffrplus.sh', entry_point)
-      entry_point.write_text('# changed policy\n')
-      with self.assertRaisesRegex(RuntimeError, 'launch_chffrplus'):
-        starpilot_agnos.require_app_update(current, candidate)
-      entry_point.unlink()
-      entry_point.symlink_to(current / 'launch_chffrplus.sh')
-      with self.assertRaisesRegex(RuntimeError, 'launch_chffrplus'):
+      for relative in ('launch_chffrplus.sh', 'openpilot/system/updated/updated.py'):
+        with self.subTest(relative=relative):
+          path = candidate / relative
+          path.unlink()
+          path.symlink_to(current / relative)
+          with self.assertRaisesRegex(RuntimeError, 'entry point'):
+            starpilot_agnos.require_app_update(current, candidate)
+          path.unlink()
+          shutil.copy2(current / relative, path)
+      entry = candidate / 'launch_chffrplus.sh'
+      entry.chmod(0o644)
+      with self.assertRaisesRegex(RuntimeError, 'executable'):
         starpilot_agnos.require_app_update(current, candidate)
 
-  def test_firmware_entry_points_refuse_before_io(self):
-    calls = (
-      (agnos.clear_partition_hash, (1, {})),
-      (agnos.extract_compressed_image, (1, {}, None)),
-      (agnos.flash_partition, (1, {}, None)),
-      (agnos.swap, ('missing.json', 1, None)),
-      (agnos.flash_agnos_update, ('missing.json', 1, None)),
+  def test_future_os_release_is_deployment_data_not_a_fixed_version(self):
+    with tempfile.TemporaryDirectory() as folder:
+      current, candidate = Path(folder) / 'current', Path(folder) / 'candidate'
+      self.copy_app(current)
+      self.copy_app(candidate)
+      env = candidate / 'launch_env.sh'
+      env.write_text(env.read_text().replace('20.8.3', '20.9.1'))
+      manifest = candidate / 'openpilot/common/hardware/comma/agnos.json'
+      values = json.loads(manifest.read_text())
+      values[-1]['url'] = values[-1]['url'].replace('/20.8.3/', '/20.9.1/')
+      manifest.write_text(json.dumps(values))
+      starpilot_agnos.require_app_update(current, candidate)
+      values[-1]['url'] = values[-1]['url'].replace('/20.9.1/', '/20.8.3/')
+      manifest.write_text(json.dumps(values))
+      with self.assertRaisesRegex(RuntimeError, 'release differ'):
+        starpilot_agnos.require_app_update(current, candidate)
+
+  def test_rejects_incomplete_or_wrong_hardware_manifest(self):
+    original = json.loads((Path(agnos.__file__).parent / 'agnos.json').read_text())
+    changes = (
+      lambda m: m.pop(),
+      lambda m: m[0].update(has_ab=False),
+      lambda m: m[2].update(hash_raw='29fd7ed1c012e599420764840f9f11286d34dbff4adaf102a447f06d8c5e0b35'),
+      lambda m: m[-1].update(url='https://example.com/system.img.xz'),
+      lambda m: m[-1].update(url=m[-1]['url'].replace('https:', 'http:')),
+      lambda m: m[-1].update(hash_raw='0' * 64),
+      lambda m: m[-1].update(size=True),
+      lambda m: m[-1].update(size=-1),
+      lambda m: m[-1].update(hash=''),
+      lambda m: m.__setitem__(1, m[0]),
     )
-    with patch('builtins.open', side_effect=AssertionError('file access')), \
-         patch.object(agnos.subprocess, 'run', side_effect=AssertionError('process spawned')), \
-         patch.object(agnos.subprocess, 'check_output', side_effect=AssertionError('process spawned')):
+    for i, change in enumerate(changes):
+      with self.subTest(case=i):
+        value = copy.deepcopy(original)
+        change(value)
+        with self.assertRaises(RuntimeError):
+          starpilot_agnos.validate_manifest(value, '20.8.3')
+    starpilot_agnos.validate_manifest(original, '20.8.3')
+
+  def test_active_and_unknown_slots_are_rejected_before_io(self):
+    with patch.object(starpilot_agnos, 'require_supported_device'), \
+         patch.object(starpilot_agnos.subprocess, 'check_output', return_value='_a') as query, \
+         patch.object(starpilot_agnos.subprocess, 'run', side_effect=AssertionError('unexpected process')):
+      for slot in (0, -1, 2):
+        with self.subTest(slot=slot), self.assertRaisesRegex(RuntimeError, 'inactive slot'):
+          starpilot_agnos.require_inactive_slot(slot)
+      self.assertEqual(query.call_count, 3)
+      query.return_value = 'unknown'
+      with self.assertRaises(RuntimeError):
+        starpilot_agnos.require_inactive_slot(1)
+
+  def test_inactive_slot_requires_capacity_and_unmounted_partition(self):
+    partition = json.loads((Path(agnos.__file__).parent / 'agnos.json').read_text())[-1]
+    with patch.object(starpilot_agnos, 'require_supported_device'), \
+         patch.object(starpilot_agnos.subprocess, 'check_output', side_effect=['_a', str(partition['size'] + 64)]), \
+         patch.object(starpilot_agnos.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
+      starpilot_agnos.require_inactive_slot(1, partition)
+    for capacity, mounted in ((0, 1), (partition['size'] + 64, 0), (partition['size'] + 64, 2)):
+      with self.subTest(capacity=capacity, mounted=mounted), \
+           patch.object(starpilot_agnos, 'require_supported_device'), \
+           patch.object(starpilot_agnos.subprocess, 'check_output', side_effect=['_a', str(capacity)]), \
+           patch.object(starpilot_agnos.subprocess, 'run', return_value=subprocess.CompletedProcess([], mounted)), \
+           self.assertRaises(RuntimeError):
+        starpilot_agnos.require_inactive_slot(1, partition)
+
+  def test_write_entry_points_keep_the_hardware_slot_gate(self):
+    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    partition = json.loads(Path(manifest).read_text())[0]
+    calls = (
+      (agnos.clear_partition_hash, (1, partition)),
+      (agnos.extract_compressed_image, (1, partition, logging)),
+      (agnos.flash_partition, (1, partition, logging)),
+      (agnos.swap, (manifest, 1, logging)),
+      (agnos.flash_agnos_update, (manifest, 1, logging)),
+    )
+    with patch.object(agnos, 'require_inactive_slot', side_effect=RuntimeError('slot denied')), \
+         patch.object(agnos.subprocess, 'run', side_effect=AssertionError('write command issued')):
       for function, args in calls:
-        with self.subTest(function=function.__name__), self.assertRaises(PermissionError):
+        with self.subTest(function=function.__name__), self.assertRaisesRegex(RuntimeError, 'slot denied'):
           function(*args)
 
-  def test_cli_modes_refuse_even_with_missing_manifest(self):
-    for mode in ([], ['--verify'], ['--swap']):
-      with self.subTest(mode=mode):
-        result = subprocess.run([sys.executable, agnos.__file__, *mode, '/missing.json'],
-                                text=True, capture_output=True, check=False)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('does not modify firmware or boot slots', result.stderr)
+  def test_failed_readback_never_activates(self):
+    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    with patch.object(agnos, 'require_inactive_slot'), \
+         patch.object(agnos, 'verify_partition', return_value=False), \
+         patch.object(agnos.subprocess, 'check_output', side_effect=AssertionError('slot activated')), \
+         self.assertRaisesRegex(agnos.AgnosImageError, 'Full readback'):
+      agnos.swap(manifest, 1, logging)
+
+  def test_slot_activation_retry_is_bounded(self):
+    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    with patch.object(agnos, 'require_inactive_slot'), \
+         patch.object(agnos, 'verify_partition', return_value=True), \
+         patch.object(agnos, 'clear_partition_hash'), \
+         patch.object(agnos.subprocess, 'check_output', return_value='failed') as activate, \
+         self.assertRaisesRegex(agnos.AgnosImageError, 'activate'):
+      agnos.swap(manifest, 1, logging)
+    self.assertEqual(activate.call_count, 3)
+
+  def test_marker_alone_cannot_skip_readback(self):
+    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    with patch.object(agnos, 'verify_partition', return_value=True) as verify:
+      self.assertTrue(agnos.verify_agnos_update(manifest, 1))
+    self.assertTrue(all(call.kwargs.get('force_full_check') for call in verify.call_args_list))
+
+  def test_mismatched_os_is_prepared_without_activating(self):
+    from openpilot.system.updated import updated
+    with patch.object(updated.HARDWARE, 'get_os_version', return_value='20.5.5'), \
+         patch.object(starpilot_agnos, 'target_version', return_value='20.9.1'), \
+         patch.object(updated, 'set_consistent_flag') as flag, \
+         patch.object(agnos, 'get_target_slot_number', return_value=1), \
+         patch.object(agnos, 'flash_agnos_update') as flash, \
+         patch.object(agnos, 'swap', side_effect=AssertionError('unexpected activation')):
+      updated.handle_agnos_update()
+      flag.assert_called_once_with(False)
+      self.assertEqual(flash.call_args.args[1], 1)
+    with patch.object(updated.HARDWARE, 'get_os_version', return_value='20.9.1'), \
+         patch.object(starpilot_agnos, 'target_version', return_value='20.9.1'), \
+         patch.object(agnos, 'flash_agnos_update', side_effect=AssertionError('unnecessary flash')):
+      updated.handle_agnos_update()

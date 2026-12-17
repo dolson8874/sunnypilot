@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-import sys
 import hashlib
 import json
 import lzma
 import os
+from pathlib import Path
 import struct
 import subprocess
 import time
@@ -11,14 +11,27 @@ from collections.abc import Generator
 
 import requests
 
-if __package__:
-  from .starpilot_agnos import refuse_firmware_change
-else:
-  from starpilot_agnos import refuse_firmware_change
+try:
+  from .starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version
+except ImportError:
+  from starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version
 
 SPARSE_CHUNK_FMT = struct.Struct('H2xI4x')
 
-AGNOS_MANIFEST_FILE = "openpilot/system/hardware/comma/agnos.json"
+AGNOS_MANIFEST_FILE = "openpilot/common/hardware/comma/agnos.json"
+
+
+
+def load_manifest(manifest_path: str) -> list[dict]:
+  path = Path(manifest_path)
+  with path.open() as manifest:
+    update = json.load(manifest)
+  validate_manifest(update, target_version(path.resolve().parents[4]))
+  return update
+
+
+class AgnosImageError(Exception):
+  pass
 
 
 class StreamingDecompressor:
@@ -60,12 +73,14 @@ class StreamingDecompressor:
 def unsparsify(f: StreamingDecompressor) -> Generator[bytes, None, None]:
   # https://source.android.com/devices/bootloader/images#sparse-format
   magic = struct.unpack("I", f.read(4))[0]
-  assert(magic == 0xed26ff3a)
+  if magic != 0xed26ff3a:
+    raise AgnosImageError("Invalid sparse image magic")
 
   # Version
   major = struct.unpack("H", f.read(2))[0]
   minor = struct.unpack("H", f.read(2))[0]
-  assert(major == 1 and minor == 0)
+  if (major, minor) != (1, 0):
+    raise AgnosImageError("Unsupported sparse image version")
 
   f.read(2)  # file header size
   f.read(2)  # chunk header size
@@ -88,7 +103,7 @@ def unsparsify(f: StreamingDecompressor) -> Generator[bytes, None, None]:
     elif chunk_type == 0xcac3:  # Don't care
       yield b""
     else:
-      raise Exception("Unhandled sparse chunk type")
+      raise AgnosImageError("Unhandled sparse chunk type")
 
 
 # noop wrapper with same API as unsparsify() for non sparse images
@@ -99,6 +114,8 @@ def noop(f: StreamingDecompressor) -> Generator[bytes, None, None]:
 
 def get_target_slot_number() -> int:
   current_slot = subprocess.check_output(["abctl", "--boot_slot"], encoding='utf-8').strip()
+  if current_slot not in ("_a", "_b"):
+    raise RuntimeError("Cannot identify the current AGNOS boot slot")
   return 1 if current_slot == "_a" else 0
 
 
@@ -152,7 +169,7 @@ def verify_partition(target_slot_number: int, partition: dict[str, str | int], f
 
 
 def clear_partition_hash(target_slot_number: int, partition: dict) -> None:
-  refuse_firmware_change()
+  require_inactive_slot(target_slot_number, partition)
   path = get_partition_path(target_slot_number, partition)
   with open(path, 'wb+') as out:
     partition_size = partition['size']
@@ -162,12 +179,12 @@ def clear_partition_hash(target_slot_number: int, partition: dict) -> None:
     os.sync()
 
 
-def extract_compressed_image(target_slot_number: int, partition: dict, cloudlog):
-  refuse_firmware_change()
+def extract_compressed_image(target_slot_number: int, partition: dict, cloudlog, progress=None):
+  require_inactive_slot(target_slot_number, partition)
   path = get_partition_path(target_slot_number, partition)
   downloader = StreamingDecompressor(partition['url'])
 
-  with open(path, 'wb+') as out:
+  with downloader.req, open(path, 'wb+') as out:
     # Flash partition
     last_p = 0
     raw_hash = hashlib.sha256()
@@ -179,24 +196,26 @@ def extract_compressed_image(target_slot_number: int, partition: dict, cloudlog)
       if p != last_p:
         last_p = p
         print(f"Installing {partition['name']}: {p}", flush=True)
+        if progress is not None:
+          progress(f"Downloading and writing AGNOS {partition['name']}", p)
 
     if raw_hash.hexdigest().lower() != partition['hash_raw'].lower():
-      raise Exception(f"Raw hash mismatch '{raw_hash.hexdigest().lower()}'")
+      raise AgnosImageError(f"Raw hash mismatch '{raw_hash.hexdigest().lower()}'")
 
     if downloader.sha256.hexdigest().lower() != partition['hash'].lower():
-      raise Exception("Uncompressed hash mismatch")
+      raise AgnosImageError("Uncompressed hash mismatch")
 
     if out.tell() != partition['size']:
-      raise Exception("Uncompressed size mismatch")
+      raise AgnosImageError("Uncompressed size mismatch")
 
     os.sync()
 
 
-def flash_partition(target_slot_number: int, partition: dict, cloudlog, standalone=False):
-  refuse_firmware_change()
+def flash_partition(target_slot_number: int, partition: dict, cloudlog, standalone=False, progress=None):
+  require_inactive_slot(target_slot_number, partition)
   cloudlog.info(f"Downloading and writing {partition['name']}")
 
-  if verify_partition(target_slot_number, partition):
+  if verify_partition(target_slot_number, partition) and verify_partition(target_slot_number, partition, force_full_check=True):
     cloudlog.info(f"Already flashed {partition['name']}")
     return
 
@@ -207,7 +226,7 @@ def flash_partition(target_slot_number: int, partition: dict, cloudlog, standalo
 
   path = get_partition_path(target_slot_number, partition)
 
-  extract_compressed_image(target_slot_number, partition, cloudlog)
+  extract_compressed_image(target_slot_number, partition, cloudlog, progress=progress)
 
   # Write hash after successful flash
   if not full_check:
@@ -217,68 +236,93 @@ def flash_partition(target_slot_number: int, partition: dict, cloudlog, standalo
 
 
 def swap(manifest_path: str, target_slot_number: int, cloudlog) -> None:
-  refuse_firmware_change()
-  update = json.load(open(manifest_path))
+  require_inactive_slot(target_slot_number)
+  update = load_manifest(manifest_path)
+  if not all(verify_partition(target_slot_number, p, force_full_check=True) for p in update):
+    raise AgnosImageError("Full readback verification failed; keeping the current boot slot")
   for partition in update:
     if not partition.get('full_check', False):
       clear_partition_hash(target_slot_number, partition)
 
-  while True:
-    out = subprocess.check_output(f"abctl --set_active {target_slot_number}", shell=True, stderr=subprocess.STDOUT, encoding='utf8')
+  for _ in range(3):
+    out = subprocess.check_output(["abctl", "--set_active", str(target_slot_number)], stderr=subprocess.STDOUT, encoding='utf8')
     if ("No such file or directory" not in out) and ("lun as boot lun" in out):
       cloudlog.info(f"Swap successful {out}")
       break
     else:
       cloudlog.error(f"Swap failed {out}")
+  else:
+    raise AgnosImageError("Could not activate the verified AGNOS slot")
 
 
-def flash_agnos_update(manifest_path: str, target_slot_number: int, cloudlog, standalone=False) -> None:
-  refuse_firmware_change()
-  update = json.load(open(manifest_path))
+def flash_agnos_update(manifest_path: str, target_slot_number: int, cloudlog, standalone=False, progress=None) -> None:
+  update = load_manifest(manifest_path)
+  require_inactive_slot(target_slot_number)
 
   cloudlog.info(f"Target slot {target_slot_number}")
 
   # set target slot as unbootable
-  subprocess.run(f"abctl --set_unbootable {target_slot_number}", shell=True)
+  subprocess.run(["abctl", "--set_unbootable", str(target_slot_number)], check=True)
 
   for partition in update:
-    success = False
-
-    for retries in range(10):
+    urls = [partition['url'], *partition.get('fallback_urls', [])]
+    for attempt in range(10):
+      url = urls[attempt % len(urls)]
       try:
-        flash_partition(target_slot_number, partition, cloudlog, standalone)
-        success = True
+        if progress is not None:
+          progress(f"Downloading and verifying AGNOS {partition['name']}", None)
+        flash_partition(target_slot_number, {**partition, "url": url}, cloudlog, standalone, progress=progress)
         break
 
-      except requests.exceptions.RequestException:
-        cloudlog.exception("Failed")
-        cloudlog.info(f"Failed to download {partition['name']}, retrying ({retries})")
-        time.sleep(10)
-
-    if not success:
+      except (requests.exceptions.RequestException, AgnosImageError, lzma.LZMAError, struct.error):
+        cloudlog.exception("Failed to download or verify %s", partition["name"])
+        if (attempt + 1) % len(urls) == 0 and attempt < 9:
+          time.sleep(10)
+    else:
       cloudlog.info(f"Failed to flash {partition['name']}, aborting")
       raise Exception("Maximum retries exceeded")
 
+  if not all(verify_partition(target_slot_number, p, force_full_check=True) for p in update):
+    raise AgnosImageError("Full AGNOS readback verification failed")
   cloudlog.info(f"AGNOS ready on slot {target_slot_number}")
 
 
 def verify_agnos_update(manifest_path: str, target_slot_number: int) -> bool:
-  update = json.load(open(manifest_path))
-  return all(verify_partition(target_slot_number, partition) for partition in update)
+  update = load_manifest(manifest_path)
+  return all(verify_partition(target_slot_number, partition, force_full_check=True) for partition in update)
 
 
 if __name__ == "__main__":
   import argparse
+  import logging
 
-  parser = argparse.ArgumentParser(description="AGNOS is managed separately from the StarPilot C3 application",
+  parser = argparse.ArgumentParser(description="Flash and verify AGNOS update",
                                    formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
   parser.add_argument("--verify", action="store_true", help="Verify and perform swap if update ready")
   parser.add_argument("--swap", action="store_true", help="Verify and perform swap, downloads if necessary")
   parser.add_argument("manifest", help="Manifest json")
-  parser.parse_args()
+  args = parser.parse_args()
 
   try:
-    refuse_firmware_change()
-  except PermissionError as exc:
+    require_supported_device()
+  except (OSError, RuntimeError) as exc:
     parser.exit(1, f"{exc}\n")
+
+  logging.basicConfig(level=logging.INFO)
+
+  target_slot_number = get_target_slot_number()
+  if args.verify:
+    if verify_agnos_update(args.manifest, target_slot_number):
+      swap(args.manifest, target_slot_number, logging)
+      exit(0)
+    exit(1)
+  elif args.swap:
+    if not verify_agnos_update(args.manifest, target_slot_number):
+      logging.error("Verification failed. Flashing AGNOS")
+      flash_agnos_update(args.manifest, target_slot_number, logging, standalone=True)
+
+    logging.warning(f"Verification succeeded. Swapping to slot {target_slot_number}")
+    swap(args.manifest, target_slot_number, logging)
+  else:
+    flash_agnos_update(args.manifest, target_slot_number, logging, standalone=True)

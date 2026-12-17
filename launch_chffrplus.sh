@@ -6,6 +6,22 @@ source "$DIR/launch_env.sh"
 
 POLICY="$DIR/openpilot/common/hardware/comma/starpilot_agnos.py"
 
+function agnos_init {
+  # Mark the current boot successful without touching the other slot.
+  sudo abctl --set_success || return 1
+  if [ "$(</VERSION)" != "$AGNOS_VERSION" ]; then
+    local agnos_py="$DIR/openpilot/common/hardware/comma/agnos.py"
+    local manifest="$DIR/openpilot/common/hardware/comma/agnos.json"
+    if "$agnos_py" --verify "$manifest"; then
+      sudo reboot
+      return 1
+    fi
+    # Activate through the launcher before manager/driving processes start.
+    "$DIR/openpilot/common/hardware/comma/updater" "$agnos_py" "$manifest"
+    return 1
+  fi
+}
+
 function launch {
   python3 "$POLICY" || return 1
 
@@ -45,6 +61,10 @@ function launch {
   ln -sfn rednose_repo/rednose rednose
   ln -sfn teleoprtc_repo/teleoprtc teleoprtc
   ln -sfn tinygrad_repo/tinygrad tinygrad
+
+  if [ -f /AGNOS ]; then
+    agnos_init || return 1
+  fi
 
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
