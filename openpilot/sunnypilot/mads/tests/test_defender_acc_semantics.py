@@ -1,0 +1,299 @@
+"""Exercise the Defender host, native safety and actual controlsd speed gate together."""
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from opendbc.car import structs
+from opendbc.car.vehicle_model import VehicleModel
+from opendbc.can.dbc import DBC
+from opendbc.safety import ALTERNATIVE_EXPERIENCE as AE
+from opendbc.safety.tests.test_landrover_acc_linked import BRAKE, ON, linked as linked
+from opendbc.safety.tests.test_landrover_cruise_hud import feed, hud
+from openpilot.cereal import log
+from openpilot.selfdrive.controls import controlsd
+from openpilot.selfdrive.selfdrived.events import Events
+from openpilot.selfdrive.selfdrived.state import StateMachine
+from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
+from openpilot.sunnypilot.mads.tests.test_defender_acc_linked import PandaStream, Settings, state
+from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
+
+
+class Streams(dict):
+  def all_checks(self, services):
+    return False  # Do not import optional learned torque parameters into the speed-gate test.
+
+
+@pytest.mark.parametrize('linked,enabled,kept', [(True, False, False), (True, True, True), (False, False, True)])
+def test_low_speed_advice_requires_enabled_defender_mads_without_suppressing_other_alerts(linked, enabled, kept):
+  from openpilot.sunnypilot.mads.landrover import LandroverMadsPolicy
+  policy = LandroverMadsPolicy.__new__(LandroverMadsPolicy)
+  policy.acc_linked = linked
+  events = Events()
+  events.add(log.OnroadEvent.EventName.belowSteerSpeed)
+  events.add(log.OnroadEvent.EventName.canError)
+  policy.filter_lateral_advice(enabled, events)
+  assert events.has(log.OnroadEvent.EventName.belowSteerSpeed) is kept
+  assert events.has(log.OnroadEvent.EventName.canError)
+
+
+@pytest.fixture
+def coupled(linked, monkeypatch, request):
+  interface, safety = linked
+  cp = interface.CP
+  choice = getattr(request, 'param', 2)
+  mode, uem = choice if isinstance(choice, tuple) else (choice, True)
+  from opendbc.car.landrover.values import LandroverFlags
+  if not uem:
+    cp.flags |= LandroverFlags.DEFENDER_MADS_BUTTON_ONLY.value
+    cp.safetyConfigs[0].safetyParam |= LandroverFlags.DEFENDER_MADS_BUTTON_ONLY.value
+    assert safety.set_safety_hooks(cp.safetyConfigs[0].safetyModel.raw, cp.safetyConfigs[0].safetyParam) == 0
+    safety.init_tests()
+  settings = Settings(MadsSteeringMode=mode, MadsUnifiedEngagementMode=uem)
+  cp.alternativeExperience = AE.ENABLE_MADS | (AE.MADS_PAUSE_LATERAL_ON_BRAKE if mode == 1 else
+                                               AE.MADS_DISENGAGE_LATERAL_ON_BRAKE if mode == 2 else 0)
+  safety.mads_apply_alternative_experience(cp.alternativeExperience)
+  clock = SimpleNamespace(us=1)
+  stream = PandaStream(cp)
+  sd = SimpleNamespace(CP=cp, CP_SP=structs.CarParamsSP(), params=settings, enabled=False, initialized=True,
+                       CS_prev=state(False), sm=stream, state_machine=StateMachine(), events=Events(), events_sp=EventsSP())
+  monkeypatch.setattr('openpilot.sunnypilot.mads.mads.Params', lambda: settings)
+  monkeypatch.setattr('openpilot.sunnypilot.mads.mads.mads_time_ns', lambda sm: clock.us * 1000)
+  engine = ModularAssistiveDrivingSystem(sd)
+  assert engine.steering_mode_on_brake == mode
+
+  # Run the real controlsd state_control/get_lat_active with unrelated planners/PIDs stubbed.
+  controls = controlsd.Controls.__new__(controlsd.Controls)
+  controls.CP, controls.CP_SP, controls.params = cp, sd.CP_SP, settings
+  controls.VM = VehicleModel(cp)
+  controls.LaC = Mock()
+  controls.LaC.update.return_value = (0., 0., None)
+  controls.LoC = Mock(long_control_state=0)
+  controls.LoC.update.return_value = 0.
+  controls.CI = Mock()
+  controls.CI.get_pid_accel_limits.return_value = (-1., 1.)
+  controls.blinker_pause_lateral = Mock()
+  controls.blinker_pause_lateral.update.return_value = False
+  controls.desired_curvature = 0.
+  controls.steer_limited_by_safety = False
+  controls.calibrated_pose = None
+  monkeypatch.setattr(controlsd, 'get_lat_delay', lambda params, value: value)
+  monkeypatch.setattr(controlsd, 'select_lateral_plan', lambda *args: (0., 1))
+  monkeypatch.setattr(controlsd, 'clip_curvature', lambda *args: (0., False))
+
+  def update(us, address, bus, payload, speed=40.):
+    clock.us = us
+    feed(linked, us, address, bus, payload)
+    cs = interface.CS.out.as_reader().as_builder()
+    # The focused fixture supplies only HUD/button/brake; unrelated CAN parser presence is mocked healthy.
+    cs.canValid = True
+    cs.vEgo = speed / 3.6
+    cs.standstill = False
+    sd.events.clear()
+    sd.events_sp.clear()
+    if speed <= 50.:
+      sd.events.add(log.OnroadEvent.EventName.belowSteerSpeed)
+    if cs.cruiseState.enabled and not sd.CS_prev.cruiseState.enabled and not cs.blockPcmEnable:
+      sd.events.add(log.OnroadEvent.EventName.pcmEnable)
+    stream.logMonoTime['pandaStates'] = us * 1000
+    stream.panda.controlsAllowedLateral = bool(safety.get_controls_allowed_lateral())
+    engine.update(cs)
+    sd.CS_prev = cs
+    if engine.landrover.pending_until_ns:
+      # Observe the native reply on a later tick, never reuse pre-request health.
+      clock.us += 1
+      stream.logMonoTime['pandaStates'] = clock.us * 1000
+      cs.buttonEvents = []
+      sd.events.clear()
+      sd.events_sp.clear()
+      engine.update(cs)
+    interface.CS.out = cs.as_reader()
+    controls.sm = Streams(carState=cs, selfdriveState=SimpleNamespace(enabled=cs.cruiseState.enabled),
+                          selfdriveStateSP=SimpleNamespace(mads=SimpleNamespace(available=True, active=engine.active)),
+                          vehicleParameters=SimpleNamespace(stiffnessFactor=1., steerRatio=19., angleOffsetDeg=0., roll=0.),
+                          lateralDelay=SimpleNamespace(lateralDelay=.2), lateralTorqueParameters=SimpleNamespace(useParams=False),
+                          longitudinalPlan=SimpleNamespace(aTarget=0., shouldStop=False),
+                          modelV2=SimpleNamespace(meta=SimpleNamespace(laneChangeState=controlsd.LaneChangeState.off)),
+                          onroadEvents=[])
+    command, _ = controls.state_control()
+    return cs, engine, command
+
+  return update, interface, safety
+
+
+@pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
+@pytest.mark.parametrize('flags', (0x50, 0xB0))
+def test_hold_keeps_only_existing_steering_and_respects_selected_brake_mode(coupled, flags):
+  update, interface, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0xC0, 6), 55.)
+  update(5_001, 0x24, 0, bytes(8), 55.)
+  _, engine, command = update(10_001, 0x24, 0, ON, 55.)
+  assert engine.active and command.latActive
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, flags, 6), 55.)
+  assert engine.active and command.latActive and safety.get_controls_allowed_lateral()
+  assert not interface.CS.out.cruiseState.enabled
+  _, engine, command = update(60_001, 0x84, 0, BRAKE, 55.)
+  mode = engine.steering_mode_on_brake
+  assert engine.active == (mode == 0)
+  assert command.latActive == (mode == 0)
+  _, engine, _ = update(70_001, 0x84, 0, bytes(8), 55.)
+  assert engine.active == (mode != 2)
+  _, engine, command = update(80_001, 0x24, 0, bytes(8), 55.)
+  assert not engine.active and not command.latActive
+  _, engine, command = update(90_001, 0x1FB, 1, hud(2, 0x30, 3), 55.)
+  assert not engine.active and not command.latActive
+
+
+def test_unknown_recovery_needs_new_acc_then_low_speed_waits_without_losing_mads(coupled):
+  update, interface, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0xC0, 6))
+  update(5_001, 0x24, 0, bytes(8))
+  update(10_001, 0x24, 0, ON)
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, 0x30, 3))
+  assert engine.active and not command.latActive
+  assert safety.get_controls_allowed_lateral()
+
+  cs, engine, command = update(60_001, 0x1FB, 1, hud(2, 0xD0, 6))
+  assert cs.cruiseState.available and not engine.active and not command.latActive
+  assert not safety.get_controls_allowed_lateral()
+  _, engine, _ = update(70_001, 0x1FB, 1, hud(3, 0x30, 3))
+  assert not engine.active  # UNKNOWN -> ON is not a new request.
+  update(80_001, 0x1FB, 1, hud(4, 0xC0, 6))
+  _, engine, command = update(90_001, 0x1FB, 1, hud(5, 0x30, 3))
+  assert engine.active and not command.latActive
+  for counter, us, speed, expected in ((6, 100_001, 49., False), (7, 110_001, 50., False),
+                                       (8, 120_001, 51., True), (9, 130_001, 55., True)):
+    _, engine, command = update(us, 0x1FB, 1, hud(counter, 0x30, 3), speed)
+    assert engine.active and command.latActive == expected
+    control_sp = structs.CarControlSP()
+    control_sp.mads.available = control_sp.mads.enabled = control_sp.mads.active = True
+    # Two application calls include the 50 Hz Defender transmission step.
+    sends = []
+    for offset in (0, 1_000):
+      _, batch = interface.apply(command.as_reader(), control_sp, us * 1000 + offset)
+      sends.extend(data for address, data, bus in batch if address == 0x1F0 and bus == 1)
+    assert sends and all(bool(data[3] & 0x80) == expected for data in sends)
+
+  _, engine, command = update(140_001, 0x84, 0, BRAKE, 55.)
+  assert not engine.active and not command.latActive
+  _, engine, _ = update(150_001, 0x84, 0, bytes(8), 55.)
+  assert not engine.active  # Releasing the brake cannot reuse the earlier ACC ON.
+  update(160_001, 0x1FB, 1, hud(10, 0xC0, 6), 55.)
+  _, engine, command = update(170_001, 0x1FB, 1, hud(11, 0x30, 3), 55.)
+  assert engine.active and command.latActive
+  _, engine, _ = update(180_001, 0x24, 0, bytes(8), 55.)
+  assert not engine.active
+
+
+@pytest.mark.parametrize('coupled', (0, 1, 2), indirect=True)
+def test_real_mads_panda_and_tx_follow_each_selected_brake_mode(coupled):
+  update, interface, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0xC0, 6), 55.)
+  update(5_001, 0x24, 0, bytes(8), 55.)
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, 0x30, 3), 55.)
+  assert engine.active and command.latActive
+  mode = engine.steering_mode_on_brake
+  _, engine, command = update(60_001, 0x84, 0, BRAKE, 55.)
+  assert engine.active == (mode == 0)
+  assert command.latActive == (mode == 0)
+  assert engine.enabled == (mode != 2)
+  _, engine, command = update(70_001, 0x1FB, 1, hud(2, 0xC0, 6), 55.)
+  assert engine.active == (mode == 0) and command.latActive == (mode == 0)
+  _, engine, command = update(80_001, 0x84, 0, bytes(8), 55.)
+  assert engine.active == (mode != 2) and command.latActive == (mode != 2)
+  _, engine, command = update(90_001, 0x1FB, 1, hud(3, 0x30, 3), 55.)
+  assert engine.active and command.latActive
+  # A 0->1 button change now disables, though the OEM bit becomes ON.
+  _, engine, command = update(100_001, 0x24, 0, ON, 55.)
+  assert not engine.active and not command.latActive and not safety.get_controls_allowed_lateral()
+  _, engine, command = update(110_001, 0x24, 0, bytes(8), 55.)
+  assert engine.active and command.latActive and safety.get_controls_allowed_lateral()
+
+
+def test_low_speed_transmits_hud_standby_without_steering_authorization(coupled):
+  update, interface, _ = coupled
+  update(1, 0x1FB, 1, hud(0, 0xC0, 6))
+  update(5_001, 0x24, 0, bytes(8))
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, 0x30, 3), 40.)
+  assert engine.enabled and engine.active and not command.latActive
+  cc_sp = structs.CarControlSP()
+  cc_sp.mads.available = cc_sp.mads.enabled = cc_sp.mads.active = True
+  layout = DBC('landrover_defender_2023')
+  lkas = layout.name_to_msg['LKAS_OP_TO_FLEXRAY']
+  display = layout.name_to_msg['HUD_OP_TO_FLEXRAY']
+  messages = []
+  for offset in range(4):
+    _, batch = interface.apply(command.as_reader(), cc_sp, 50_001_000 + offset)
+    messages.extend(batch)
+  steering = [dat for addr, dat, bus in messages if addr == lkas.address and bus == 1]
+  hud_messages = [dat for addr, dat, bus in messages if addr == display.address and bus == 1]
+  assert steering and hud_messages
+  for dat in steering:
+    assert lkas.sigs['EnAngle'].get_raw_value(dat) == 0
+    assert lkas.sigs['ReqAngleTorque'].get_raw_value(dat) == 9000
+  for dat in hud_messages:
+    assert display.sigs['EnAngle'].get_raw_value(dat) == 0
+    assert display.sigs['Engaged'].get_raw_value(dat) == 1
+
+
+@pytest.mark.parametrize('coupled', [(2, False)], indirect=True)
+def test_real_uem_off_needs_lca_action_and_never_uses_acc_edges(coupled):
+  update, _, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0xC0, 6), 55.)
+  update(5_001, 0x24, 0, bytes(8), 55.)
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, 0x30, 3), 55.)
+  assert not engine.active and not command.latActive and not safety.get_controls_allowed_lateral()
+  _, engine, command = update(60_001, 0x24, 0, ON, 55.)
+  assert engine.active and command.latActive
+  _, engine, command = update(70_001, 0x24, 0, bytes(8), 55.)
+  assert not engine.active and not command.latActive
+  update(80_001, 0x1FB, 1, hud(2, 0xC0, 6), 55.)
+  _, engine, command = update(90_001, 0x1FB, 1, hud(3, 0x30, 3), 55.)
+  assert not engine.active and not command.latActive
+
+
+@pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
+@pytest.mark.parametrize('speed', (40., 55.))
+def test_first_set_after_mode0_off_gray_respects_uem_speed_and_button(coupled, speed):
+  update, _, safety = coupled
+  cs, engine, command = update(1, 0x1FB, 1, hud(0, 0xC0, 0), speed)
+  update(5_001, 0x24, 0, bytes(8), speed)
+  assert not cs.cruiseState.enabled and not engine.enabled and not command.latActive
+  assert not safety.get_controls_allowed_lateral()
+
+  cs, engine, command = update(50_001, 0x1FB, 1, hud(1, 0x30, 3), speed)
+  assert cs.cruiseState.enabled and not cs.blockPcmEnable
+  uem = engine.landrover.uem
+  assert engine.enabled == uem
+  assert bool(safety.get_controls_allowed_lateral()) == uem
+  assert command.latActive == (uem and speed > 50.)
+
+  # The OEM bit was OFF throughout the first SET. A new button action still
+  # toggles steering independently of ACC and honors the same speed limit.
+  _, engine, command = update(60_001, 0x24, 0, ON, speed)
+  assert engine.enabled == (not uem)
+  assert bool(safety.get_controls_allowed_lateral()) == (not uem)
+  assert command.latActive == (not uem and speed > 50.)
+
+
+@pytest.mark.parametrize('coupled', (0, 1, 2), indirect=True)
+def test_mode0_off_gray_does_not_turn_startup_or_recovery_on_into_requests(coupled):
+  update, _, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0x30, 3), 55.)
+  update(5_001, 0x24, 0, bytes(8), 55.)
+  _, engine, _ = update(50_001, 0x1FB, 1, hud(1, 0x30, 3), 55.)
+  assert not engine.enabled and not safety.get_controls_allowed_lateral()
+
+  update(60_001, 0x1FB, 1, hud(2, 0xC0, 0), 55.)
+  _, engine, command = update(100_001, 0x1FB, 1, hud(3, 0x30, 3), 55.)
+  assert engine.enabled and command.latActive
+  _, engine, _ = update(110_001, 0x1FB, 1, bytes(8), 55.)
+  assert not engine.enabled and not safety.get_controls_allowed_lateral()
+
+  update(120_001, 0x1FB, 1, hud(4, 0x30, 3), 55.)
+  update(130_001, 0x24, 0, bytes(8), 55.)
+  _, engine, _ = update(150_001, 0x1FB, 1, hud(5, 0x30, 3), 55.)
+  assert not engine.enabled and not safety.get_controls_allowed_lateral()
+  update(160_001, 0x1FB, 1, hud(6, 0xC0, 0), 55.)
+  _, engine, command = update(170_001, 0x1FB, 1, hud(7, 0x30, 3), 55.)
+  assert engine.enabled and command.latActive

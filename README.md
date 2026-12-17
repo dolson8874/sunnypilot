@@ -69,7 +69,7 @@ cd /data/openpilot &&
 test "$(git branch --show-current)" = "lrmaster-SP-flexraylog-v2" &&
 git pull --ff-only origin lrmaster-SP-flexraylog-v2 &&
 git submodule sync --recursive &&
-git submodule update --init --recursive &&
+git submodule update --init --recursive --checkout &&
 git log -1 --oneline --decorate &&
 git -C opendbc_repo log -1 --oneline &&
 git submodule status --recursive
@@ -89,10 +89,11 @@ This removes the build-skip marker so the launcher performs its normal increment
 
 Use the full `rlog` for offline analysis of raw CAN, FlexRay sources 4/5/6,
 steering state and commands, model output, and IMU data. Enable **Record
-FlexRay Data** in Toggles to collect FlexRay frames.
+FlexRay Data** under **Land Rover → Data recording** to collect FlexRay frames.
 
 `--recurse-submodules` checks out the exact submodule commits recorded by this branch.
 Do not use `git submodule update --remote` to prepare a matching device checkout.
+The Land Rover submodules are pinned by commit; their branch hints are omitted on this branch.
 When integrating an upstream release, merge and publish the forked `panda` and `opendbc_repo`
 commits first, then record their new pointers here. The commits must be reachable from the URLs in `.gitmodules`.
 This branch integrates upstream master directly; it does not merge the release stabilization history first.
@@ -102,8 +103,8 @@ The upstream default AGNOS version is **19.9**. Actual comma-device and vehicle 
 Land Rover uses safety model **39** because upstream uses **35 for BYD**, **36 for Volvo**,
 **37 for BMW**, and **38 for MG**. Upgrade the application and Panda firmware together.
 Regenerate CarParams using the normal startup/fingerprinting process; do not reuse legacy Land Rover safety ID 35.
-If automatic detection is unavailable, select **Land Rover Range Rover Vogue 2017** in Vehicle settings on C3X or use the **Range Rover 2017** settings page on C4.
-The Range Rover keeps stock ACC and shows its set speed and following distance. Enable MADS and Range Rover MADS to start steering with stock ACC. CANCEL turns off stock ACC while it is engaged. After ACC is off, a separate CANCEL press releases MADS steering, including when steering is paused. The following-distance setting only controls stock ACC spacing.
+If automatic detection is unavailable, select **Land Rover Range Rover Vogue 2017** using the existing vehicle selection settings.
+The Range Rover keeps stock ACC and shows its corrected cluster set speed separately from the control target. Use standard MADS/UEM and brake options; with ACC off, CANCEL releases steering. There is no separate Range Rover MADS toggle.
 Pandad rejects a legacy Land Rover configuration that would otherwise select BYD safety.
 
 The release integration branches are retained locally for comparison and rollback;
@@ -111,8 +112,11 @@ they are not published clone targets on GitHub.
 
 ### FlexRay capture
 
-FlexRay logging is **enabled by default**. In **Settings → Toggles → Record FlexRay Data**, switch capture on or off.
+FlexRay logging is **enabled by default**. In **Settings → Land Rover → Data recording → Record FlexRay Data**, switch capture on or off.
 The choice is saved across reboots and takes effect without restarting sunnypilot.
+Enable recording to adjust **Show FlexRay Receive Status** and **Skip FlexRay source 5 recording** in the same menu.
+Receive status defaults to on and skipping source 5 defaults to off. Change the source 5 option while offroad.
+It takes effect the next time capture starts.
 Capture runs with loggerd while the device is onroad, including dashcam mode; engagement is not required.
 A connected FTDI/FPGA capture board is required. If unavailable, capture retries every five seconds.
 
@@ -261,3 +265,48 @@ By becoming a sponsor, you will gain access to exclusive content, early access t
 Your continuous love and support are greatly appreciated! Enjoy 🥰
 
 <span>-</span> Jason, Founder of sunnypilot
+
+## Land Rover MADS and stock cruise
+
+Defender and Range Rover Vogue 2017 follow the standard sunnypilot MADS/UEM and
+brake settings. The separate Independent LKAS and Range Rover MADS switches have
+been removed; their legacy Params are retained for migration. On C3/C3X, use
+**Settings → Steering → Customize MADS**. On C4, configure MADS/UEM in **sunnylink**.
+Saved session/safety policy changes require a restart. Stock ACC still controls
+acceleration and braking; longitudinal control is not enabled by this update.
+
+Defender LKAS button requests wait briefly for matching fresh Panda permission.
+A valid stock ACC activation can engage steering when UEM is enabled; startup or
+communication recovery while ACC is already on is not a new request. Brake behavior
+remains selectable. Supported non-enabling HUD reports can preserve an existing
+lateral session but cannot initiate one. Existing safety and minimum-speed limits
+remain. RR2017 uses its standard UEM/CANCEL policy and separates stock target speed
+from the corrected cluster display. Application, opendbc safety headers and actual
+Panda firmware must match; the normal rebuild must include the pinned opendbc header.
+
+## Land Rover settings and firmware maintenance
+
+The Land Rover menu contains lane position, the optional read-only Defender gear
+display, manual screen recording, and Defender FPGA maintenance. Vehicle/model
+selection and standard sunnypilot settings remain in their existing locations.
+Radar marker overlays and marker diagnostics remain exclusive to the C3 FlexRay WIP.
+The CAN radar DBC and read-only decoder remain available independently of SPI logging.
+
+Screen recording defaults to Off, persists across reboots and uses the existing
+bounded recorder with one-minute clips in one route folder, metadata, quota cleanup,
+and limited recovery after encoder failures. These branches offer Off/On only;
+there is no marker-auto mode. Recording a screen does not prove that radar or control
+outputs are correct. Actual device performance still requires verification.
+
+Defender FPGA 2.0.0/build 2, the pinned relay1 helper and the aarch64 programming tool
+are bundled with the branch and its opendbc submodule. Use **Land Rover → FPGA Update**
+while Offroad. Connect the board's Micro USB (5-pin) data port to comma USB2 with a
+USB-C to USB-A adapter. Start update searches again, requires confirmation of the
+selected board, then performs writing, independent readback verification and reboot.
+Image/helper/tool hashes, USB ownership and current maintenance checks remain mandatory.
+C3/C3X use the inline updater; C4 uses a compact page with the same worker and checks.
+A successful local write/readback is distinct from a fresh matching firmware identity
+received on the next normal Onroad session. No automatic FPGA programming is performed.
+Physical USB/JTAG/flash/boot behavior on each device is not established by host tests.
+
+The existing FlexRay capture controls remain exclusive to this FlexRay branch and appear only for Defender.

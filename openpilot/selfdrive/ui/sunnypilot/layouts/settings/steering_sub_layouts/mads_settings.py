@@ -7,9 +7,9 @@ See the LICENSE.md file in the root directory for more details.
 from collections.abc import Callable
 import pyray as rl
 
-from opendbc.car.landrover.values import CAR as LANDROVER
 from opendbc.sunnypilot.car.tesla.values import MadsScreenButtonType, TeslaFlagsSP
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.landrover.steering import landrover_mads_selected
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
@@ -64,13 +64,7 @@ class MadsSettingsLayout(Widget):
       callback=self._update_steering_mode_description,
     )
 
-    self._rr2017_toggle = toggle_item_sp(
-      title=lambda: tr("Range Rover Vogue 2017 MADS"),
-      description=tr("Stock ACC engages steering. Braking cancels ACC and keeps steering assist. Press CANCEL with ACC off to disengage steering."),
-      param="RR2017Mads",
-    )
     self.items = [
-      self._rr2017_toggle,
       self._main_cruise_toggle,
       self._unified_engagement_toggle,
       self._steering_mode,
@@ -115,21 +109,23 @@ class MadsSettingsLayout(Widget):
     for opt in MADS_STEERING_MODE_OPTIONS:
       desc = "<b>" + opt[1] + "</b>" if button_index == MADS_STEERING_MODE_OPTIONS.index(opt) else opt[1]
       result += desc + "<br>"
+    if landrover_mads_selected():
+      result += "<br>" + tr("Changes take effect after restarting sunnypilot.")
     self._steering_mode.set_description(result)
     self._steering_mode.show_description(True)
 
   def _update_toggles(self):
-    bundle = ui_state.params.get("CarPlatformBundle") if ui_state.is_offroad() else None
-    platform = bundle.get("platform") if bundle else getattr(ui_state.CP, "carFingerprint", None)
-    rr2017 = platform == LANDROVER.RANGEROVER_VOGUE_2017
-    self._rr2017_toggle.set_visible(rr2017)
-    for item in (self._main_cruise_toggle, self._unified_engagement_toggle, self._steering_mode):
-      item.set_visible(not rr2017)
-    if rr2017:
-      return
-
     self._update_steering_mode_description(self._steering_mode.action_item.get_selected_button())
-    if self._mads_limited_settings():
+    if landrover_mads_selected():
+      self._main_cruise_toggle.action_item.set_enabled(False)
+      self._main_cruise_toggle.action_item.set_state(False)
+      self._main_cruise_toggle.set_description("<b>" + DEFAULT_TO_OFF + "</b><br>" + MADS_MAIN_CRUISE_BASE_DESC)
+      self._unified_engagement_toggle.action_item.set_enabled(ui_state.is_offroad())
+      self._unified_engagement_toggle.set_description(MADS_UNIFIED_ENGAGEMENT_MODE_BASE_DESC)
+      self._steering_mode.action_item.set_enabled(True)
+      self._steering_mode.action_item.set_enabled_buttons(None)
+      self._steering_mode.action_item.set_selected_button(ui_state.params.get("MadsSteeringMode", return_default=True))
+    elif self._mads_limited_settings():
       ui_state.params.remove("MadsMainCruiseAllowed")
       ui_state.params.put_bool("MadsUnifiedEngagementMode", True)
       ui_state.params.put("MadsSteeringMode", MadsSteeringModeOnBrake.DISENGAGE)
@@ -154,3 +150,4 @@ class MadsSettingsLayout(Widget):
 
       self._steering_mode.action_item.set_enabled(True)
       self._steering_mode.action_item.set_enabled_buttons(None)
+      self._steering_mode.action_item.set_selected_button(ui_state.params.get("MadsSteeringMode", return_default=True))

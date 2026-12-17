@@ -1,6 +1,9 @@
 import numpy as np
 import pyray as rl
 from openpilot.cereal import log
+from opendbc.car.landrover.values import CAR
+from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
+from openpilot.selfdrive.ui.landrover.fpga_mici import FirmwareNoticeMici
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from opendbc.car.structs import car
 from openpilot.cereal.visionipc import VisionStreamType
@@ -179,6 +182,8 @@ class AugmentedRoadView(CameraView):
     self._navigation = NavigationPanel()
     self._model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
+    self._gear_readout = DefenderGearReadout()
+    self._fpga_notice = FirmwareNoticeMici()
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self._long_indicator = LongIndicator()
     self._alert_renderer = AlertRenderer()
@@ -240,6 +245,7 @@ class AugmentedRoadView(CameraView):
   def _render(self, _):
     # Draw text if not onroad
     if not ui_state.started:
+      self._gear_readout.stop()
       rl.draw_rectangle_rec(self.rect, rl.BLACK)
       self._offroad_label.render(self._rect)
       return
@@ -294,6 +300,9 @@ class AugmentedRoadView(CameraView):
       self._flexray_status_renderer.render(self._content_rect)
     self._alert_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
+    self._render_defender_gear(alert_to_render)
+    self._fpga_notice.render(self._content_rect, getattr(ui_state, 'defender_fpga', None), onroad=True,
+                             allowed=alert_to_render is None and not (self._lane_preference and self._lane_preference.is_open))
     if self._lane_preference is not None:
       if self._lane_preference_center(alert_to_render) is None:
         self._lane_preference.close()
@@ -429,7 +438,19 @@ class AugmentedRoadView(CameraView):
     if gui_app.sunnypilot_ui():
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.RESUME)
 
+  def _render_defender_gear(self, alert):
+    sm = ui_state.sm
+    if (not ui_state.defender_gear_candidate or not sm.valid['carParams']
+        or sm.recv_frame['carParams'] < ui_state.started_frame
+        or sm['carParams'].carFingerprint != CAR.LANDROVER_DEFENDER_2023):
+      self._gear_readout.stop()
+      return
+    if alert is not None or (self._lane_preference is not None and self._lane_preference.is_open):
+      return
+    self._gear_readout.draw(self._content_rect)
+
   def hide_event(self):
+    self._gear_readout.stop()
     if gui_app.sunnypilot_ui():
       self._lane_preference.close()
       ui_state.reset_onroad_sleep_timer(OnroadTimerStatus.PAUSE)

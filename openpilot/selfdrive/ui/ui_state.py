@@ -5,6 +5,9 @@ from collections.abc import Callable
 from enum import Enum
 from openpilot.cereal import messaging, log
 from opendbc.car.structs import car
+from openpilot.selfdrive.ui.lib.screen_recording import recording_requested
+from openpilot.selfdrive.car.landrover.fpga.monitor import FirmwareMonitor
+from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.common.realtime import drop_realtime
@@ -107,8 +110,12 @@ class UIState(UIStateSP):
     self.usb_unknown: bool = False
     self.chestnut_state = ChestnutState.DISCONNECTED
     self.started: bool = False
+    self.defender_fpga = FirmwareMonitor(self.params, supported=HARDWARE.get_device_type() in ('tici', 'tizi', 'mici'))
+    self.screen_recording_supported = HARDWARE.get_device_type() in ('tici', 'tizi', 'mici')
+    self.ui_recording_mode = RecordingMode.parse(self.params.get('UIRecordingMode', return_default=True))
     self.ignition: bool = False
     self.recording_audio: bool = False
+    self.defender_gear_candidate: bool = self.params.get_bool("DefenderGearCandidate")
     self.flexray_show_status: bool = self.params.get("FlexrayShowStatus", return_default=True)
     self.flexray_logging_enabled: bool = self.params.get("FlexrayLoggingEnabled", return_default=True)
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -154,14 +161,31 @@ class UIState(UIStateSP):
     self._update_state()
     self._update_status()
     self._update_chestnut_state()
+    self.update_screen_recording()
     device.update()
     UIStateSP.update(self)
+    current_vehicle = (self.sm['carParams'].carFingerprint
+                       if self.sm.valid['carParams'] and self.sm.recv_frame['carParams'] >= self.started_frame else None)
+    self.defender_fpga.update(self.started, current_vehicle)
 
   def _params_refresh_worker(self):
     drop_realtime()
     while True:
       self.update_params()
       time.sleep(PARAM_UPDATE_TIME)
+
+  def set_ui_recording_mode(self, mode):
+    mode = RecordingMode(mode)
+    self.params.put('UIRecordingMode', mode.value, block=True)
+    self.ui_recording_mode = mode
+    self.update_screen_recording(retry=True)
+
+  def update_screen_recording(self, *, retry=False):
+    if not self.screen_recording_supported:
+      return
+    requested = recording_requested(self.ui_recording_mode, supported=True, onroad=self.started)
+    allowed = self.sm['selfdriveState'].alertSize not in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full)
+    gui_app.set_screen_recording(requested, show_indicator=allowed, retry=retry, onroad=self.started)
 
   def _update_state(self) -> None:
     # Handle panda states updates
@@ -259,6 +283,8 @@ class UIState(UIStateSP):
         self.has_longitudinal_control = self.CP.openpilotLongitudinalControl
 
     self.recording_audio = self.params.get_bool("RecordAudio") and self.started
+    self.ui_recording_mode = RecordingMode.parse(self.params.get('UIRecordingMode', return_default=True))
+    self.defender_gear_candidate = self.params.get_bool("DefenderGearCandidate")
     self.flexray_show_status = self.params.get("FlexrayShowStatus", return_default=True)
     self.flexray_logging_enabled = self.params.get("FlexrayLoggingEnabled", return_default=True)
     self.is_metric = self.params.get_bool("IsMetric")
