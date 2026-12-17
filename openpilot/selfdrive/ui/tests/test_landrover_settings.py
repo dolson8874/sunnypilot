@@ -18,7 +18,7 @@ from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode
 def setup_panel(tmp_path, monkeypatch):
   params = Params(str(tmp_path))
   state = SimpleNamespace(params=params, CP=None, is_offroad=lambda: True,
-                          screen_recording_supported=True, ui_recording_mode=RecordingMode.MARKERS,
+                          screen_recording_supported=True, ui_recording_mode=RecordingMode.OFF,
                           update_screen_recording=Mock(), set_ui_recording_mode=Mock())
   monkeypatch.setattr(module, 'Params', lambda: params)
   monkeypatch.setattr(module, 'ui_state', state)
@@ -113,10 +113,10 @@ def test_gear_display_toggle_persists_and_does_not_control_recording(setup_panel
 
 def test_menu_uses_setting_rows_without_duplicate_section_headers(setup_panel):
   panel, _ = setup_panel
-  assert all(item.action_item is not None or item is panel._mads_guidance for item in panel.items)
+  assert not hasattr(panel, "_mads_guidance")
   assert panel.lane_preference.title == 'Lane position'
   assert panel._screen_recording_mode.inline
-  assert len(panel._screen_recording_mode.action_item.buttons) == 3
+  assert len(panel._screen_recording_mode.action_item.buttons) == 2
 
 
 def test_lane_unavailable_explanation_disappears_without_empty_row_height(setup_panel, monkeypatch):
@@ -146,12 +146,14 @@ def test_rr2017_visibility_respects_selected_or_actual_vehicle(setup_panel, plat
     state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
     state.CP = None
   refresh(panel)
-  assert panel._rr2017_toggle.is_visible == (platform == CAR.RANGEROVER_VOGUE_2017)
+  assert not hasattr(panel, '_rr2017_toggle')
+  assert not hasattr(panel, '_mads_guidance')
 
 
 def test_rr2017_mads_page_retains_general_policy_without_parameter_normalization(setup_panel, monkeypatch):
   _, state = setup_panel
   state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
+  state.params.put_bool('Mads', True, block=True)
   state.params.put_bool('MadsMainCruiseAllowed', False, block=True)
   state.params.put_bool('MadsUnifiedEngagementMode', False, block=True)
   state.params.put('MadsSteeringMode', 0, block=True)
@@ -159,8 +161,10 @@ def test_rr2017_mads_page_retains_general_policy_without_parameter_normalization
   before = stored_values(state.params)
   monkeypatch.setattr(page, '_mads_limited_settings', Mock(side_effect=AssertionError('RR2017 must skip normalization')))
   page._update_toggles()
-  assert page._rr2017_note.is_visible
-  assert not any(item.is_visible for item in (page._main_cruise_toggle, page._unified_engagement_toggle, page._steering_mode))
+  assert not hasattr(page, '_rr2017_note')
+  assert not page._main_cruise_toggle.action_item.enabled
+  assert page._unified_engagement_toggle.action_item.enabled
+  assert page._steering_mode.action_item.enabled
   assert stored_values(state.params) == before
 
 

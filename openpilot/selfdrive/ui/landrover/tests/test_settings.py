@@ -95,7 +95,7 @@ def test_vehicle_controls_and_empty_steering_section_are_gated(panel, platform):
   refresh(view)
   assert not hasattr(view, '_rr2017_toggle')
   assert not hasattr(view, '_independent_lkas')
-  assert view._mads_guidance.is_visible == (platform != "KIA_CARNIVAL")
+  assert not hasattr(view, "_mads_guidance")
   if FEATURES.fpga_info:
     assert view._fpga_card is None
 
@@ -114,24 +114,16 @@ def test_same_lane_preference_api_and_offroad_independent_guard(panel, monkeypat
   assert not hasattr(view, '_independent_lkas')
 
 
-def test_guidance_replaces_shared_editors_without_writing_preferences(panel):
-  from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
+def test_brand_menu_preserves_preferences_without_mads_controls_or_guidance(panel):
   view, state = panel
   state.params.put("MadsSteeringMode", 0, block=True)
   before = stored(state.params)
-  for field in ("_mads_toggle", "_uem_toggle", "_brake_mode", "_mads_settings_button"):
+  for field in ("_mads_toggle", "_uem_toggle", "_brake_mode", "_mads_settings_button", "_mads_guidance"):
     assert not hasattr(view, field)
-  assert view._mads_guidance.action_item is None
-  assert not view._mads_guidance.enabled
   view.show_event()
-  assert view._mads_guidance.description_visible
   refresh(view)
   view.hide_event()
   assert stored(state.params) == before
-  assert "Settings" in mads_settings_guidance()
-  assert "Steering" in mads_settings_guidance()
-  assert "Customize MADS" in mads_settings_guidance()
-  assert "sunnylink" in mads_settings_guidance(compact=True)
 
 
 def test_external_mads_choices_remain_unchanged_when_menu_reopens(panel):
@@ -215,21 +207,17 @@ def test_compact_menu_reuses_same_onroad_editor_and_gates_entry(compact, monkeyp
   assert hasattr(view, '_fpga_button') == FEATURES.fpga_info
 
 
-def test_compact_page_navigation_preserves_params_and_shows_sunnylink_guidance(compact):
+def test_compact_navigation_preserves_params_without_an_empty_steering_page(compact):
   view, state, _ = compact
   state.params.put('MadsSteeringMode', 0, block=True)
-  before = stored(state.params)
-  view.show_event()
-  view._update_state()
-  view._steering_page._update_state()
-  for field in ("_mads", "_uem", "_brake"):
-    assert not hasattr(view._steering_page, field)
-  assert "sunnylink" in view._steering_page._mads_guidance.text
-  assert stored(state.params) == before
-  state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
-  assert not hasattr(view._steering_page, '_independent')
-  assert not hasattr(view._steering_page, '_rr2017_mads')
-  assert "sunnylink" in view._steering_page._mads_guidance.text
+  for platform in (CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017):
+    state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+    before = stored(state.params)
+    view.show_event()
+    view._update_state()
+    for field in ("_steering_page", "_steering_button", "_mads", "_uem", "_brake"):
+      assert not hasattr(view, field)
+    assert stored(state.params) == before
 
 
 def test_compact_flexray_dependency_uses_current_stored_master(compact):

@@ -7,7 +7,6 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.landrover.features import FEATURES
 from openpilot.selfdrive.ui.landrover.steering import selected_platform
-from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                         lane_preference_label, save_lane_preference)
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_PARAM
@@ -55,12 +54,6 @@ class LandRoverLayout(Widget):
     self._refresh_at = 0.
     self._bindings = []
     self.items = []
-    self._mads_guidance = ListItemSP(
-      title=lambda: tr("MADS / UEM"), description=mads_settings_guidance, description_visible=True,
-    )
-    self._mads_guidance.set_visible(landrover_selected)
-    self._mads_guidance.set_enabled(False)
-    self.items.append(self._mads_guidance)
 
     self.lane_preference_control = OptionControlSP(
       PREFERENCE_PARAM, PREFERENCE_LEVELS.start, PREFERENCE_LEVELS.stop - 1,
@@ -196,7 +189,6 @@ class LandRoverLayout(Widget):
   def show_event(self):
     super().show_event()
     self._scroller.show_event()
-    self._mads_guidance.show_description(True)
     self._refresh_at = 0.
     self._update_state()
 
