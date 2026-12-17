@@ -206,11 +206,15 @@ def test_optional_module_absence_does_not_hide_broken_dependencies(monkeypatch):
   monkeypatch.setattr(module, 'import_module', original)
 
 
-def test_only_c3_settings_registers_panel_and_original_controls_are_not_duplicated():
+def test_only_c3_vehicle_registers_brand_settings_without_a_duplicate_panel():
   root = Path(__file__).resolve().parents[1]
   settings = ast.parse((root / 'sunnypilot/layouts/settings/settings.py').read_text())
   enum = next(n for n in ast.walk(settings) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'IntEnum')
   assert [n.value for n in enum.args[1].right.elts][-2:] == ['VEHICLE', 'LANDROVER']
+  # Keep enum numbering compatible, but remove its separately constructed page.
+  assert 'PanelType.LANDROVER:' not in (root / 'sunnypilot/layouts/settings/settings.py').read_text()
+  factory = (root / 'sunnypilot/layouts/settings/vehicle/brands/factory.py').read_text()
+  assert '"landrover": LandRoverSettings' in factory
   dev = (root / 'layouts/settings/developer.py').read_text()
   for key in ('FlexrayLoggingEnabled', 'DefenderLeadMarkers', 'UIRecordingMode'):
     assert key not in dev

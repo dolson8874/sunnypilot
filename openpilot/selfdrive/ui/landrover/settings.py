@@ -48,10 +48,11 @@ def _fpga_menu_support():
 
 
 class LandRoverLayout(Widget):
-  def __init__(self):
+  def __init__(self, on_focus=None):
     super().__init__()
     self._params = Params()
     self._refresh_at = 0.
+    self._external_focus = on_focus
     self._bindings = []
     self.items = []
 
@@ -101,6 +102,8 @@ class LandRoverLayout(Widget):
                              ("DefenderSurroundingRadarMarkers", self._surrounding_markers_toggle),
                              ("DefenderAllRadarSlots", self._all_radar_slots_toggle)])
       self.items.extend([self._lead_markers_toggle, self._distance_comparison_toggle, self._surrounding_markers_toggle, self._all_radar_slots_toggle])
+      for row in (self._lead_markers_toggle, self._surrounding_markers_toggle):
+        row.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
     if FEATURES.gear:
       self._gear_candidate_toggle = toggle_item(
         lambda: tr("Gear display"),
@@ -109,6 +112,7 @@ class LandRoverLayout(Widget):
         initial_state=self._params.get_bool("DefenderGearCandidate"), callback=self._on_gear_candidate,
       )
       self._bindings.append(("DefenderGearCandidate", self._gear_candidate_toggle))
+      self._gear_candidate_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self.items.append(self._gear_candidate_toggle)
     if FEATURES.flexray:
       self._record_flexray_toggle = toggle_item(
@@ -184,7 +188,10 @@ class LandRoverLayout(Widget):
 
   def focus_fpga(self):
     if self._fpga_card is not None:
-      self._fpga_focus_pending = True
+      if self._external_focus is not None:
+        self._external_focus()
+      else:
+        self._fpga_focus_pending = True
 
   def show_event(self):
     super().show_event()

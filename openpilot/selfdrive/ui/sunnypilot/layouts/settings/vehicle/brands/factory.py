@@ -19,6 +19,7 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.vehicle.brands.subaru im
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.vehicle.brands.tesla import TeslaSettings
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.vehicle.brands.toyota import ToyotaSettings
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.vehicle.brands.volkswagen import VolkswagenSettings
+from openpilot.selfdrive.ui.landrover.vehicle_settings import LandRoverSettings
 
 
 class BrandSettingsFactory:
@@ -29,6 +30,7 @@ class BrandSettingsFactory:
     "gm": GMSettings,
     "honda": HondaSettings,
     "hyundai": HyundaiSettings,
+    "landrover": LandRoverSettings,
     "mazda": MazdaSettings,
     "nissan": NissanSettings,
     "psa": PSASettings,

@@ -1553,8 +1553,8 @@ msgid "Bundled files are prepared; C3 hardware validation is pending. Run the lo
 msgstr "동봉 파일이 준비됐으며 C3 실기 검증은 대기 중입니다. 파일 및 준비 상태를 확인하세요. 수동 오프로드 모드와 P단, 안정적인 전원이 필요합니다."
 
 #: openpilot/selfdrive/ui/landrover/fpga_notice.py
-msgid "Update FPGA firmware from the Land Rover menu."
-msgstr "Land Rover 메뉴에서 FPGA 업데이트를 진행하세요."
+msgid "Update FPGA firmware from Settings > Vehicle."
+msgstr "설정 → 차량에서 FPGA 펌웨어를 업데이트하세요."
 
 #: openpilot/selfdrive/ui/landrover/fpga_notice.py
 msgid "Firmware check disabled: select the connected CAN bus."

@@ -696,16 +696,17 @@ CAN/SPI formats. Physical vehicle validation remains pending.
 
 ## Land Rover settings layout
 
-Land Rover settings use the same categories across WIP branches. Only features
-already supported by the branch/device are shown; empty categories are hidden.
-C3/C3X use the list layout. C4 uses category cards, including a Steering card.
-Vehicle selection, model selection and standard sunnypilot settings stay in place.
+On this C3 FlexRay WIP, Land Rover settings are integrated into
+**Settings → Vehicle**, below the existing vehicle selector. There is no separate
+Land Rover sidebar page. They appear for a manually selected Land Rover or an
+automatically identified Land Rover, including its saved identification history
+while offroad. Selecting a different brand takes precedence over that history.
+Only features supported by the selected vehicle and this branch are shown.
+Model selection and standard sunnypilot settings stay in place.
 
-- Steering: read-only standard MADS/UEM settings guidance
-  to the existing MADS configuration workflow. Engagement defaults and safety behavior remain.
-  On C3/C3X, set MADS under **Settings → Steering**; set UEM and brake behavior under
-  **Settings → Steering → Customize MADS**. On C4, configure these in **sunnylink**.
-  The Land Rover menu does not edit the shared MADS/UEM/brake settings.
+- Set MADS under **Settings → Steering**; set UEM and brake behavior under
+  **Settings → Steering → Customize MADS**. Vehicle does not add or edit those
+  shared controls. Engagement defaults and safety behavior remain unchanged.
 - Lane position: the existing preference editor and supported Blendful/model
   conditions, including the onroad touch entry and automatic return behavior.
 - Radar/gear display and live screen recording appear only in the C3 TICI
@@ -713,8 +714,9 @@ Vehicle selection, model selection and standard sunnypilot settings stay in plac
 - The three FlexRay recording options and receive indicator are visible only
   for the supported Defender in this FlexRay branch. Other vehicles hide them
   without changing saved options or the capture process.
-- FPGA maintenance appears inline for the selected Defender on this C3 WIP.
-  Opening Land Rover settings is read-only. Start/retry searches for USB again
+- FPGA maintenance appears inline in **Settings → Vehicle** for the selected
+  Defender on this C3 WIP. The firmware notice opens that same update card.
+  Opening Vehicle settings does not change saved options or start programming. Start/retry searches for USB again
   and requires one confirmation before the guarded update. Page changes do not
   stop a running job; reopening shows its status. **Help** expands connection
   instructions, the observed USB address/description and previous operation/error

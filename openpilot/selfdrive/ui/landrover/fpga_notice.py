@@ -11,7 +11,7 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import Button
 from openpilot.system.ui.widgets.label import gui_label
 
-UPDATE_GUIDANCE = 'Update FPGA firmware from the Land Rover menu.'
+UPDATE_GUIDANCE = 'Update FPGA firmware from Settings > Vehicle.'
 STATE_LABELS = {
   'disabled': 'Firmware check disabled: select the connected CAN bus.',
   'waiting': 'Waiting for FPGA firmware identity.',
@@ -139,7 +139,8 @@ def connect_fpga_notice(home, settings, open_settings):
   from openpilot.selfdrive.ui.landrover.features import FEATURES
   if not FEATURES.fpga_info:
     return
-  panel_type = next((key for key in settings._panels if key.name == 'LANDROVER'), None)
+  panel_type = next((key for name in ('VEHICLE', 'LANDROVER') for key in settings._panels
+                     if key.name == name and callable(getattr(settings._panels[key].instance, 'focus_fpga', None))), None)
   if panel_type is None:
     return
   def open_inline():
