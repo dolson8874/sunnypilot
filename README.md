@@ -774,3 +774,18 @@ A normally closed file can still contain sampled gaps: inspect its counters.
 After manually disabling Defender MADS, stock ACC can continue without repeatedly
 showing the minimum-steering-speed advisory. Enabled MADS below the threshold keeps
 the advisory and the existing steering-speed restriction. Other alerts remain.
+
+
+### Blendful with compatible stock and custom runners
+
+This C3 Flex WIP connects the existing sunnypilot Blendful controller to the default Scarab stock runner as well as compatible modeld_v2 runners. It keeps the selected model weights, inference engine, acceleration and stop logic. Both paths apply a single correction at their existing action boundary before lateral smoothing. The existing lane confidence, geometry, speed, driver intervention and lane-change guards remain in effect. Stale, incompatible or non-finite inputs receive no correction.
+
+Support is checked using the loaded artifact's output slices, its reviewed parser, and the 33-point/20 Hz distance and time axes. A model name or runner selection alone does not enable support. For a newly selected model, the Models toggle and lane-preference editor remain unavailable until that model starts and its contract is checked. A bounded local `BlendfulModelSupport` cache retains the result for that runner/source/model reference; it is separate from the shared `Blendful` toggle and lane-preference setting. Unsupported layouts are reported in modeld's cloudlog, with the existing `modelDataV2SP.blendfulReason=inputInvalid` reason for rejected inputs. No alternate model or runner is selected because of a failed contract check.
+
+`modelDataV2SP` retains the original pre-correction curvature, pre-smoothing correction and guard diagnostics. Final actions remain in `modelV2` and `drivingModelData`. A parser contract or offline test is not a vehicle-performance validation. Scarab artifact metadata and a CPU forward pass with synthetic inputs have been checked; on-device timing and road behavior with this change still require separate testing.
+
+### sunnylink configuration
+
+After the owner registers the device with their own sunnylink account, the existing Models and Land Rover settings can expose this branch's Blendful/lane preference, FlexRay recording/status, radar/gear display and explicit screen-recording choices. Vehicle, branch and device capabilities control availability. Lane preference uses the same integer levels (-10 left, 0 center, +10 right), not centimeters, and the device rechecks live edit guards. Existing settings and legacy preference fallback are preserved.
+
+The device validates these added settings again when `saveParams` writes them, including their ranges, parent toggles, actual-model compatibility and current onroad/offroad conditions. Missing or stale device state rejects the change. Generated `settings_ui.json` comes from `settings_ui_src/pages/` YAML; edit the YAML and run the compiler. FPGA programming, USB selection, retry and reboot remain device-menu operations; this change adds no remote firmware action or web-page modification. Account registration and live sunnylink verification are performed separately by the owner.

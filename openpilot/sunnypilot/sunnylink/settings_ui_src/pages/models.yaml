@@ -14,9 +14,29 @@ sections:
   - key: Blendful
     widget: toggle
     title: Blendful (Alpha)
-    description: Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear. Yields around obstacles. Not available with the Default model.
+    description: Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear. Yields around obstacles. Available only after the selected model's actual output has passed Blendful compatibility checks, including supported Default models.
     enablement:
-      - $ref: '#/macros/custom_model'
+      - type: capability
+        field: blendful_supported
+        equals: true
+  - key: BlendfulLanePreferenceStep
+    widget: option
+    title: Lane position preference
+    description: 'Negative = left, 0 = center, positive = right. Integer levels from -10 to +10 match the device menu; levels are not centimeters. Existing path and confidence limits still apply.'
+    min: -10
+    max: 10
+    step: 1
+    unit: level
+    enablement:
+    - type: capability
+      field: blendful_supported
+      equals: true
+    - type: param
+      key: Blendful
+      equals: true
+    - type: capability
+      field: lane_preference_edit_allowed
+      equals: true
   - key: LaneTurnDesire
     widget: toggle
     title: Use Lane Turn Desires

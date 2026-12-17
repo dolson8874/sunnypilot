@@ -90,6 +90,10 @@ def _to_bytes(param: bytes, param_type: ParamKeyType) -> bytes | None:
 def save_param_from_base64_encoded_string(param_name: str, base64_encoded_data: str, is_compressed=False) -> None:
   """Save a parameter from bytes. Overwrites the parameter if it already exists."""
   params = Params()
+  from openpilot.sunnypilot.sunnylink.settings_policy import REMOTE_KEYS, decoded_value
+  if param_name in REMOTE_KEYS:
+    params.put(param_name, decoded_value(param_name, base64_encoded_data, is_compressed), block=True)
+    return
   # Find real param name (with correct casing)
   param_type = params.get_type(param_name)
   value = base64.b64decode(base64_encoded_data)

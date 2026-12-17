@@ -399,3 +399,15 @@ def test_blendful_display_units_do_not_change_correction(metric, expected, monke
   renderer._draw_readout(rl.Rectangle(0, 0, 260, 90), show_units=True)
   assert drawn.call_args.args[1] == expected
   assert renderer._pull_display.x == -.1016 and renderer._trust_display.x == .8
+
+
+@pytest.mark.parametrize('runner_tinygrad', [True, False])
+@pytest.mark.parametrize('supported', [True, False])
+def test_preference_uses_verified_capability_not_runner_name(runner_tinygrad, supported, monkeypatch):
+  params = SimpleNamespace(get_bool=lambda key: True)
+  state = SimpleNamespace(active_runner_tinygrad=runner_tinygrad, blendful_supported=supported, params=params)
+  monkeypatch.setattr(model_info,'ui_state',state)
+  assert model_info.blendful_available() == supported
+  assert model_info.lane_preference_available() == supported
+  params.get_bool = lambda key: False
+  assert not model_info.lane_preference_available()

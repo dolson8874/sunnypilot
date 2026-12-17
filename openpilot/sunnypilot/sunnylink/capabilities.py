@@ -5,6 +5,7 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 import json
+import time
 
 from openpilot.cereal import custom, messaging
 from opendbc.car.structs import car
@@ -16,6 +17,10 @@ from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import HARDWARE
+from opendbc.car.landrover.values import CAR as LANDROVER_CAR
+from openpilot.sunnypilot.modeld_v2.blendful_runner import selected_model_support
+from openpilot.sunnypilot.modeld_v2.lane_preference_policy import stationary_edit_allowed, driving_edit_allowed
+from openpilot.sunnypilot.models.helpers import get_active_source
 
 
 # Wire-protocol version for the capabilities payload. Bump on breaking changes
@@ -47,6 +52,13 @@ CAPABILITY_FIELDS = (
   "toyota_enhanced_bsm_available",
   "toyota_tss2",
   "custom_model_active",
+  "blendful_supported",
+  "lane_preference_edit_allowed",
+  "landrover_supported",
+  "defender_radar_supported",
+  "defender_gear_supported",
+  "flexray_logging_supported",
+  "ui_recording_supported",
 )
 
 CAPABILITY_LABELS: dict[str, str] = {
@@ -72,11 +84,23 @@ CAPABILITY_LABELS: dict[str, str] = {
   "toyota_enhanced_bsm_available": "Toyota Enhanced BSM available",
   "toyota_tss2": "Toyota TSS2 platform",
   "custom_model_active": "Non-Default model selected",
+  "blendful_supported": "Actual model output verified for Blendful",
+  "lane_preference_edit_allowed": "Lane position can be changed in the current driving state",
+  "landrover_supported": "Supported Land Rover vehicle selected",
+  "defender_radar_supported": "Defender radar display supported on this device and branch",
+  "defender_gear_supported": "Defender gear display supported on this device and branch",
+  "flexray_logging_supported": "Defender FlexRay logging supported on this branch",
+  "ui_recording_supported": "Screen recording supported on this device and branch",
 }
 
 # Fields read from the car (CarParams*, CarPlatformBundle). Until a car is seen these stay at
 # their defaults, so a rule failing on one of them means "start the vehicle", not a real reason.
 CAR_CAPABILITY_FIELDS = (
+  "landrover_supported",
+  "defender_radar_supported",
+  "defender_gear_supported",
+  "flexray_logging_supported",
+  "ui_recording_supported",
   "has_longitudinal_control",
   "has_icbm",
   "icbm_available",
@@ -151,7 +175,7 @@ def _resolve_brand_capabilities(caps: dict, bundle_platform: str, CP) -> None:
       caps["toyota_enhanced_bsm_available"] = not bool(CP.flags & ToyotaFlags.SECOC)
 
 
-def generate_capabilities(params: Params | None = None) -> dict:
+def generate_capabilities(params: Params | None = None, *, sm=None, now=None) -> dict:
   """Generate a SettingsCapabilities dict from CarParams + boolean params.
 
   When CarPlatformBundle is present, brand and platform come from the bundle
@@ -224,6 +248,27 @@ def generate_capabilities(params: Params | None = None) -> dict:
     caps["has_bsm"] = has_bsm(CP, CP_SP)
 
   _resolve_brand_capabilities(caps, bundle_platform, CP)
+
+  # Static branch feature contract only; this module has no UI framework imports.
+  from openpilot.selfdrive.ui.landrover.features import FEATURES
+  from openpilot.sunnypilot.sunnylink.settings_policy import fresh, selected_platform
+  now = time.monotonic() if now is None else now
+  live = fresh(sm, 'deviceState', now)
+  offroad = not sm['deviceState'].started if live else params.get_bool('IsOffroad')
+  platform = selected_platform(params, CP, offroad)
+  defender = platform == LANDROVER_CAR.LANDROVER_DEFENDER_2023
+  caps['landrover_supported'] = platform in (LANDROVER_CAR.LANDROVER_DEFENDER_2023, LANDROVER_CAR.RANGEROVER_VOGUE_2017)
+  tici = caps['device_type'] == 'tici'
+  caps['defender_radar_supported'] = defender and tici and FEATURES.radar
+  caps['defender_gear_supported'] = defender and tici and FEATURES.gear
+  caps['flexray_logging_supported'] = defender and tici and FEATURES.flexray
+  caps['ui_recording_supported'] = caps['landrover_supported'] and tici and FEATURES.recording
+  source = get_active_source(chestnut=bool(sm['deviceState'].chestnutPresent) if live else None,
+                            chestnut_active=params.get('ChestnutActive'), chestnut_loading=params.get('ChestnutLoading'), offroad=offroad)
+  caps['blendful_supported'] = selected_model_support(params, source).supported
+  available = caps['blendful_supported'] and params.get_bool('Blendful')
+  caps['lane_preference_edit_allowed'] = bool(available and live and (offroad or
+    stationary_edit_allowed(sm, now) or driving_edit_allowed(sm, now)))
 
   return caps
 

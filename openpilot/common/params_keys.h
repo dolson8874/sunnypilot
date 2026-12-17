@@ -276,6 +276,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DefenderLanePreferenceStep", {PERSISTENT | BACKUP, INT}},
     {"BlendfulLanePreferenceStep", {PERSISTENT | BACKUP, INT}},
     {"Blendful", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"BlendfulModelSupport", {PERSISTENT, JSON}}, // Reviewed parser contracts, not user preferences.
     {"PlanplusControl", {PERSISTENT | BACKUP, FLOAT, "1.0"}},
 
     // mapd

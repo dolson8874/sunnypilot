@@ -13,6 +13,7 @@ from opendbc.sunnypilot.car.interfaces import has_bsm
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import OnroadBrightness
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_active_source
+from openpilot.sunnypilot.modeld_v2.blendful_runner import selected_model_support
 from openpilot.sunnypilot.sunnylink.sunnylink_state import SunnylinkState
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.sunnypilot.widgets.screen_saver import ScreenSaverSP
@@ -31,11 +32,17 @@ class OnroadTimerStatus(Enum):
 
 class UIStateSP:
   CP: "car.CarParams | None"
+  _started_frame: int
   has_longitudinal_control: bool
   chestnut_present: bool
   chestnut_active: bool | None
   chestnut_loading: bool
   is_offroad: Callable[[], bool]
+
+  @property
+  def started_frame(self) -> int:
+    # Keep SP/vehicle overlays on the upstream UIState's current trip boundary.
+    return self._started_frame
 
   def __init__(self):
     self.params = Params()
@@ -55,6 +62,8 @@ class UIStateSP:
     self.active_bundle = None
     self.model_runner_tinygrad: bool = False
     self.active_runner_tinygrad: bool = False
+    self.blendful_supported: bool = False
+    self.blendful_support_detail: str = "notVerified"
     self.blindspot: bool = False
     self.chevron_metrics = None
     self.custom_interactive_timeout: int = 0
@@ -175,7 +184,10 @@ class UIStateSP:
     self.active_bundle = self.params.get(ACTIVE_BUNDLE_KEYS[source])
     self.model_runner_tinygrad = self.active_bundle is not None and self.active_bundle.get("runner") == "tinygrad"
     # runner the manager launches (process_config.is_tinygrad_model); with a chestnut the big slot decides
-    self.active_runner_tinygrad = self.params.get("ModelRunnerTypeCache") == custom.ModelManagerSP.Runner.tinygrad
+    runner_type = self.params.get("ModelRunnerTypeCache")
+    self.active_runner_tinygrad = runner_type == custom.ModelManagerSP.Runner.tinygrad
+    support = selected_model_support(self.params, source)
+    self.blendful_supported, self.blendful_support_detail = support.supported, support.detail
     # stock only counts the default big model's compiled pkl. a downloaded big bundle runs on the
     # chestnut just the same, so ChestnutState has to see it as available too.
     self.chestnut_compiled = self.chestnut_compiled or self.model_runner_tinygrad

@@ -5,7 +5,6 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 import contextlib
-import math
 import os
 import time
 
@@ -16,6 +15,9 @@ from openpilot.selfdrive.ui.ui_state import ui_state, ChestnutState
 from openpilot.sunnypilot.models.fetcher import get_cached_bundles
 from openpilot.sunnypilot.models.helpers import get_active_source, get_selected_bundle, resolve_bundle_by_ref
 from openpilot.sunnypilot.models.model_name import DEFAULT_BIG_MODEL, DEFAULT_MODEL
+from openpilot.sunnypilot.modeld_v2.lane_preference_policy import (
+  BELOW_STEER_SPEED_WARNING as BELOW_STEER_SPEED_WARNING, stationary_edit_allowed, driving_edit_allowed,
+)
 
 
 def model_cache_size_mb() -> float:
@@ -107,7 +109,6 @@ def model_info() -> tuple[str, str, str]:
 # mirrors the manager's ModelCache keys; the manager restamps them on a successful fetch
 MODEL_SYNC_KEYS = ("ModelManager_LastSyncTime", "ModelManager_LastSyncTime_Chestnut")
 MODEL_SYNC_TIMEOUT = 20.0
-BELOW_STEER_SPEED_WARNING = "belowSteerSpeed/warning"
 
 
 def refresh_model_list() -> None:
@@ -124,8 +125,12 @@ def refresh_in_progress(started_at: float | None) -> bool:
   return not all(ui_state.params.get(key) for key in MODEL_SYNC_KEYS)
 
 
+def blendful_available() -> bool:
+  return bool(getattr(ui_state, "blendful_supported", False))
+
+
 def lane_preference_available() -> bool:
-  return ui_state.active_runner_tinygrad and ui_state.params.get_bool("Blendful")
+  return blendful_available() and ui_state.params.get_bool("Blendful")
 
 
 def current_lane_preference() -> int:
@@ -149,31 +154,16 @@ def lane_preference_edit_allowed() -> bool:
   for service in ("carState", "selfdriveState"):
     if not (sm.valid[service] and 0 <= now - sm.recv_time[service] <= 0.25):
       return False
-  cs, ss = sm["carState"], sm["selfdriveState"]
-  informational = str(ss.alertSize) == "none" or ss.alertType == BELOW_STEER_SPEED_WARNING
-  if cs.standstill and math.isfinite(cs.vEgo) and abs(cs.vEgo) <= 0.1:
-    return cs.canValid and informational
+  cs = sm["carState"]
+  if cs.standstill and abs(cs.vEgo) <= 0.1:
+    return stationary_edit_allowed(sm, now)
   return onroad_lane_preference_edit_allowed()
 
 
 def onroad_lane_preference_edit_allowed() -> bool:
   if ui_state.is_offroad() or not lane_preference_available():
     return False
-  sm = ui_state.sm
-  now = time.monotonic()
-  services = ("carState", "carControl", "selfdriveState", "selfdriveStateSP", "modelV2")
-  if not all(sm.valid[s] and 0 <= now - sm.recv_time[s] <= 0.25 for s in services):
-    return False
-  cs, cc, ss = sm["carState"], sm["carControl"], sm["selfdriveState"]
-  if (not cs.canValid or not math.isfinite(cs.vEgo) or cs.steerFaultTemporary or cs.steerFaultPermanent or
-      cs.steeringPressed or cs.leftBlinker or cs.rightBlinker or str(sm["modelV2"].meta.laneChangeState) != "off"):
-    return False
-  mads = sm["selfdriveStateSP"].mads
-  if str(ss.state) == "overriding" or str(mads.state) in ("overriding", "paused"):
-    return False
-  if ss.alertType == BELOW_STEER_SPEED_WARNING:
-    return bool(ss.enabled or mads.enabled)
-  return str(ss.alertSize) == "none" and bool(cc.latActive)
+  return driving_edit_allowed(ui_state.sm, time.monotonic())
 
 
 def lane_preference_status(level: int) -> str:

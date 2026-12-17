@@ -37,6 +37,10 @@ from openpilot.sunnypilot.sunnylink.api import SunnylinkApi
 from openpilot.sunnypilot.sunnylink.utils import sunnylink_need_register, sunnylink_ready, get_param_as_byte, save_param_from_base64_encoded_string
 from openpilot.sunnypilot.sunnylink.capabilities import generate_capabilities, CAPABILITY_LABELS, CAR_CAPABILITY_FIELDS
 from openpilot.sunnypilot.sunnylink.tools.generate_settings_schema import generate_schema
+from openpilot.sunnypilot.sunnylink.settings_policy import (
+  REMOTE_KEYS, DEVICE_ONLY_KEYS, settings_context, validated_value, effective_preference,
+)
+from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_PARAM
 
 SUNNYLINK_ATHENA_HOST = os.getenv('SUNNYLINK_ATHENA_HOST', 'wss://athena.sunnylink.ai')
 
@@ -66,6 +70,7 @@ BLOCKED_PARAMS = {
   "OnroadCycleRequested",      # Prevent remote cycle trigger
   "ParamsVersion",         # Device-managed version counter
 }
+BLOCKED_PARAMS |= DEVICE_ONLY_KEYS
 
 
 def handle_long_poll(ws: WebSocket, exit_event: threading.Event | None) -> None:
@@ -97,6 +102,9 @@ def handle_long_poll(ws: WebSocket, exit_event: threading.Event | None) -> None:
         break
 
       sm.update(0)
+      # Reuse the existing session loop to keep edit guards current; no new service/thread.
+      with settings_context():
+        pass
       if exit_event is not None and exit_event.is_set():
         end_event.set()
         comma_prime_cellular_end_event.set()
@@ -186,7 +194,8 @@ def getParamsMetadata() -> str:
   """
   try:
     schema = generate_schema()
-    schema["capabilities"] = generate_capabilities()
+    with settings_context() as state:
+      schema["capabilities"] = generate_capabilities(sm=state)
     schema["capability_labels"] = CAPABILITY_LABELS
     schema["car_capability_fields"] = CAR_CAPABILITY_FIELDS
     schema["default_model"] = DEFAULT_MODEL
@@ -219,6 +228,9 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
     params_dict: dict[str, list[dict[str, str | bool | int]]] = {"params": []}
     for key in param_keys_validated:
       value = get_param_as_byte(key)
+      if key == PREFERENCE_PARAM and value is None:
+        with settings_context() as state:
+          value = str(effective_preference(params, state)).encode('utf-8')
       if value is None:
         value = get_param_as_byte(key, get_default=True)
       if value is None:
@@ -243,6 +255,7 @@ def getParams(params_keys: list[str], compression: bool = False) -> str | dict[s
 
 @dispatcher.add_method(params_to_update=dict_of(PARAM_KEY, BASE64), compression=boolean)
 def saveParams(params_to_update: dict[str, str], compression: bool = False) -> None:
+  params = Params()
   for key, value in params_to_update.items():
     # disallow modifications to blocked parameters
     if key in BLOCKED_PARAMS:
@@ -250,7 +263,13 @@ def saveParams(params_to_update: dict[str, str], compression: bool = False) -> N
       continue
 
     try:
-      save_param_from_base64_encoded_string(key, value, compression)
+      if key in REMOTE_KEYS:
+        # Re-check current model/vehicle/state and schema bounds at the actual write.
+        with settings_context() as state:
+          decoded = validated_value(key, value, compression, params, state)
+          params.put(key, decoded, block=True)
+      else:
+        save_param_from_base64_encoded_string(key, value, compression)
     except Exception as e:
       cloudlog.error(f"sunnylinkd.saveParams.exception {e}")
 

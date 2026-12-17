@@ -2026,11 +2026,38 @@
               "key": "Blendful",
               "widget": "toggle",
               "title": "Blendful (Alpha)",
-              "description": "Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear. Yields around obstacles. Not available with the Default model.",
+              "description": "Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear. Yields around obstacles. Available only after the selected model's actual output has passed Blendful compatibility checks, including supported Default models.",
               "enablement": [
                 {
                   "type": "capability",
-                  "field": "custom_model_active",
+                  "field": "blendful_supported",
+                  "equals": true
+                }
+              ]
+            },
+            {
+              "key": "BlendfulLanePreferenceStep",
+              "widget": "option",
+              "title": "Lane position preference",
+              "description": "Negative = left, 0 = center, positive = right. Integer levels from -10 to +10 match the device menu; levels are not centimeters. Existing path and confidence limits still apply.",
+              "min": -10,
+              "max": 10,
+              "step": 1,
+              "unit": "level",
+              "enablement": [
+                {
+                  "type": "capability",
+                  "field": "blendful_supported",
+                  "equals": true
+                },
+                {
+                  "type": "param",
+                  "key": "Blendful",
+                  "equals": true
+                },
+                {
+                  "type": "capability",
+                  "field": "lane_preference_edit_allowed",
                   "equals": true
                 }
               ]
@@ -2374,6 +2401,182 @@
             {
               "type": "capability",
               "field": "toyota_tss2",
+              "equals": true
+            }
+          ]
+        }
+      ]
+    },
+    "landrover": {
+      "title": "Land Rover Settings",
+      "description": "Only features supported by the selected vehicle, device and branch are editable. Firmware operations are separate from persistent settings.",
+      "items": [
+        {
+          "key": "FlexrayLoggingEnabled",
+          "widget": "toggle",
+          "title": "FlexRay recording",
+          "description": "Record FlexRay with onroad driving logs, including dashcam mode. Changes apply without restarting.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "flexray_logging_supported",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "FlexrayShowStatus",
+          "widget": "toggle",
+          "title": "FlexRay receive status",
+          "description": "Display source 4/6 receive rates. Collection is unchanged.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "flexray_logging_supported",
+              "equals": true
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "FlexrayLoggingEnabled",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "FlexraySkipSource5Recording",
+          "widget": "toggle",
+          "title": "Skip source 5 recording",
+          "description": "Preserve sources 4/6. Editable offroad and applied when capture next starts.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "flexray_logging_supported",
+              "equals": true
+            }
+          ],
+          "enablement": [
+            {
+              "type": "offroad_only"
+            },
+            {
+              "type": "param",
+              "key": "FlexrayLoggingEnabled",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "DefenderLeadMarkers",
+          "widget": "toggle",
+          "title": "Lead markers",
+          "description": "Display read-only Comma lead and Defender radar candidates. Marker JSON remains independent of screen recording.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "defender_radar_supported",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "DefenderDistanceComparison",
+          "widget": "toggle",
+          "title": "Radar distance comparison (test)",
+          "description": "Display the existing test distance separately. Original radar values and marker coordinates are unchanged.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "defender_radar_supported",
+              "equals": true
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "DefenderLeadMarkers",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "DefenderSurroundingRadarMarkers",
+          "widget": "toggle",
+          "title": "Surrounding radar slot numbers",
+          "description": "Display up to four other candidates when all-slot display is off.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "defender_radar_supported",
+              "equals": true
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "DefenderLeadMarkers",
+              "equals": true
+            },
+            {
+              "type": "param",
+              "key": "DefenderAllRadarSlots",
+              "equals": false
+            }
+          ]
+        },
+        {
+          "key": "DefenderAllRadarSlots",
+          "widget": "toggle",
+          "title": "All radar slot numbers",
+          "description": "Try to show all current occupied slots; lead markers retain priority. Steering and cruise are unchanged.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "defender_radar_supported",
+              "equals": true
+            }
+          ],
+          "enablement": [
+            {
+              "type": "param",
+              "key": "DefenderLeadMarkers",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "DefenderGearCandidate",
+          "widget": "toggle",
+          "title": "Gear display",
+          "description": "Display selector and candidate engaged gear. Read-only display.",
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "defender_gear_supported",
+              "equals": true
+            }
+          ]
+        },
+        {
+          "key": "UIRecordingMode",
+          "widget": "multiple_button",
+          "title": "Screen recording",
+          "description": "Record the device screen only when enabled. Default Off; marker JSON logging remains independent.",
+          "options": [
+            {
+              "value": "off",
+              "label": "Off"
+            },
+            {
+              "value": "on",
+              "label": "On"
+            }
+          ],
+          "visibility": [
+            {
+              "type": "capability",
+              "field": "ui_recording_supported",
               "equals": true
             }
           ]

@@ -9,7 +9,7 @@ import time
 import raylib_nb as rl
 
 from openpilot.cereal import custom
-from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
+from openpilot.selfdrive.ui.sunnypilot.model_info import (blendful_available, current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                          lane_preference_label, save_lane_preference)
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_PARAM
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, resolve_bundle_by_ref
@@ -345,7 +345,7 @@ class ModelsLayout(Widget):
 
     self.lane_preference.set_visible(lane_preference_available() and not landrover_selected())
 
-    blendful_allowed = ui_state.active_runner_tinygrad
+    blendful_allowed = blendful_available()
     if blendful_allowed:
       self.blendful_toggle.action_item.set_state(ui_state.params.get_bool("Blendful"))
       self.blendful_toggle.action_item.set_enabled(True)
@@ -354,7 +354,7 @@ class ModelsLayout(Widget):
       self.blendful_toggle.action_item.set_enabled(False)
 
     blendful_desc = self._blendful_desc if blendful_allowed else \
-      f"<b>{tr('Select a non-Default model to use Blendful.')}</b><br><br>{self._blendful_desc}"
+      f"<b>{tr('Blendful support is checked when the model starts.')}</b><br><br>{self._blendful_desc}"
     if self.blendful_toggle.description != blendful_desc:
       self.blendful_toggle.set_description(blendful_desc)
       self.blendful_toggle.show_description(not blendful_allowed)

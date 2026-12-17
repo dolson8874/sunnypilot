@@ -2271,3 +2271,9 @@ msgstr "레이더 거리(시험)"
 
 msgid "Show test, model and radar distances on one row, with relative speeds below. Yellow test distance = radar - 4.82 m; marker positions stay unchanged."
 msgstr "거리 세 값은 위에, 상대속도는 아래에 표시합니다. 황색 시험 거리 = 레이더 거리 - 4.82m. 마커 위치는 그대로 유지됩니다."
+
+msgid "Blendful support is checked when the model starts."
+msgstr "모델이 시작될 때 Blendful 지원 여부를 확인합니다."
+
+msgid "support not verified"
+msgstr "지원 미확인"

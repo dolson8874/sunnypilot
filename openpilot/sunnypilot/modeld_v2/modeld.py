@@ -7,7 +7,6 @@ See the LICENSE.md file in the root directory for more details.
 """
 
 from collections.abc import Callable
-from functools import partial
 import gc
 import os
 os.environ['GMMU'] = '0'
@@ -40,8 +39,8 @@ from openpilot.selfdrive.modeld.modeld import ChestnutGpuState
 
 from openpilot.sunnypilot.modeld_v2.fill_model_msg import fill_model_msg, fill_pose_msg, PublishState, get_curvature_from_output
 from openpilot.sunnypilot.modeld_v2.parse_model_outputs import Parser
-from openpilot.sunnypilot.modeld_v2.blendful import Blendful, CENTER_MIN_LANE_PROB
-from openpilot.sunnypilot.modeld_v2.constants import ModelConstants, Plan, read_lane_preference
+from openpilot.sunnypilot.modeld_v2.blendful_runner import BlendfulRunner, effective_output_slices, model_key, verify_parser_contract
+from openpilot.sunnypilot.modeld_v2.constants import ModelConstants, Plan
 from openpilot.sunnypilot.modeld_v2.meta_helper import load_meta_constants
 from openpilot.sunnypilot.modeld_v2.camera_offset_helper import CameraOffsetHelper
 from openpilot.sunnypilot.modeld_v2.light_frame import get_light_warp_matrix
@@ -99,6 +98,7 @@ class ModelState(ModelStateBase):
     else:
       model_bundle = get_active_bundle(chestnut=chestnut)
     self.generation = model_bundle.generation if model_bundle is not None else None
+    self.blendful_key = model_key("tinygrad", chestnut, getattr(model_bundle, "ref", None))
     overrides = {override.key: override.value for override in model_bundle.overrides} if model_bundle else {}
 
     self.LAT_SMOOTH_SECONDS = float(overrides.get('lat', ".0"))
@@ -141,6 +141,8 @@ class ModelState(ModelStateBase):
       self.constants = ModelConstants()
 
     self.parser = Parser()
+    output_slices = effective_output_slices(self.vision_output_slices, self._policy_slices_list, self._policy_keys)
+    self.blendful_contract = verify_parser_contract(Parser, output_slices, self.constants)
     self.prev_desire = np.zeros(self.constants.DESIRE_LEN, dtype=np.float32)
 
   def warmup(self) -> None:
@@ -380,10 +382,7 @@ def main(demo=False):
     DH.turn_repulse = min(desire_frames) - 2
   meta_constants = load_meta_constants()
   RELC = RoadEdgeLaneChangeController()
-  blendful_enabled = params.get_bool("Blendful")
-  preference = read_lane_preference(params, CP.carFingerprint)
-  blendful = Blendful(guard_lane_center=True, preference=preference)
-  preference_read_at = time.monotonic()
+  blendful = BlendfulRunner(params, CP.carFingerprint)
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
@@ -427,11 +426,7 @@ def main(demo=False):
       model.lat_delay = get_lat_delay(params, sm["lateralDelay"].lateralDelay)
       model.PLANPLUS_CONTROL = params.get("PlanplusControl", return_default=True)
       camera_offset_helper.load_offset(params)
-      blendful_enabled = params.get_bool("Blendful")
-    now = time.monotonic()
-    if blendful_enabled and now - preference_read_at >= 0.25:
-      preference_read_at = now
-      blendful.preference = read_lane_preference(params, CP.carFingerprint)
+    blendful.refresh(sm.frame)
     lat_delay = model.lat_delay + model.LAT_SMOOTH_SECONDS
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
@@ -510,24 +505,9 @@ def main(demo=False):
 
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
-      blendful_active = desire == log.Desire.none and DH.lane_change_state == log.LaneChangeState.off
-      input_reason = None
-      if blendful_active and blendful_enabled:
-        cs = sm['carState']
-        services = ['carState', 'carControl', 'extrinsicsCalibration']
-        if not sm.all_alive(services):
-          input_reason = "inputStale"
-        elif not sm.all_freq_ok(services):
-          input_reason = "inputFrequency"
-        elif not sm.all_valid(services) or not cs.canValid:
-          input_reason = "inputInvalid"
-        elif not live_calib_seen or sm['extrinsicsCalibration'].calStatus != log.ExtrinsicsCalibration.Status.calibrated:
-          input_reason = "uncalibrated"
-        elif not sm['carControl'].latActive or cs.steeringPressed or cs.leftBlinker or cs.rightBlinker:
-          input_reason = "inactive"
-        blendful_active = input_reason is None
-      action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
-                                           partial(blendful.update, model_output, v_ego, blendful_active, enabled=blendful_enabled))
+      blendful.prepare(model, model_output, sm, desire, DH.lane_change_state, live_calib_seen, meta_main.timestamp_eof,
+                       frames_synced=abs(meta_main.timestamp_sof - meta_extra.timestamp_sof) <= 10_000_000)
+      action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, blendful)
       prev_action = action
       fill_model_msg(drivingdata_send, modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
@@ -544,30 +524,7 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       mdv2sp_send.valid = modelv2_send.valid
       mdv2sp_send.modelDataV2SP.laneTurnDirection = DH.lane_turn_direction
-      mdv2sp_send.modelDataV2SP.blendfulCurvature = blendful.curvature
-      mdv2sp_send.modelDataV2SP.blendfulReason = input_reason or blendful.reason
-      mdv2sp_send.modelDataV2SP.blendfulPreference = blendful.preference
-      mdv2sp_send.modelDataV2SP.blendfulPreferenceReady = (blendful.preference_ready and not blendful.going_around and
-                                                         min(blendful.l_prob, blendful.r_prob) >= CENTER_MIN_LANE_PROB)
-      mdv2sp_send.modelDataV2SP.blendfulTrust = float(blendful.trust)
-      mdv2sp_send.modelDataV2SP.modelCurvature = float(blendful.model_curvature)
-      mdv2sp_send.modelDataV2SP.blendfulGoingAround = bool(blendful.going_around)
-      mdv2sp_send.modelDataV2SP.blendfulLeftProb = blendful.l_prob
-      mdv2sp_send.modelDataV2SP.blendfulRightProb = blendful.r_prob
-      mdv2sp_send.modelDataV2SP.blendfulLaneWidth = float(blendful.lane_width.x)
-      mdv2sp_send.modelDataV2SP.blendfulCenterGeometry = blendful.center_geometry
-      if blendful.center_errors is not None:
-        error_15, error_20, error_25 = map(float, blendful.center_errors)
-        mdv2sp_send.modelDataV2SP.blendfulCenterError15 = error_15
-        mdv2sp_send.modelDataV2SP.blendfulCenterError20 = error_20
-        mdv2sp_send.modelDataV2SP.blendfulCenterError25 = error_25
-      mdv2sp_send.modelDataV2SP.blendfulConfirmFrames = blendful.center_frames
-      mdv2sp_send.modelDataV2SP.blendfulFitCurvature = blendful.fit_curvature
-      mdv2sp_send.modelDataV2SP.blendfulCenterLimit = blendful.center_limit
-      if blendful.center_lane_stds is not None:
-        left_std, right_std = blendful.center_lane_stds
-        mdv2sp_send.modelDataV2SP.blendfulLeftLaneStd = left_std.tolist()
-        mdv2sp_send.modelDataV2SP.blendfulRightLaneStd = right_std.tolist()
+      blendful.fill(mdv2sp_send.modelDataV2SP)
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
       drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
 

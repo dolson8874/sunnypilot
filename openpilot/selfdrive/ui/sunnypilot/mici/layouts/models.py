@@ -9,7 +9,7 @@ import time
 import raylib_nb as rl
 
 from openpilot.cereal import custom
-from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
+from openpilot.selfdrive.ui.sunnypilot.model_info import (blendful_available, current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                            lane_preference_label, lane_preference_status)
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle
@@ -246,14 +246,14 @@ class ModelsLayoutMici(NavScroller):
       if self.lane_preference.value != label:
         self.lane_preference.set_value(label)
 
-    blendful_allowed = ui_state.active_runner_tinygrad
+    blendful_allowed = blendful_available()
     if blendful_allowed:
       self.blendful_toggle.set_checked(ui_state.params.get_bool("Blendful"))
       self.blendful_toggle.set_enabled(True)
     else:
       self.blendful_toggle.set_checked(False)
       self.blendful_toggle.set_enabled(False)
-    blendful_value = "" if blendful_allowed else tr("custom model only")
+    blendful_value = "" if blendful_allowed else tr("support not verified")
     if self.blendful_toggle.value != blendful_value:
       self.blendful_toggle.set_value(blendful_value)
 
