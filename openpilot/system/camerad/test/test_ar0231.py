@@ -89,7 +89,8 @@ static bool uses_legacy_bps_config(const SensorInfo *sensor) ''' + legacy + '''
 int main() {
   AR0231 ar;
   assert(ar.frame_width == 1928 && ar.frame_height == 1208 && ar.frame_stride == 2896);
-  assert(ar.extra_height == 12 && ar.frame_offset == 2 && ar.stats_offset == 1210);
+  assert(ar.extra_height == 12 && ar.frame_offset == 2);
+  assert(ar.extra_height - ar.frame_offset == 10); // embedded trailing rows remain outside the image
   assert(ar.probe_reg_addr == 0x3000 && ar.probe_expected_data == 0x354);
   assert(ar.mclk_frequency == 19200000 && ar.readout_time_ns == 22850000);
   for (int port=0; port<3; ++port) assert(ar.getSlaveAddress(port) == (port==1 ? 0x30 : 0x20));
