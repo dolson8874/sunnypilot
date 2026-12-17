@@ -112,6 +112,8 @@ The software updater stages this branch's app updates in `/data/safe_staging_sta
 
 The current C3 manifest comes from [StarPilotHQ/StarPilot ca8a590ed660](https://github.com/StarPilotHQ/StarPilot/blob/ca8a590ed6604506f637db6b032aae300d2e7d1f/openpilot/common/hardware/comma/agnos-c3.json). Future releases update `launch_env.sh` and `openpilot/common/hardware/comma/agnos.json` together. The app follows the manifest shipped in its verified checkout, not an unpinned live remote manifest. A new C3 bootloader chain also requires compatibility review.
 
+An existing root-owned `mount-nvme.service` is preserved under `/data/etc/systemd/system` before an OS update and linked at runtime on the new OS. The launcher starts it before manager. The app never formats an SSD or invents a mount configuration; optional storage errors are reported without blocking startup.
+
 ### Set up an NVMe SSD for C3 logs
 
 On comma three with StarPilot AGNOS, mount a detected NVMe SSD at `/data/media` to store route logs under `/data/media/0/realdata`. Do the setup over SSH while offroad. Mounting here also changes where the app sees other media data, including downloaded models and maps. Back up any data you need from `/data/media` before mounting the SSD. The internal files stay on the device and reappear when the SSD is unmounted.

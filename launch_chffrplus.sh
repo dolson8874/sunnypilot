@@ -64,6 +64,7 @@ function launch {
 
   if [ -f /AGNOS ]; then
     agnos_init || return 1
+    python3 "$POLICY" --restore-nvme || echo "NVMe media mount needs attention"
   fi
 
   # write tmux scrollback to a file

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,8 @@ REQUIRED_MODEL = 'comma tici'
 UPDATE_BRANCH = 'test/lrmaster-SP-tici-flexraylog-v2-wip'
 APP_ROOT = Path(__file__).resolve().parents[4]
 MINIMUM_VERSION = (20, 5, 5)
+NVME_UNIT = Path('/etc/systemd/system/mount-nvme.service')
+SAVED_NVME_UNIT = Path('/data/etc/systemd/system/mount-nvme.service')
 APP_ENTRYPOINTS = (
   'launch_openpilot.sh', 'launch_env.sh', 'launch_chffrplus.sh', 'tools/op.sh',
   'openpilot/common/hardware/comma/starpilot_agnos.py',
@@ -143,12 +146,49 @@ def require_inactive_slot(slot: int, partition: dict | None = None) -> None:
       raise RuntimeError('Cannot update a mounted partition or verify its mount state')
 
 
+def trusted_nvme_unit(path: Path) -> Path:
+  resolved = path.resolve(strict=True)
+  info = resolved.stat()
+  if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or (info.st_mode & 0o022):
+    raise RuntimeError('NVMe mount configuration must be a root-owned, protected regular file')
+  return resolved
+
+
+def preserve_nvme_mount() -> None:
+  if NVME_UNIT.is_file():
+    source = trusted_nvme_unit(NVME_UNIT)
+    if source != SAVED_NVME_UNIT.resolve():
+      subprocess.run(['sudo', '-n', 'install', '-D', '-o', 'root', '-g', 'root', '-m', '0644',
+                      str(source), str(SAVED_NVME_UNIT)], check=True)
+
+
+def restore_nvme_mount() -> bool:
+  if not SAVED_NVME_UNIT.is_file():
+    return True  # No configured SSD; do not invent a disk or mount policy.
+  try:
+    saved = trusted_nvme_unit(SAVED_NVME_UNIT)
+    if not NVME_UNIT.is_file():
+      subprocess.run(['sudo', '-n', 'systemctl', 'link', '--runtime', str(saved)], check=True)
+      subprocess.run(['sudo', '-n', 'systemctl', 'daemon-reload'], check=True)
+    if subprocess.run(['mountpoint', '-q', '/data/media'], check=False).returncode:
+      subprocess.run(['sudo', '-n', 'systemctl', 'start', 'mount-nvme.service'], check=True)
+    if subprocess.run(['mountpoint', '-q', '/data/media'], check=False).returncode:
+      raise RuntimeError('The configured NVMe did not mount at /data/media')
+    return True
+  except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+    print(f'NVMe media mount warning: {exc}', flush=True)
+    return False  # Optional storage must not block vehicle software startup.
+
+
 if __name__ == '__main__':
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--app-update', nargs=2, type=Path, metavar=('CURRENT', 'CANDIDATE'))
+  parser.add_argument('--restore-nvme', action='store_true')
   args = parser.parse_args()
   try:
     require_supported_device()
+    if args.restore_nvme:
+      restore_nvme_mount()
     if args.app_update:
       require_app_update(*args.app_update)
   except (OSError, RuntimeError, ValueError) as exc:

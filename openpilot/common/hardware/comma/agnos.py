@@ -12,9 +12,9 @@ from collections.abc import Generator
 import requests
 
 try:
-  from .starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version
+  from .starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version, preserve_nvme_mount
 except ImportError:
-  from starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version
+  from starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version, preserve_nvme_mount
 
 SPARSE_CHUNK_FMT = struct.Struct('H2xI4x')
 
@@ -260,6 +260,9 @@ def flash_agnos_update(manifest_path: str, target_slot_number: int, cloudlog, st
   require_inactive_slot(target_slot_number)
 
   cloudlog.info(f"Target slot {target_slot_number}")
+
+  # Preserve only an existing, trusted user SSD mount configuration.
+  preserve_nvme_mount()
 
   # set target slot as unbootable
   subprocess.run(["abctl", "--set_unbootable", str(target_slot_number)], check=True)

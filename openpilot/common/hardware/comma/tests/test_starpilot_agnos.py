@@ -216,3 +216,40 @@ class TestStarPilotAgnos(unittest.TestCase):
          patch.object(starpilot_agnos, 'target_version', return_value='20.9.1'), \
          patch.object(agnos, 'flash_agnos_update', side_effect=AssertionError('unnecessary flash')):
       updated.handle_agnos_update()
+
+  def test_unconfigured_nvme_does_not_run_privileged_commands(self):
+    with tempfile.TemporaryDirectory() as folder, \
+         patch.object(starpilot_agnos, 'NVME_UNIT', Path(folder) / 'missing'), \
+         patch.object(starpilot_agnos, 'SAVED_NVME_UNIT', Path(folder) / 'also-missing'), \
+         patch.object(starpilot_agnos.subprocess, 'run', side_effect=AssertionError('unexpected command')):
+      starpilot_agnos.preserve_nvme_mount()
+      self.assertTrue(starpilot_agnos.restore_nvme_mount())
+
+  def test_nvme_restore_links_only_existing_configuration(self):
+    with tempfile.TemporaryDirectory() as folder:
+      root = Path(folder)
+      saved, unit = root / 'saved.service', root / 'missing.service'
+      saved.write_text('[Service]\nExecStart=/bin/mount /dev/nvme0n1 /data/media\n')
+      with patch.object(starpilot_agnos, 'NVME_UNIT', unit), \
+           patch.object(starpilot_agnos, 'SAVED_NVME_UNIT', saved), \
+           patch.object(starpilot_agnos, 'trusted_nvme_unit', return_value=saved), \
+           patch.object(starpilot_agnos.subprocess, 'run', side_effect=[
+             subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0),
+             subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0)]) as run:
+        self.assertTrue(starpilot_agnos.restore_nvme_mount())
+        self.assertIn('--runtime', run.call_args_list[0].args[0])
+        self.assertEqual(run.call_args_list[3].args[0][-2:], ['start', 'mount-nvme.service'])
+        self.assertFalse(any('mkfs' in str(call) for call in run.call_args_list))
+      with patch.object(starpilot_agnos, 'NVME_UNIT', unit), \
+           patch.object(starpilot_agnos, 'SAVED_NVME_UNIT', saved), \
+           patch.object(starpilot_agnos, 'trusted_nvme_unit', side_effect=RuntimeError('untrusted')), \
+           patch.object(starpilot_agnos.subprocess, 'run', side_effect=AssertionError('unexpected command')):
+        self.assertFalse(starpilot_agnos.restore_nvme_mount())
+
+  def test_nvme_configuration_is_protected(self):
+    with tempfile.TemporaryDirectory() as folder:
+      path = Path(folder) / 'unit'
+      path.write_text('untrusted')
+      path.chmod(0o666)
+      with self.assertRaisesRegex(RuntimeError, 'root-owned'):
+        starpilot_agnos.trusted_nvme_unit(path)
