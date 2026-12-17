@@ -12,7 +12,7 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
-MOTION_SELECTION_REVISION = 1
+MOTION_SELECTION_REVISION = 2
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
@@ -20,6 +20,8 @@ BASE_POSITION_UNCERTAINTY_M = .25
 MAX_RANGE_M = 60.
 MAX_LOOKAHEAD_S = 2.5
 STOP_HOLD_NS = 2_000_000_000
+STOP_TRACK_NS = 30_000_000_000
+STOP_SPEED_EPSILON = .1
 
 
 @dataclass(frozen=True)
@@ -39,16 +41,27 @@ class Motion:
   reason: str | None = 'NO_MOTION'
   moving_ns: int = 0
   source: str = 'negative_calibrated_deviceMotion_z'
+  checked_ns: int = 0
+  input_times: tuple = ()
+  standstill_speed_normalized: bool = False
 
   def record(self):
     values = asdict(self)
+    values['inputs'] = {}
+    for service, event_ns, received_ns, valid in values.pop('input_times'):
+      age = self.checked_ns-event_ns if event_ns else None
+      limit = CALIBRATION_AGE_NS if service == 'extrinsicsCalibration' else MOTION_AGE_NS
+      state = ('UNKNOWN' if age is None else 'INVALID' if not valid else 'FUTURE' if age < 0 else
+               'OLD' if age > limit else 'FRESH')
+      values['inputs'][service] = {'event_ns': event_ns or None, 'received_ns': received_ns,
+                                  'valid': valid, 'age_ns': age, 'state': state}
     if self.reason is not None:
       # Missing measurements must not look like observed zero speed/yaw.
       for field in ('speed', 'yaw', 'yaw_std', 'vehicle_yaw', 'curvature', 'curvature_error', 'curvature_rate'):
         values[field] = None
       values['source'] = None
       values['standstill'] = True if self.standstill else None
-    for field in ('time_ns', 'car_ns', 'sensor_ns', 'calibration_ns', 'moving_ns'):
+    for field in ('time_ns', 'car_ns', 'sensor_ns', 'calibration_ns', 'moving_ns', 'checked_ns'):
       if not values[field]:
         values[field] = None
     for field, value in values.items():
@@ -57,7 +70,9 @@ class Motion:
     return {'revision': MOTION_SELECTION_REVISION, **values,
             'yaw_unit': 'rad/s', 'curvature_unit': '1/m', 'positive': 'left',
             'source_semantics': 'IMU/camera fusion; vehicle_yaw is steering-derived, not independent truth',
-            'model_lead_or_path_used': False, 'uncertainty_semantics': 'display rejection envelope, not calibrated probability'}
+            'input_time_semantics': 'age at checked_ns; received_ns is SubMaster update time, not physical acquisition',
+            'model_lead_or_path_used': False,
+            'uncertainty_semantics': 'measurement-latency envelope for a constant-curvature display hypothesis; not future lane certainty'}
 
 
 class MotionEstimator:
@@ -67,12 +82,17 @@ class MotionEstimator:
     self._moving = None
 
   def update(self, sm, now_ns):
+    services = ('carState', 'deviceMotion', 'extrinsicsCalibration')
+    recv = getattr(sm, 'recv_time', {})
+    inputs = tuple((s, int(sm.logMonoTime.get(s, 0)),
+                    int(recv[s]*1e9) if recv.get(s, 0) > 0 else None, bool(sm.valid.get(s, False))) for s in services)
+    metadata = {'checked_ns': now_ns, 'input_times': inputs}
+
     def invalid(reason):
       self._moving = None
-      self.latest = Motion(time_ns=now_ns, reason=reason)
+      self.latest = Motion(time_ns=now_ns, reason=reason, **metadata)
       return self.latest
 
-    services = ('carState', 'deviceMotion', 'extrinsicsCalibration')
     if not all(sm.valid.get(s, False) for s in services):
       return invalid('INVALID_MOTION_INPUT')
     car_ns, event_ns, calibration_ns = (int(sm.logMonoTime[s]) for s in services)
@@ -93,11 +113,18 @@ class MotionEstimator:
     yaw = -float(row @ np.array([a.x, a.y, a.z]))
     std = float(np.linalg.norm(row * [a.xStd, a.yStd, a.zStd]))
     speed, vehicle_yaw = float(car.vEgo), float(car.yawRate)
-    if (not all(math.isfinite(x) for x in (speed, yaw, std, vehicle_yaw)) or speed < 0
+    if (not all(math.isfinite(x) for x in (speed, yaw, std, vehicle_yaw))
         or not 0 < std <= .05 or abs(yaw) >= 1. or abs(vehicle_yaw) >= 1.):
       return invalid('INVALID_MOTION_VALUE')
     if str(car.gearShifter) not in ('drive', 'sport', 'low', 'eco', 'manumatic'):
       return invalid('NOT_FORWARD_GEAR')
+    # Display-only deadband: a filtered negative near zero is not reverse motion
+    # when the vehicle explicitly reports standstill in a forward gear.
+    if car.standstill and -STOP_SPEED_EPSILON <= speed < 0:
+      speed = 0.
+      metadata['standstill_speed_normalized'] = True
+    if speed < 0:
+      return invalid('INVALID_MOTION_VALUE')
     if car.leftBlinker or car.rightBlinker:
       return invalid('TURN_OR_LANE_CHANGE')
 
@@ -106,12 +133,12 @@ class MotionEstimator:
     if previous is not None and (event_ns < previous.time_ns or sensor_ns < previous.sensor_ns):
       return invalid('MOTION_CLOCK_RESET')
     if stopped:
-      if previous is None or not 0 <= event_ns-previous.moving_ns <= STOP_HOLD_NS:
-        self.latest = Motion(time_ns=event_ns, car_ns=car_ns, sensor_ns=sensor_ns,
-                             calibration_ns=calibration_ns, standstill=True, reason='STOPPED_WITHOUT_RECENT_HEADING')
-        return self.latest
       if abs(yaw) > .02:
         return invalid('STOPPED_ROTATION_UNCERTAIN')
+      if previous is None or not 0 <= event_ns-previous.moving_ns <= STOP_HOLD_NS:
+        self.latest = Motion(time_ns=event_ns, car_ns=car_ns, sensor_ns=sensor_ns,
+                             calibration_ns=calibration_ns, standstill=True, reason='STOPPED_WITHOUT_RECENT_HEADING', **metadata)
+        return self.latest
       curvature, error, rate = previous.curvature, max(previous.curvature_error, 2*std/5.), previous.curvature_rate
       moving_ns = previous.moving_ns
     else:
@@ -124,13 +151,99 @@ class MotionEstimator:
         rate = previous.curvature_rate
       moving_ns = event_ns
     self.latest = Motion(event_ns, car_ns, sensor_ns, calibration_ns, speed, yaw, std, vehicle_yaw,
-                         curvature, error, rate, stopped, None, moving_ns)
+                         curvature, error, rate, stopped, None, moving_ns, **metadata)
     if not stopped:
       self._moving = self.latest
     return self.latest
 
 
-def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None):
+class StationaryTrack:
+  """Bounded continuity of an already selected observation, not a new path.
+
+  A slot/generation is only an observed lifecycle key, never a vehicle ID.
+  Any ambiguity, missed continuity or invalid motion discards the reference.
+  """
+  def __init__(self):
+    self.clear()
+
+  def clear(self, reason='NO_REFERENCE'):
+    self.target = None
+    self.key = None
+    self.stop_ns = 0
+    self.anchor_lateral = None
+    self.reason = reason
+
+  @staticmethod
+  def lifecycle_key(target, lifecycles):
+    if target is not None:
+      for item in lifecycles:
+        if (item.slot == target.slot and item.index_raw == target.slot+1 and
+            not item.reinitialized and item.consecutive_publication):
+          return (item.slot, item.generation, item.classification_raw)
+    return None
+
+  def prepare(self, targets, motion, now_ns, lifecycles):
+    if (motion.reason not in (None, 'STOPPED_WITHOUT_RECENT_HEADING') or
+        not 0 <= now_ns-motion.time_ns <= MOTION_AGE_NS or
+        not 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS):
+      self.clear(motion.reason or 'STALE_MOTION')
+      return None
+    if not motion.standstill:
+      self.stop_ns = 0
+      return None
+    if self.target is None:
+      return None
+    if not self.stop_ns:
+      self.stop_ns, self.anchor_lateral = now_ns, self.target.lateral
+    current = next((t for t in targets if t.slot == self.target.slot), None)
+    if current is None:
+      self.clear('TRACK_NOT_RECEIVED')
+      return None
+    if self.lifecycle_key(current, lifecycles) != self.key:
+      self.clear('LIFECYCLE_CHANGED_OR_UNKNOWN')
+      return None
+    if not current.stable:
+      self.clear('TRACK_UNSTABLE')
+      return None
+    if not 0 <= now_ns-self.stop_ns <= STOP_TRACK_NS:
+      self.clear('STOP_HOLD_EXPIRED')
+      return None
+    if (not all(math.isfinite(v) for v in (current.distance, current.lateral, current.speed)) or
+        not 0 < current.distance <= 12. or abs(current.speed) > 1.):
+      self.clear('INVALID_STOP_TRACK_POSITION_OR_SPEED')
+      return None
+    if (not 0 <= now_ns-current.time_ns <= SCAN_TIMEOUT_NS or
+        now_ns > (current.valid_until_ns or current.time_ns+SCAN_TIMEOUT_NS) or
+        not 0 <= current.time_ns-self.target.time_ns <= SCAN_TIMEOUT_NS):
+      self.clear('TRACK_EXPIRED_OR_REORDERED')
+      return None
+    if (abs(current.lateral-self.anchor_lateral) > .75 or
+        abs(current.distance-self.target.distance) > 2.+abs(self.target.speed)*(current.time_ns-self.target.time_ns)/1e9):
+      self.clear('TRACK_DISCONTINUITY')
+      return None
+    # Without a new heading, a closer/nearby observation in this narrow region
+    # is ambiguous. Do not silently promote it or hide it behind the old track.
+    if any(t is not current and 0 <= now_ns-t.time_ns <= SCAN_TIMEOUT_NS and
+           now_ns <= (t.valid_until_ns or t.time_ns+SCAN_TIMEOUT_NS) and
+           0 < t.distance <= current.distance+3. and abs(t.lateral-current.lateral) <= CORRIDOR_HALF_WIDTH_M
+           for t in targets):
+      self.clear('STOP_TRACK_AMBIGUOUS')
+      return None
+    self.reason = 'STOP_CONTINUITY_READY'
+    return current
+
+  def observe(self, target, motion, now_ns, lifecycles):
+    key = self.lifecycle_key(target, lifecycles)
+    if target is None or key is None or not target.stable:
+      if self.target is not None:
+        self.clear('NO_SELECTED_CANDIDATE')
+    else:
+      if motion.standstill and not self.stop_ns:
+        self.stop_ns, self.anchor_lateral = now_ns, target.lateral
+      self.target, self.key = target, key
+
+
+def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=()):
   """Choose a *candidate* in an uncertain motion corridor, never an OEM target."""
   rows, candidates = [], []
   motion_reason = motion.reason
@@ -141,15 +254,30 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None):
   if motion_reason is None and not (0 <= now_ns-motion.time_ns <= MOTION_AGE_NS
                                     and 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS):
     motion_reason = 'STALE_MOTION'
+  held = stationary.prepare(targets, motion, now_ns, lifecycles) if stationary is not None else None
+  motion_age = curvature_error = limit = None
+  if motion_reason is None:
+    motion_age = max(0., (now_ns-(motion.sensor_ns or motion.time_ns))/1e9)
+    curvature_error = motion.curvature_error+motion.curvature_rate*motion_age
+    limit = min(MAX_RANGE_M, max(12., motion.speed*MAX_LOOKAHEAD_S)) if not motion.standstill else 12.
 
   def finish(target, reason):
+    if stationary is not None:
+      stationary.observe(target, motion, now_ns, lifecycles)
     data = {'selected_slot': target.slot if target is not None else None, 'selection_reason': reason,
             'pairing_reason': 'INDEPENDENT_SELECTION_NO_MODEL_PAIRING', 'paired': False,
             'selection_source': 'vehicle_motion_corridor', 'motion': motion.record(),
             'motion_input_reason': motion_reason,
             'geometry_time_alignment': 'constant ego twist and longitudinal relative speed; raw values unchanged',
             'corridor': {'half_width_m': CORRIDOR_HALF_WIDTH_M, 'max_range_m': MAX_RANGE_M,
-                         'max_lookahead_s': MAX_LOOKAHEAD_S, 'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
+                         'max_lookahead_s': MAX_LOOKAHEAD_S, 'distance_limit_m': limit,
+                         'uncertainty_motion_age_s': motion_age, 'effective_curvature_error': curvature_error,
+                         'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
+    data['stationary_tracking'] = {'used': reason == 'STATIONARY_TRACK_CONTINUITY',
+      'reason': stationary.reason if stationary is not None else 'UNAVAILABLE',
+      'key': stationary.key if stationary is not None else None,
+      'stop_ns': (stationary.stop_ns or None) if stationary is not None else None, 'max_hold_ns': STOP_TRACK_NS,
+      'semantics': 'fresh observed lifecycle continuity only; not a physical target identity or new path'}
     if decision is not None:
       decision.update(data)
     if audit is not None:
@@ -167,6 +295,8 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None):
       reason = 'INVALID_RADAR_POSITION'
     elif not 0 <= now_ns-target.time_ns or now_ns > deadline:
       reason = 'EXPIRED_OR_FUTURE'
+    elif motion_reason == 'STOPPED_WITHOUT_RECENT_HEADING' and target is held:
+      reason = 'STATIONARY_CONTINUITY'
     elif reason is None:
       age = (now_ns-target.time_ns)/1e9
       # Only the geometry comparison is moved to draw-time; original values stay intact.
@@ -180,7 +310,6 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None):
       xp, yp = xp+travelled-dx, yp-dy
       xnow = math.cos(theta)*xp+math.sin(theta)*yp
       ynow = -math.sin(theta)*xp+math.cos(theta)*yp
-      limit = min(MAX_RANGE_M, max(12., motion.speed*MAX_LOOKAHEAD_S)) if not motion.standstill else 12.
       if age > .5:
         reason = 'MOTION_ALIGNMENT_TOO_OLD'
       elif xnow <= 0 or xnow > limit or abs(motion.curvature*xnow) > .5:
@@ -189,12 +318,13 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None):
         k = motion.curvature
         path_y = 0. if abs(k) < 1e-8 else k*xnow*xnow/(1+math.sqrt(1-(k*xnow)**2))
         residual = ynow-path_y
-        lookahead = xnow/max(motion.speed, 5.)
-        curvature_error = motion.curvature_error+motion.curvature_rate*min(lookahead, MAX_LOOKAHEAD_S)
+        # A noisy frame-to-frame derivative is not a sustained future turn rate.
+        # Account for change since the measured motion, rather than multiplying
+        # that derivative by the target's entire future travel horizon.
         envelope = BASE_POSITION_UNCERTAINTY_M+.5*xnow*xnow*curvature_error+.5*age
         reason = ('MOTION_UNCERTAIN' if envelope >= CORRIDOR_HALF_WIDTH_M else
                   'OUTSIDE_MOTION_CORRIDOR' if abs(residual)+envelope > CORRIDOR_HALF_WIDTH_M else 'ELIGIBLE')
-    if reason == 'ELIGIBLE':
+    if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY'):
       candidates.append(target)
     rows.append({'slot': target.slot, 'receipt_ns': target.time_ns, 'distance_m': x if math.isfinite(x) else None, 'stable': target.stable,
                  'reason': reason, 'motion_residual_m': residual, 'uncertainty_envelope_m': envelope,
@@ -206,4 +336,5 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None):
     return finish(None, 'NEAREST_UNSTABLE')
   if len(candidates) > 1 and candidates[1].distance-candidates[0].distance <= 3.:
     return finish(None, 'NEAR_RANGE_AMBIGUITY')
-  return finish(candidates[0], 'NEAREST_STABLE_MOTION_CANDIDATE')
+  return finish(candidates[0], 'STATIONARY_TRACK_CONTINUITY' if candidates[0] is held and motion_reason is not None else
+                'NEAREST_STABLE_MOTION_CANDIDATE')

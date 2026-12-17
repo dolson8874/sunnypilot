@@ -16,7 +16,7 @@ from openpilot.selfdrive.ui.landrover.marker_journal import MarkerJournal
 from openpilot.selfdrive.ui.landrover.lead_distance import LEAD_SOURCE_REVISION, LeadObservation, read_lead_one
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
 from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_text
-from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_AGE_NS, MOTION_SELECTION_REVISION, Motion, MotionEstimator, select_motion_target
+from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_AGE_NS, MOTION_SELECTION_REVISION, Motion, MotionEstimator, StationaryTrack, select_motion_target
 from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, RadarMarkerScans, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -93,6 +93,7 @@ class DefenderLeadMarkers:
     self.viewport_context = None
     self.model_clock_context = None
     self._motion = Motion()
+    self._stationary = StationaryTrack()
     self._last_motion = None
     self.projection_gate_reason = None
     self._effective_projection_gate = None
@@ -100,6 +101,7 @@ class DefenderLeadMarkers:
     self._lead_one = LeadObservation()
 
   def stop(self, reason="STOPPED"):
+    self._stationary.clear()
     self.camera_context = None
     self.viewport_context = None
     self.model_clock_context = None
@@ -222,7 +224,9 @@ class DefenderLeadMarkers:
           motion_at = now
           try:
             motion_sm.update(0)
-            self._motion = motion.update(motion_sm, now)
+            # Receiving can yield while a publisher produces a newer Event.
+            # Compare against a clock sampled after receiving, never before it.
+            self._motion = motion.update(motion_sm, time.monotonic_ns())
           except (ValueError, TypeError, OverflowError, AttributeError, KeyError, RuntimeError, KjException):
             self._motion = Motion(time_ns=now, reason='MOTION_OBSERVER_ERROR')
         if msg is None or not msg.valid:
@@ -347,6 +351,8 @@ class DefenderLeadMarkers:
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN' if self.distance_comparison else 'OPTION_OFF'}
     self._readout_backgrounds = ()
     self._readout_cells = ()
+    snapshot = self._snapshot
+    motion = self._motion  # Capture immutable receiver observations before the clock.
     now_ns = time.monotonic_ns()
     model = sm['modelV2']
     model_event_ns = sm.logMonoTime['modelV2']
@@ -358,8 +364,6 @@ class DefenderLeadMarkers:
     previous_projection_gate = self._effective_projection_gate
     self._effective_projection_gate = projection_gate
 
-    snapshot = self._snapshot
-    motion = self._motion  # One immutable receiver observation for this draw.
     targets = snapshot[0] if snapshot is not None else self._targets
     expired = len(self._markers) >= 2 and self._markers[1] is not None and not target_is_current(self._markers[1], now_ns)
     motion_expired = not 0 <= now_ns-min(motion.time_ns, motion.car_ns) <= MOTION_AGE_NS
@@ -370,7 +374,9 @@ class DefenderLeadMarkers:
       publication = snapshot[3]._asdict() if snapshot is not None and snapshot[3] is not None else None
       decision = {'decision_ns': now_ns, 'model_ns': model_time, 'publication': publication}
       audit = {'audit_ns': now_ns, 'model_ns': model_time, 'selection_audit_publication': publication} if self._diagnostics.audit_due(now_ns) else None
-      radar, paired = select_motion_target(targets, motion, now_ns, audit=audit, decision=decision)
+      lifecycles = snapshot[7] if snapshot is not None and len(snapshot) > 7 else ()
+      radar, paired = select_motion_target(targets, motion, now_ns, audit=audit, decision=decision,
+                                          stationary=self._stationary, lifecycles=lifecycles)
       if audit is not None:
         self._diagnostics.record_sample(audit)
       self._diagnostics.record_selection(decision, snapshot[2] if snapshot is not None else ())
