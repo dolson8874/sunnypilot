@@ -1,14 +1,11 @@
 """Compact Land Rover menu adapters; no vehicle logic or new services."""
 import time
-import pyray as rl
 
 from opendbc.car.landrover.values import CAR
 
 from openpilot.selfdrive.ui.landrover.features import FEATURES
-from openpilot.selfdrive.ui.landrover.steering import landrover_selected, selected_platform
+from openpilot.selfdrive.ui.landrover.steering import selected_platform
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl, BigToggle
-from openpilot.selfdrive.ui.landrover.guidance import mads_settings_guidance
-from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available,
                                                         lane_preference_edit_allowed, lane_preference_label)
@@ -20,20 +17,6 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 
 def rr2017_selected():
   return selected_platform(ui_state) == CAR.RANGEROVER_VOGUE_2017
-
-
-class SteeringSettingsMici(NavScroller):
-  def __init__(self):
-    super().__init__()
-    self._mads_guidance = UnifiedLabel(
-      lambda: "MADS / UEM\n" + mads_settings_guidance(compact=True), font_size=26, text_padding=20, elide=False,
-    )
-    self._mads_guidance.set_rect(rl.Rectangle(0, 0, 400, 180))
-    self._mads_guidance.set_visible(landrover_selected)
-    self._scroller.add_widgets([self._mads_guidance])
-
-  def _update_state(self):
-    super()._update_state()
 
 
 class FlexraySettingsMici(NavScroller):
@@ -67,14 +50,10 @@ class LandRoverSettingsMici(NavScroller):
       lane_preference_page = LanePreferencePage()
     # The settings shell/main/onroad code all retain this same editor object.
     self.lane_preference_page = lane_preference_page
-    self._steering_page = SteeringSettingsMici()
-    self._steering_button = BigButton(tr("Steering"))
-    self._steering_button.set_visible(landrover_selected)
-    self._steering_button.set_click_callback(lambda: gui_app.push_widget(self._steering_page))
     self._lane_preference = BigButton(tr("Lane position preference"))
     self._lane_preference.set_enabled(lambda: lane_preference_available() and lane_preference_edit_allowed())
     self._lane_preference.set_click_callback(self._choose_lane_preference)
-    self._scroller.add_widgets([self._steering_button, self._lane_preference])
+    self._scroller.add_widgets([self._lane_preference])
     if FEATURES.flexray:
       self._flexray_page = FlexraySettingsMici()
       self._recording_button = BigButton(tr("Data recording"))
