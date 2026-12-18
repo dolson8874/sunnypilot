@@ -312,6 +312,17 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     return self._defender_surface.project(distance, lateral, self._path_offset_z, self._car_space_transform,
                                            self._clip_region, audit=audit)
 
+  def defender_projection_cache_key(self):
+    # Exact bounded model geometry and calibration, including in-place changes.
+    # Freshness/viewport containment remain in the marker caller on every draw.
+    surface = (self._path.raw_points.tobytes(), tuple(line.raw_points.tobytes() for line in self._lane_lines),
+               self._lane_line_probs.tobytes(), tuple(getattr(self, '_defender_lane_stds', ())), self._camera_offset)
+    if surface != getattr(self, '_defender_surface_geometry', None):
+      self._defender_surface_path = None
+      self._defender_surface_geometry = surface
+    return (surface, self._path_offset_z, self._car_space_transform.tobytes(),
+            (self._clip_region.x, self._clip_region.y, self._clip_region.width, self._clip_region.height))
+
   def _map_to_screen(self, in_x, in_y, in_z):
     """Project a point in car space to screen space"""
     input_pt = np.array([in_x, in_y, in_z])

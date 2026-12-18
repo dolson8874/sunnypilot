@@ -1,7 +1,6 @@
 """Read-only marker pipeline: ordered CAN time, bounded work and independent motion."""
 from dataclasses import replace
 from types import SimpleNamespace as NS
-import threading
 
 import pytest
 
@@ -69,25 +68,12 @@ def test_large_can_event_is_chunked_without_loss_or_reordering(scene):
   assert decoder.receive_counts['scheduling_yields']==1000//markers.CAN_FRAMES_PER_STEP
 
 
-def test_motion_poll_continues_while_can_decoder_is_busy(scene):
-  from collections import Counter
-  entered, release, observed = threading.Event(),threading.Event(),threading.Event()
-  sm=inputs();sm.update=lambda _: observed.set()
-  # No physical clock claims: only exercise scheduling independence here.
+def test_motion_poll_is_available_without_ui_or_can_state(scene):
+  from openpilot.selfdrive.ui.landrover.marker_receiver import poll_motion
   from openpilot.selfdrive.ui.landrover.radar_motion import MotionEstimator
-  stop=threading.Event()
-  def busy_can(*args, **kwargs):entered.set();release.wait(1.)
-  decoder=NS(decoder=NS(layout=NS(messages={1})),receive_counts=Counter(),update=busy_can)
-  msg=NS(valid=True,logMonoTime=NOW,can=[CanData(1,b'12345678',1)])
-  can_thread=threading.Thread(target=scene.widget._consume_can,args=(decoder,msg))
-  motion_thread=threading.Thread(target=scene.widget._motion_loop,args=(sm,MotionEstimator(),stop))
-  try:
-    can_thread.start();assert entered.wait(.5);motion_thread.start()
-    assert observed.wait(.5) and not release.is_set()
-    assert scene.widget._motion.checked_ns==NOW
-  finally:
-    stop.set();release.set();can_thread.join(1.);motion_thread.join(1.)
-  assert not motion_thread.is_alive()
+  sm=inputs();sm.update=lambda _:None
+  value, report=poll_motion(sm,MotionEstimator(),{})
+  assert value.checked_ns==NOW and report['last_input_reason'] is None
 
 
 @pytest.mark.parametrize('distance',[.2,1.4,12.,65.,100.,150.,204.7])

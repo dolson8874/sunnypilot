@@ -401,18 +401,20 @@ def test_all_labels_avoid_gear_status_and_debug_regions(scene):
 
 
 def test_receiver_failure_cleanup_does_not_restore_old_live_targets(scene, monkeypatch):
-  prior = scene.widget._snapshot
-  decoder = SimpleNamespace(snapshot=lambda: prior, decoder=SimpleNamespace(layout=SimpleNamespace(messages={1: None})),
-                            update=Mock(side_effect=KeyError('injected decoder failure')))
-  monkeypatch.setattr(markers, 'RadarMarkerScans', lambda: decoder)
+  class FailedObserver:
+    restarts=1
+    retry_at=0
+    def poll(self, stop):
+      stop.set()
+      raise RuntimeError('injected child failure')
+    def close(self): pass
+  monkeypatch.setattr(markers, 'MarkerProcess', FailedObserver)
   monkeypatch.setattr(markers, 'drop_realtime', lambda: None)
-  monkeypatch.setattr(markers.messaging, 'sub_sock', lambda *args, **kwargs: object())
-  monkeypatch.setattr(markers.messaging, 'recv_one', lambda *args: SimpleNamespace(
-    valid=True,logMonoTime=NOW,can=[SimpleNamespace(address=1,dat=b'0',src=1)]))
+  monkeypatch.setattr(markers, 'MarkerJournal', lambda: SimpleNamespace(start=lambda:None,close=lambda:None))
   monkeypatch.setattr(markers.cloudlog, 'exception', Mock())
-  monkeypatch.setattr(markers.cloudlog, 'event', Mock())
   scene.widget._run()
   assert scene.widget._targets == () and scene.widget._snapshot is None
+  assert scene.widget._motion.reason=='RECEIVER_UNAVAILABLE'
 
 
 def test_model_numeric_similarity_does_not_merge_independently_selected_radar(scene):

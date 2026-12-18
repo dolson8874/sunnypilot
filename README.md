@@ -463,13 +463,28 @@ Version 2 diagnostic events separate the current `decision` from `sampled_audit`
 retaining the sample's own model/publication times and its age. Model-stale hiding
 and same-slot display recovery have separate timestamped transitions; they do not
 imply physical disappearance or a new radar track. The last valid selected slot
-is retained separately. Summaries run in the receive worker, at most once per
+is retained separately. Summaries run in the reporting worker, at most once per
 second when state changes and once per ten seconds when steady, with at most
 eight candidate details and sixteen recent display transitions. History eviction
 and reporting gaps are explicit; reporting attempts are not logging acknowledgements. Original
 CAN permits full offline reconstruction. This does not populate standard radar
 tracks, replace the vision lead, or enable longitudinal control. Local regression
 and UI checks passed; actual device-load and vehicle checks remain pending.
+
+The read-only marker CAN observer runs in a separate interpreter with normal
+scheduling and the background CPU mask captured before UI renderer pinning.
+Ordered CAN fragments are assembled there; a private socketpair permits only
+one pending observer snapshot. Slow UI consumption coalesces snapshots without
+blocking CAN reception. Observer input already older than the existing 500 ms
+maximum display lifetime is skipped with explicit counts and an assembly/history
+reset; fresh complete scans must rebuild continuity. This does not drop original
+rlog data or change pandad ownership. Child failure hides expired markers and
+retries in the background. Diagnostic formatting and JSON writing remain separate
+from CAN assembly; JSON retains process timing, affinity, backlog and IPC counters.
+Projection, surrounding-label layout and connector plans are cached only for
+unchanged geometry and overlays. Original receipt deadlines, vacancy/reuse,
+calibration, viewport and warning guards still apply on every draw. These caches
+do not confirm screen presentation or identify a physical vehicle.
 
 Lead markers use larger filled green/model and bright cyan/radar triangles. The selected
 radar candidate has a bold slot label next to the marker. When the surrounding

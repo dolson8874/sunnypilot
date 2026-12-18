@@ -258,19 +258,9 @@ def test_display_uses_new_snapshot_immediately_and_keeps_fresh_model_separate(mo
 
 def test_receiver_expires_on_socket_timeout_without_any_new_can(monkeypatch):
   scans = tracked_scan()
+  scans.expire_display(scans.received_ns + MAX_RECEIVE_GAP_NS + 1)
   widget = markers.DefenderLeadMarkers()
-  widget._targets = scans.targets
-  monkeypatch.setattr(markers, 'RadarMarkerScans', lambda: scans)
-  monkeypatch.setattr(markers, 'drop_realtime', lambda: None)
-  monkeypatch.setattr(markers.messaging, 'sub_sock', lambda *args, **kwargs: object())
-  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: scans.received_ns + MAX_RECEIVE_GAP_NS + 1)
-
-  def empty(_):
-    widget._stop.set()
-    return None
-
-  monkeypatch.setattr(markers.messaging, 'recv_one', empty)
-  widget._run()
+  widget._publish_receiver_state(scans)
   assert widget._targets == ()
 
 

@@ -71,25 +71,13 @@ def test_nonfinite_motion_cannot_admit_a_candidate(scene, field):
   json.dumps(decision, allow_nan=False)
 
 
-def test_unavailable_motion_observer_does_not_stop_raw_radar_receiver(scene, monkeypatch):
+def test_unavailable_motion_poll_keeps_explicit_reason(scene):
   from types import SimpleNamespace
   from unittest.mock import Mock
-  from openpilot.selfdrive.ui.onroad import defender_lead_markers as markers
-  monkeypatch.setattr(markers, 'drop_realtime', lambda: None)
-  monkeypatch.setattr(markers, 'MarkerJournal', lambda: SimpleNamespace(start=lambda: None, close=lambda: None, submit=lambda *a: False))
-  monkeypatch.setattr(markers.messaging, 'SubMaster', Mock(side_effect=RuntimeError('observer unavailable')))
-  monkeypatch.setattr(markers.messaging, 'sub_sock', lambda *a, **kw: object())
-  monkeypatch.setattr(markers.cloudlog, 'exception', Mock())
-  monkeypatch.setattr(markers.cloudlog, 'event', Mock())
-  calls = []
-  def receive(sock):
-    calls.append(sock)
-    scene.widget._stop.set()
-    return None
-  monkeypatch.setattr(markers.messaging, 'recv_one', receive)
-  scene.widget._run()
-  assert len(calls) == 1
-  assert scene.widget._motion.reason == 'MOTION_OBSERVER_UNAVAILABLE'
+  from openpilot.selfdrive.ui.landrover.marker_receiver import poll_motion
+  from openpilot.selfdrive.ui.landrover.radar_motion import MotionEstimator
+  value, report = poll_motion(SimpleNamespace(update=Mock(side_effect=RuntimeError('unavailable'))),MotionEstimator(),{})
+  assert value.reason=='MOTION_OBSERVER_ERROR' and report['last_input_reason']=='MOTION_OBSERVER_ERROR'
 
 
 def test_unknown_motion_record_does_not_invent_zero_sensor_measurements():

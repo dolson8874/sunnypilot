@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
@@ -36,20 +34,11 @@ def test_receiver_compares_clocks_after_submaster_receive(scene, monkeypatch):
     clock[0] = NOW+2_000_000
   sm.update = update
   monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: clock[0])
-  monkeypatch.setattr(markers, 'drop_realtime', lambda: None)
-  monkeypatch.setattr(markers, 'MarkerJournal', lambda: SimpleNamespace(start=lambda: None, close=lambda: None))
-  monkeypatch.setattr(markers.messaging, 'SubMaster', lambda services: sm)
-  monkeypatch.setattr(markers.messaging, 'sub_sock', lambda *a, **kw: object())
-  monkeypatch.setattr(scene.widget, '_publish_receiver_state', Mock())
-  monkeypatch.setattr(scene.widget, '_report_receiver_state', Mock())
-  def receive(sock):
-    scene.widget._stop.set()
-    return None
-  monkeypatch.setattr(markers.messaging, 'recv_one', receive)
-  scene.widget._run()
-  assert scene.widget._motion.reason is None
-  assert scene.widget._motion.checked_ns == NOW+2_000_000
-  assert scene.widget._motion.record()['inputs']['carState']['state'] == 'FRESH'
+  from openpilot.selfdrive.ui.landrover.marker_receiver import poll_motion
+  value, report = poll_motion(sm, MotionEstimator(), {})
+  assert value.reason is None and value.checked_ns == NOW+2_000_000
+  assert report['finished_ns'] == NOW+2_000_000
+  assert value.record()['inputs']['carState']['state'] == 'FRESH'
 
 
 def test_draw_captures_motion_before_sampling_draw_clock(scene, monkeypatch):
