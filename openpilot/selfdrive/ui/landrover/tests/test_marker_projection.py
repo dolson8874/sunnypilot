@@ -117,14 +117,15 @@ def test_stationary_start_stop_and_slot_retirement_preserve_general_display(scen
     scene.sm['radarState'].leadOne.present = False
     target = Target(clock[0]-20,8.,0.,0.,True,22,clock[0]+200_000_000)
     obs = SlotObservation(22,'occupied',None,target,None)
-    scene.widget._snapshot = snapshot((target,),stamp=clock[0],observations=(obs,))
+    scene.widget._snapshot = snapshot((target,),stamp=clock[0],observations=(obs,),counter=7+i)
     scene.widget._motion = Motion(time_ns=clock[0],car_ns=clock[0],standstill=True,
                                   curvature_error=.0001,reason=None,moving_ns=NOW)
     scene.widget.draw(scene.rect,renderer_for(surface(end=end)),scene.sm,all_slots=True)
     p = detailed(scene.widget)
     assert scene.widget._markers[1].slot == 22
-    assert not any(i['role']=='surrounding' for i in p['latest']['items'])
-    item = next(i for i in p['latest']['items'] if i['role']=='radar')
+    # One accepted scan is ordinary; only a second normal scan can emphasize.
+    role = 'surrounding' if i == 0 else 'radar'
+    item = next(row for row in p['latest']['items'] if row['role'] == role)
     assert item['triangle'][0]
     assert item['projection']['source'] == ('lane_ground' if end < 8. else 'motion_path_ground')
     assert item['target']['time_ns'] == target.time_ns
@@ -178,7 +179,8 @@ def test_projection_diagnostics_are_separate_from_selection_exclusion(scene):
   assert decision['sample']['candidates'][0]['reason'] == 'ELIGIBLE'
   item = next(i for i in detailed(scene.widget)['latest']['items'] if i['role']=='radar')
   assert item['projection']['reason'] == 'NO_CONFIDENT_GROUND_SUPPORT' and not item['triangle'][0]
-  assert item['numbers'][0]  # Numeric observation does not require terrain projection.
+  assert scene.widget._calculated_candidate is target
+  assert not item['numbers'][0]  # Neither green nor radar remains available for a numeric panel.
 
 
 def test_real_projection_details_fit_the_existing_40_slot_journal_budget(scene):

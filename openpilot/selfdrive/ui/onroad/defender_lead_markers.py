@@ -12,6 +12,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, Connector, Element, Item, RenderDiagnostics, render_payload, source_for
 from openpilot.selfdrive.ui.landrover.marker_journal import MarkerJournal
+from openpilot.selfdrive.ui.landrover.marker_pending import reject_pending_selection
+from openpilot.selfdrive.ui.landrover.marker_stability import DisplayMemory, EmphasisTracker, REVISION as DISPLAY_STABILITY_REVISION, observation_key
 from openpilot.selfdrive.ui.landrover.lead_distance import LEAD_SOURCE_REVISION, LeadObservation, read_lead_one
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
 from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_text
@@ -34,6 +36,7 @@ TRIAL_COLOR = rl.Color(255, 235, 65, 255)
 MAX_SURROUNDING_MARKERS = 4
 LEAD_MARKER_SIZE = (56., 44.)
 SURROUNDING_LABEL_BOUNDS = (112., 64.)
+GENERAL_MARKER_SIZE = (30., 24.)
 LEAD_SLOT_SIZE = 48.
 SURROUNDING_SLOT_SIZE = 42.
 MARKER_OUTLINE = 5.
@@ -64,6 +67,7 @@ class DefenderLeadMarkers:
     self._markers = ()
     self._surrounding = ()
     self._snapshot = None
+    self._display_snapshot = None
     self._pending_audit = None
     self._diagnostics = MarkerDiagnostics()
     self._reported_display_sequence = 0
@@ -105,6 +109,10 @@ class DefenderLeadMarkers:
     self._projection_cache = ProjectionCache()
     self._layout_key, self._layout_plan = None, ()
     self._layout_hits = self._layout_misses = 0
+    self._emphasis = EmphasisTracker()
+    self._calculated_candidate = None
+    self._highlighted = None
+    self._display_memory = DisplayMemory()
     self._receiver_process_report = {}
     self._last_receiver_epoch = None
     self._draw_cost = {'calls': 0, 'cpu_ns': 0, 'wall_ns': 0, 'max_wall_ns': 0}
@@ -309,6 +317,8 @@ class DefenderLeadMarkers:
                  'source_stream_epochs': tuple(source_epochs),
                  'distance_comparison_enabled': self.distance_comparison,
                  'general_slot_evaluation': self._general_preview,
+                 'display_stability_revision': DISPLAY_STABILITY_REVISION,
+                 'emphasis': dict(self._emphasis.report),
                  'motion_selection_revision': MOTION_SELECTION_REVISION, 'projection_gate': self._effective_projection_gate,
                  'projection_semantics': 'observed model ground only; never used to select radar candidates',
                  'lead_source_revision': LEAD_SOURCE_REVISION,
@@ -345,6 +355,11 @@ class DefenderLeadMarkers:
       self._journal_pending = None
 
   def suppress(self, reason):
+    self._display_memory.clear()
+    self._emphasis.clear(reason)
+    self._highlighted = None
+    self._last_targets = None
+    self._calculated_candidate = None
     self._lead_one = LeadObservation(reason=reason, projection_reason=reason)
     self._candidate_display = {'drawn': False, 'reason': reason}
     self._readout_backgrounds = ()
@@ -360,11 +375,14 @@ class DefenderLeadMarkers:
     self._readout_backgrounds = ()
     self._readout_cells = ()
     snapshot = self._snapshot
+    self._display_snapshot = snapshot
     motion = self._motion  # Capture immutable receiver observations before the clock.
     now_ns = time.monotonic_ns()
     epoch = snapshot[9] if snapshot is not None and len(snapshot) > 9 else None
     if epoch != self._last_receiver_epoch:
       self._stationary.clear()
+      self._display_memory.clear()
+      self._emphasis.clear('SOURCE_EPOCH_CHANGED')
       self._last_targets = None
       self._last_receiver_epoch = epoch
     renderer = self._projection_cache.bind(renderer)
@@ -378,6 +396,7 @@ class DefenderLeadMarkers:
     previous_projection_gate = self._effective_projection_gate
     self._effective_projection_gate = projection_gate
 
+    previous_highlight = self._highlighted
     targets = snapshot[0] if snapshot is not None else self._targets
     expired = len(self._markers) >= 2 and self._markers[1] is not None and not target_is_current(self._markers[1], now_ns)
     motion_expired = not 0 <= now_ns-min(motion.time_ns, motion.car_ns) <= MOTION_AGE_NS
@@ -392,10 +411,11 @@ class DefenderLeadMarkers:
       radar, paired = select_motion_target(targets, motion, now_ns, audit=audit, decision=decision,
                                           stationary=self._stationary, lifecycles=lifecycles,
                                           receipts=snapshot[1] if snapshot is not None else None)
+      radar = reject_pending_selection(radar, snapshot, decision, audit, self._stationary)
       if audit is not None:
         self._diagnostics.record_sample(audit)
       self._diagnostics.record_selection(decision, snapshot[2] if snapshot is not None else ())
-      self._markers = (None, radar, paired)
+      self._calculated_candidate = radar
       self._marker_origin = snapshot
       self._marker_decision_ns = now_ns
       self._last_targets = targets
@@ -403,10 +423,18 @@ class DefenderLeadMarkers:
       self._last_model_current = model_current
       self._last_motion = motion
 
+    candidate = self._calculated_candidate
+    candidate_projection = {}
+    emphasis_gate = projection_gate
+    if candidate is not None and emphasis_gate is None:
+      if self._project(candidate, now_ns, rect, renderer, audit=candidate_projection) is None:
+        emphasis_gate = candidate_projection.get('reason') or 'PROJECTION_UNAVAILABLE'
+    highlighted = self._emphasis.update(candidate, snapshot, now_ns, emphasis_gate)
+    self._highlighted = highlighted
     previous_lead = self._lead_one
     self._lead_one = read_lead_one(sm, now_ns, self.started_frame)
-    vision, radar, paired = self._lead_one.target, self._markers[1], self._markers[2]
-    self._markers = (vision, radar, paired)
+    vision, radar, paired = self._lead_one.target, highlighted, False
+    self._markers = (vision, candidate, paired)
     projections = [{}, {}]
     if projection_gate is None:
       vision_point = self._project(vision, now_ns, rect, renderer, audit=projections[0])
@@ -417,11 +445,16 @@ class DefenderLeadMarkers:
       vision_point = radar_point = None
       for projection in projections:
         projection['reason'] = projection_gate
+    if radar is None and candidate is not None and projection_gate is None:
+      projections[1]['reason'] = emphasis_gate or 'EMPHASIS_'+self._emphasis.report['reason']
+      projections[1]['candidate_projection'] = candidate_projection
     projections[0]['data_source'] = 'radarState.leadOne'
     projections[0]['event_ns'] = self._lead_one.event_ns
-    state = 'NO_RADAR_CANDIDATE' if radar is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE'
+    state = ('NO_RADAR_CANDIDATE' if candidate is None else
+             'RADAR_NOT_PROJECTED' if projection_gate is not None else
+             'EMPHASIS_WAITING' if radar is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE')
     # Legacy v2 means projected lead state, not final text/panel success.
-    self._diagnostics.record_display(state, radar.slot if radar is not None else None, now_ns)
+    self._diagnostics.record_display(state, candidate.slot if candidate is not None else None, now_ns)
     triangles, labels, readouts, surrounding, connections = {}, [], [], [], []
     slot_projections = {}
     occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles)
@@ -437,22 +470,28 @@ class DefenderLeadMarkers:
     if self.distance_comparison:
       self._candidate_display['reason'] = ('NO_RADAR_CANDIDATE' if radar is None else
                                             self._readout_layout_reason if readout_bounds is None else 'NOT_DRAWN')
+    live_general = (tuple(o.target for o in snapshot[6] if o.state == 'occupied' and o.reason in (None, 'RANGE_FILTER')
+                          and o.target is not None and target_is_current(o.target, now_ns))
+                    if snapshot is not None and len(snapshot) > 6 and snapshot[6] else
+                    tuple(t for t in targets if target_is_current(t, now_ns)))
+    self._display_memory.prune(snapshot, live_general)
     if occupied and radar_point is not None:
       anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
       reserved = occupied + reserved_readouts
       owner = triangles.get('radar')
-      label_bounds = self._draw_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels,
+      label_bounds = self._stable_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels,
                                            connections=connections, owner=owner.bounds if owner is not None else None,
-                                           trial=bool(self._diagnostics.decision and self._diagnostics.decision.get('selection_status') == 'trial'))
+                                           placement_audit=projections[1], trial=bool(self._diagnostics.decision and self._diagnostics.decision.get('selection_status') == 'trial'))
       if label_bounds is not None:
         occupied.append(label_bounds)
 
+    general_triangles = {}
     if (show_surrounding or all_slots) and projection_gate is None:
       mode_changed = all_slots != getattr(self, '_surrounding_all_slots', False)
       all_source_changed = (all_slots and snapshot is not None and len(snapshot) > 6
                             and (self._surrounding_origin is None or len(self._surrounding_origin) <= 6
                                  or snapshot[6] is not self._surrounding_origin[6]))
-      if refresh or mode_changed or all_source_changed or previous_projection_gate != projection_gate or previous_lead != self._lead_one:
+      if refresh or radar is not previous_highlight or mode_changed or all_source_changed or previous_projection_gate != projection_gate or previous_lead != self._lead_one:
         if all_slots and snapshot is not None and len(snapshot) > 6:
           self._surrounding = tuple(s.target for s in snapshot[6]
                                     if s.state == 'occupied' and s.reason in (None, 'RANGE_FILTER') and s.target is not None and s.target.distance > 0
@@ -463,22 +502,32 @@ class DefenderLeadMarkers:
                            and s.target is not None) if snapshot is not None and len(snapshot) > 6 and snapshot[6] else targets)
           preview = {'time_ns': now_ns, 'mode': 'normal_max4', 'slots': {}, 'gate': None,
                      'semantics': 'layout preselection, not actual drawing; see render items'}
-          self._surrounding = self._visible_surrounding(general, radar, occupied, now_ns, rect, renderer, audit=preview['slots'])
+          reserved_general = occupied + reserved_readouts + self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
+          self._surrounding = self._visible_surrounding(general, radar, reserved_general, now_ns, rect, renderer, audit=preview['slots'])
           self._general_preview = preview
         self._surrounding_origin = snapshot
         self._surrounding_all_slots = all_slots
-      protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height) if all_slots else ()
+      protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
       self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
                              all_slots=all_slots, protected=protected,
-                             connections=connections, projections=slot_projections)
+                             connections=connections, projections=slot_projections, triangles=general_triangles)
       if all_slots:
         self._general_preview = {'time_ns': now_ns, 'mode': 'all_occupied_slots', 'slots': slot_projections,
                                  'gate': None, 'semantics': 'projection attempts; actual draw calls are in render items'}
     else:
+      if projection_gate is not None:
+        self._display_memory.clear()
+      else:
+        self._display_memory.members = ()
       self._surrounding = ()
       self._surrounding_origin = None
       self._surrounding_all_slots = False
       self._general_preview = {'time_ns': now_ns, 'gate': projection_gate or 'OPTION_OFF', 'slots': {}}
+
+    if not all_slots and (show_surrounding and projection_gate is None):
+      # A formerly highlighted, still-valid slot gets its ordinary place first.
+      shown = tuple(t for t in self._surrounding if general_triangles.get(t.slot, Element()).drawn)
+      self._display_memory.remember(snapshot, ((radar,) if radar is not None else ()) + shown)
 
     backgrounds, cells = [], []
     if readout_bounds is not None:
@@ -515,7 +564,7 @@ class DefenderLeadMarkers:
                           line_results.get(target.slot, Connector(reason='ADJACENT' if label.drawn else 'NO_LABEL')) if target is not None and i else Connector(reason='NOT_APPLICABLE'), dict(projections[i])))
       for target, element in surrounding:
         items.append(Item('surrounding', target, source_for(target, self._surrounding_origin),
-                          Element(reason='NOT_APPLICABLE'), element, Element(reason='NOT_APPLICABLE'), element.anchor,
+                          general_triangles.get(target.slot, Element(reason='NOT_ATTEMPTED')), element, Element(reason='NOT_APPLICABLE'), element.anchor,
                           line_results.get(target.slot, Connector(reason='ADJACENT' if element.drawn else 'NO_LABEL')),
                           slot_projections.get(target.slot)))
       self._record_render(now_ns, model_time, model_event_ns, metric,
@@ -595,23 +644,21 @@ class DefenderLeadMarkers:
                                                                                     (bounds.x, bounds.y, bounds.width, bounds.height))
     return occupied
 
-  @classmethod
-  def _visible_surrounding(cls, targets, radar, occupied, now_ns, rect, renderer, *, audit=None):
-    available = (target for target in targets if (radar is None or target.slot != radar.slot)
-                 and target.distance > 0 and all(math.isfinite(v) for v in (target.distance, target.lateral, target.speed)))
-    visible = []
-    reserved = list(occupied)
-    for target in sorted(available, key=lambda t: t.distance):
-      projection = {}
+  def _visible_surrounding(self, targets, radar, occupied, now_ns, rect, renderer, *, audit=None):
+    available = tuple(t for t in targets if (radar is None or t.slot != radar.slot)
+                      and t.distance > 0 and all(math.isfinite(v) for v in (t.distance, t.lateral, t.speed)))
+    visible, reserved = [], list(occupied)
+    for target in self._display_memory.order(self._display_snapshot, available, MAX_SURROUNDING_MARKERS):
+      projection = {'membership_reason': self._display_memory.reasons.get(target.slot, 'NORMAL_SLOT_LIMIT')}
       if audit is not None:
         audit[target.slot] = projection
       if len(visible) == MAX_SURROUNDING_MARKERS:
         projection['reason'] = 'NORMAL_SLOT_LIMIT'
         continue
-      point = cls._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS, audit=projection)
+      point = self._project(target, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=projection)
       if point is None:
         continue
-      bounds = cls._marker_bounds(point, SURROUNDING_LABEL_BOUNDS)
+      bounds = self._marker_bounds(point, GENERAL_MARKER_SIZE)
       if not any(rl.check_collision_recs(bounds, other) for other in reserved):
         visible.append(target)
         reserved.append(bounds)
@@ -634,59 +681,95 @@ class DefenderLeadMarkers:
       reserved.append(rl.Rectangle(rect.x + rect.width - 224., rect.y, 224., rect.height))
     return reserved
 
-  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False, protected=(), connections=None, projections=None):
+  def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False,
+                        protected=(), connections=None, projections=None, triangles=None):
     reserved = list(occupied) + list(protected)
     if readout_bounds is not None:
       reserved.append(readout_bounds)
-
     key = None
     if isinstance(renderer, ProjectionCache) and renderer.key is not None:
       key = (renderer.key, (rect.x, rect.y, rect.width, rect.height), id(gui_app.font(FontWeight.BOLD)),
-             tuple((t.slot, t.distance, t.lateral, target_is_current(t, now_ns)) for t in self._surrounding),
+             tuple((t.slot, t.distance, t.lateral, target_is_current(t, now_ns), observation_key(self._surrounding_origin, t))
+                   for t in self._surrounding),
              tuple((r.x, r.y, r.width, r.height) for r in reserved), all_slots)
     if key is not None and key == self._layout_key:
       self._layout_hits += 1
-      for target, (projection, element, requests) in zip(self._surrounding, self._layout_plan, strict=True):
+      for target, (projection, element, requests, triangle) in zip(self._surrounding, self._layout_plan, strict=True):
+        if triangle.drawn:
+          self._draw_marker(triangle.anchor, SURROUNDING_COLOR, SURROUNDING_COLOR, GENERAL_MARKER_SIZE)
         if element.drawn:
           bounds = rl.Rectangle(*element.bounds)
           rl.draw_rectangle_rounded(bounds, .12, 8, rl.Color(0, 0, 0, 230))
           rl.draw_text_ex(font_fallback(gui_app.font(FontWeight.BOLD)), element.text,
                           rl.Vector2(bounds.x+6., bounds.y+4.), SURROUNDING_SLOT_SIZE, 0, SURROUNDING_COLOR)
         if projections is not None:
-          projections[target.slot] = dict(projection)
+          current_projection = dict(projection)
+          if element.drawn and 'label_layout' in projection:
+            current_projection['label_layout'] = {**projection['label_layout'], 'reason': 'CACHED_CURRENT_GEOMETRY'}
+          projections[target.slot] = current_projection
         if audit is not None:
           audit.append((target, element))
+        if triangles is not None:
+          triangles[target.slot] = triangle
         if connections is not None:
           connections.extend(requests)
       return
     self._layout_misses += 1
     plan = []
-    self._layout_key = None  # Never reuse a partially computed/failed layout.
+    self._layout_key = None
+    prepared = []
+    # Reserve all current marker bodies before placing any numbers. An earlier
+    # slot's label must not make a later valid marker blink out of existence.
     for target in self._surrounding:
-      projection, labels = {}, []
-      point = self._project(target, now_ns, rect, renderer, SURROUNDING_LABEL_BOUNDS, audit=projection)
+      projection = {'membership_reason': self._display_memory.reasons.get(target.slot, 'ALL_SLOT_MODE')}
+      point = self._project(target, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=projection)
+      triangle = Element(reason=projection['reason'], anchor=projection.get('anchor'))
+      if point is not None:
+        marker_bounds = self._marker_bounds(point, GENERAL_MARKER_SIZE)
+        if any(rl.check_collision_recs(marker_bounds, r) for r in reserved):
+          projection['reason'], point = 'GENERAL_MARKER_OVERLAP', None
+          triangle = Element(reason=projection['reason'], anchor=projection.get('anchor'))
+        else:
+          self._draw_marker(point, SURROUNDING_COLOR, SURROUNDING_COLOR, GENERAL_MARKER_SIZE)
+          triangle = Element(True, None, None, tuple(point),
+                             (marker_bounds.x, marker_bounds.y, marker_bounds.width, marker_bounds.height))
+          reserved.append(marker_bounds)
+      prepared.append((target, point, projection, triangle))
+    for target, point, projection, triangle in prepared:
+      labels, requests = [], []
+      if point is None:
+        element = Element(reason=projection['reason'], anchor=projection.get('anchor'))
+      else:
+        bounds = self._stable_slot_label(target, point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE,
+                                         alternates=True, audit=labels, connections=requests, owner=triangle.bounds,
+                                         placement_audit=projection)
+        if bounds is not None:
+          reserved.append(bounds)
+        element = labels[0]
       if projections is not None:
         projections[target.slot] = projection
-      if point is None:
-        if audit is not None:
-          audit.append((target, Element(reason=projection['reason'], anchor=projection.get('anchor'))))
-        plan.append((projection, Element(reason=projection['reason'], anchor=projection.get('anchor')), ()))
-        continue
-      requests = []
-      bounds = self._draw_slot_label(target, point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE,
-                                     alternates=all_slots, audit=labels, connections=requests)
-      if bounds is not None:
-        reserved.append(bounds)
+      if triangles is not None:
+        triangles[target.slot] = triangle
       if audit is not None:
-        audit.append((target, labels[0]))
+        audit.append((target, element))
       if connections is not None:
         connections.extend(requests)
-      plan.append((projection, labels[0], tuple(requests)))
+      plan.append((projection, element, tuple(requests), triangle))
     if key is not None:
       self._layout_key, self._layout_plan = key, tuple(plan)
 
+  def _stable_slot_label(self, target, *args, placement_audit=None, **kwargs):
+    preferred = self._display_memory.preferred(self._display_snapshot, target)
+    layout = {'observation_key': observation_key(self._display_snapshot, target), 'preferred': preferred}
+    result = self._draw_slot_label(target, *args, preferred_placement=preferred, placement_audit=layout, **kwargs)
+    if layout.get('used') is not None:
+      self._display_memory.placed(self._display_snapshot, target, layout['used'])
+    if placement_audit is not None:
+      placement_audit['label_layout'] = layout
+    return result
+
   @classmethod
-  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False):
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False, preferred_placement=None, placement_audit=None):
     label = cls._slot_label(target)
     if label and trial:
       label += '?'
@@ -705,7 +788,11 @@ class DefenderLeadMarkers:
     else:
       placements = ((x - width / 2, y - height),)
     outside = collision = False
-    for placement_index, (left, top) in enumerate(placements):
+    order = tuple(range(len(placements)))
+    if preferred_placement in order:
+      order = (preferred_placement, *(i for i in order if i != preferred_placement))
+    for placement_index in order:
+      left, top = placements[placement_index]
       bounds = rl.Rectangle(left, top, width, height)
       if (left < rect.x + 4. or left + width > rect.x + rect.width - 4.
           or top < rect.y + 4. or top + height > rect.y + rect.height - 4.):
@@ -723,7 +810,12 @@ class DefenderLeadMarkers:
         if math.dist(point, nearest) > 2 * CONNECTOR_PADDING:
           connections.append(LabelConnection(target.slot, tuple(point), (bounds.x, bounds.y, bounds.width, bounds.height),
                                               color, owner))
+      if placement_audit is not None:
+        placement_audit.update(used=placement_index, reason='KEPT_RELATIVE_PLACEMENT' if placement_index == preferred_placement else
+                               'CHANGED_FOR_CURRENT_GEOMETRY' if preferred_placement is not None else 'INITIAL_PLACEMENT')
       return bounds
+    if placement_audit is not None:
+      placement_audit.update(used=None, reason='NO_CURRENT_PLACEMENT')
     if audit is not None:
       reason = 'NO_LABEL_PLACEMENT' if outside and collision else 'LABEL_COLLISION' if collision else 'OUTSIDE_VIEW'
       audit.append(Element(reason=reason, text=label, anchor=tuple(point)))

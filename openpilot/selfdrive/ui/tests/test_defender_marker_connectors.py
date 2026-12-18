@@ -95,13 +95,14 @@ def test_all_slot_connectors_are_bounded_and_record_actual_draw_calls(scene):
     assert line[1] is None and line[2] is not None and line[3] is not None
 
 
-def test_normal_four_slot_display_does_not_add_lines_to_adjacent_numbers(scene):
+def test_normal_slot_labels_use_clipped_connectors_for_separate_small_markers(scene):
   extra = scene.target._replace(slot=7,distance=40.,lateral=3.)
   original = scene.widget._snapshot
   scene.widget._snapshot = ((scene.target,extra),original[1],original[2],*original[3:])
   p = draw(scene,show_surrounding=True)
-  assert not any(item['connector'][0] for item in p['latest']['items'])
-  scene.calls['draw_line_ex'].assert_not_called()
+  ordinary = [item for item in p['latest']['items'] if item['role'] == 'surrounding']
+  assert any(item['triangle'][0] and item['connector'][0] for item in ordinary)
+  scene.calls['draw_line_ex'].assert_called()
 
 
 def test_existing_diagnostic_array_shapes_are_preserved(scene):

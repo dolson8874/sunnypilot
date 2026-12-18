@@ -34,6 +34,7 @@ from openpilot.cereal import messaging
 from openpilot.selfdrive.ui.onroad.defender_radar import RadarMarkerScans
 from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS
 from openpilot.selfdrive.ui.landrover.radar_motion import Motion, MotionEstimator
+from openpilot.selfdrive.ui.landrover.marker_pending import PendingDisplay
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.radar_dbc import RADAR_BUS
 
@@ -42,7 +43,7 @@ PUBLISH_NS = 50_000_000
 MOTION_POLL_S = 0.02
 MAX_PACKET = 128 << 10
 MAX_DRAIN = 16
-IPC_VERSION = 2  # Motion revision4: mixed parent/child policy versions fail closed.
+IPC_VERSION = 3  # Pending display retirement: mixed parent/child policies fail closed.
 
 
 def consume_can(decoder, msg, stopped=lambda: False):
@@ -124,6 +125,7 @@ def poll_motion(sm, estimator, previous):
 class OrderedReceiver:
   def __init__(self):
     self.decoder = RadarMarkerScans()
+    self.pending_display = PendingDisplay()
     self.counts = Counter()
     self.catching_up = False
 
@@ -148,7 +150,7 @@ class OrderedReceiver:
 
   def snapshot(self, now_ns):
     self.decoder.expire_display(now_ns)
-    return (*self.decoder.snapshot(), self.decoder.lifecycles, self.decoder.timing())
+    return self.pending_display.snapshot(self.decoder, now_ns)
 
 
 def run(channel, cpus):

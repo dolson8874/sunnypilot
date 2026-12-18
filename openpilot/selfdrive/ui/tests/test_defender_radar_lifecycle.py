@@ -241,7 +241,8 @@ def test_display_uses_new_snapshot_immediately_and_keeps_fresh_model_separate(mo
   renderer = SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (100., 100.))
   rect = rl.Rectangle(0., 0., 2160., 1080.)
   widget.draw(rect, renderer, State())
-  assert draw.call_args.args[2] == (100., 100.)
+  assert draw.call_args.args[2] is None
+  assert widget._emphasis.report['reason'] == 'UNKNOWN_SOURCE_OR_GENERATION'
   assert widget._markers[1] is scans.targets[0]
   # A new empty snapshot must remove the marker without waiting for a timer/model frame.
   widget._targets = ()
@@ -249,7 +250,8 @@ def test_display_uses_new_snapshot_immediately_and_keeps_fresh_model_separate(mo
   assert draw.call_args.args[2] is None
   widget._targets = scans.targets
   widget.draw(rect, renderer, State())
-  assert draw.call_args.args[2] == (100., 100.)
+  assert draw.call_args.args[2] is None
+  assert widget._markers[1] is scans.targets[0]
   now = scans.deadline_ns + 1
   model.timestampEof = now
   widget.draw(rect, renderer, State())
@@ -329,7 +331,7 @@ def test_model_stale_and_same_slot_recovery_have_separate_display_transitions(mo
   assert widget._markers[1] is widget._targets[0]
   events = widget._pending_audit['display_transitions']
   assert [(e['to_state'], e['to_slot'], e['time_ns']) for e in events] == [
-    ('RADAR_VISIBLE', SLOT, START), ('RADAR_NOT_PROJECTED', SLOT, START + 10_000_000), ('RADAR_VISIBLE', SLOT, START + 30_000_000),
+    ('EMPHASIS_WAITING', SLOT, START), ('RADAR_NOT_PROJECTED', SLOT, START + 10_000_000), ('EMPHASIS_WAITING', SLOT, START + 30_000_000),
   ]
   assert events[-1]['previous_since_ns'] == START + 10_000_000
 

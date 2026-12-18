@@ -30,6 +30,8 @@ def test_route03d_stable_22m_is_not_rejected_by_extrapolated_derivative(scene):
   assert audit['corridor']['uncertainty_motion_age_s'] == pytest.approx(.045662083)
   assert tuple(target) == original
   scene.widget._snapshot = snapshot((target,))
+  from openpilot.selfdrive.ui.tests.test_defender_marker_provenance import prime_emphasis
+  prime_emphasis(scene.widget, scene.widget._snapshot)
   scene.widget._motion = route03d_motion()
   original_green = scene.sm['radarState'].leadOne.dRel
   scene.widget.draw(scene.rect, scene.renderer, scene.sm)

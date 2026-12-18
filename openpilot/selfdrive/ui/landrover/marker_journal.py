@@ -78,6 +78,8 @@ def source_metadata():
            'openpilot/selfdrive/ui/onroad/defender_radar.py',
            'openpilot/selfdrive/ui/landrover/marker_diagnostics.py',
            'openpilot/selfdrive/ui/landrover/marker_receiver.py',
+           'openpilot/selfdrive/ui/landrover/marker_pending.py',
+           'openpilot/selfdrive/ui/landrover/marker_stability.py',
            'openpilot/selfdrive/ui/landrover/marker_process.py',
            'openpilot/selfdrive/ui/landrover/marker_cache.py',
            'openpilot/selfdrive/ui/landrover/marker_journal.py',

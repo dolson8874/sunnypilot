@@ -38,9 +38,11 @@ def test_two_rows_put_trial_first_and_preserve_original_values(scene,metric):
   active = draw(scene,metric=metric)
   items = {i['role']:i for i in active['render']['latest']['items']}
   for role in ('model','radar'):
-    for field in ('target','source','triangle','projected_anchor','projection'):
+    for field in ('target','source','triangle','projected_anchor'):
       assert items[role][field] == original[role][field]
     assert items[role]['numbers'][2] == original[role]['numbers'][2]
+    assert items[role]['projection'].get('anchor') == original[role]['projection'].get('anchor')
+    assert items[role]['projection']['reason'] == original[role]['projection']['reason']
   cells = active['context']['readout_cells']
   assert [(c['role'],c['row'],c['column']) for c in cells] == [
     ('trial',0,0),('model',0,1),('radar',0,2),('model',1,1),('radar',1,2)]
@@ -144,8 +146,10 @@ def test_missing_model_and_missing_radar_are_independent(scene):
 
 
 def test_source_is_cached_draw_not_new_receiver_and_generation_is_not_vehicle_id(scene,monkeypatch):
-  lifecycle = tuple(SlotLifecycle(i,5,None,i+1,7,False,True,8) for i in range(40))
-  scene.widget._snapshot = (*scene.widget._snapshot,lifecycle)
+  lifecycle = tuple(SlotLifecycle(i,5,None,i+1,7,False,True,7) for i in range(40))
+  scene.widget._snapshot = (*scene.widget._snapshot[:7],lifecycle,*scene.widget._snapshot[8:])
+  from openpilot.selfdrive.ui.tests.test_defender_marker_provenance import prime_emphasis
+  prime_emphasis(scene.widget, scene.widget._snapshot)
   original = scene.widget._draw_leads
   newer = scene.target._replace(time_ns=NOW+1,distance=96.)
   def receive_during_draw(*args,**kwargs):
@@ -184,7 +188,8 @@ def test_expired_and_40_slot_placeholder_cases_do_not_manufacture_candidate(scen
   scene.sm['radarState'].leadOne.present=False
   r=draw(scene,all_slots=True)
   assert len(r['render']['latest']['slots'])==40 and len(r['render']['latest']['items'])<=41
-  assert r['distance_candidate_comparison']['state']=='AVAILABLE'  # Short model path cannot suppress motion selection.
+  assert scene.widget._calculated_candidate is scene.target  # Short model path does not alter selection.
+  assert r['context']['emphasis']['state'] == 'waiting'  # Expiry discarded the old emphasis.
   assert len(json.dumps(r,allow_nan=False).encode())<=131072
 
 
@@ -240,7 +245,7 @@ def test_two_row_panel_protects_labels_without_moving_marker_anchors(scene):
     assert all(not rl.check_collision_recs(rl.Rectangle(*b['label'][4]),rl.Rectangle(*box))
                for _,box in on['context']['readout_backgrounds'])
   else:
-    assert b['label'][1] in ('LABEL_COLLISION','NO_LABEL_PLACEMENT')
+    assert b['label'][1] in ('LABEL_COLLISION','NO_LABEL_PLACEMENT','GENERAL_MARKER_OVERLAP')
 
 
 def test_mode_visibility_transitions_use_existing_10Hz_cap_not_value_changes(tmp_path):

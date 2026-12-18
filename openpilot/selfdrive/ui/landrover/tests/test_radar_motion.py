@@ -44,7 +44,7 @@ def test_curved_motion_corridor_uses_position_and_not_model_numbers(sign):
 
 def test_uncertainty_ambiguity_and_unsupported_distance_do_not_promote():
   t = Target(NOW, 30., 0., 0., slot=1)
-  near = t._replace(distance=28., slot=2)
+  near = t._replace(distance=29.9, slot=2)
   assert select_motion_target((t, near), motion(), NOW)[0] is None
   assert select_motion_target((t._replace(stable=False),), motion(), NOW)[0] is None
   uncertain = Motion(time_ns=NOW, car_ns=NOW, speed=20., curvature_error=.01, reason=None)

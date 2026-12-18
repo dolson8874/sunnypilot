@@ -334,7 +334,9 @@ def test_whole_layout_cache_keeps_actual_draw_calls_and_drops_expired_slot(scene
 
 def test_json_keeps_source_epoch_separate_from_latest_receiver_epoch(scene):
   epoch = (1, NOW - 1000, 0)
-  scene.widget._snapshot = (*scene.widget._snapshot, (), {}, epoch)
+  scene.widget._snapshot = (*scene.widget._snapshot[:9], epoch)
+  from openpilot.selfdrive.ui.tests.test_defender_marker_provenance import prime_emphasis
+  prime_emphasis(scene.widget, scene.widget._snapshot)
   scene.widget.draw(scene.rect, scene.renderer, scene.sm)
   context = scene.widget._journal_pending[2]
   assert ('radar', 4, epoch) in context['source_stream_epochs']

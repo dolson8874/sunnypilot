@@ -133,7 +133,7 @@ def test_close_unpaired_leads_keep_both_projected_tips(monkeypatch):
   assert all(rect.x <= bounds.x <= bounds.x + bounds.width <= rect.x + rect.width for bounds in occupied)
 
 
-def test_surrounding_is_hidden_when_slot_label_does_not_fit(monkeypatch):
+def test_general_marker_remains_when_only_its_label_does_not_fit(monkeypatch):
   widget = markers.DefenderLeadMarkers()
   widget._surrounding = (Target(START, 35., 3., -2., slot=7),)
   draw_marker, draw_text = Mock(), Mock()
@@ -146,7 +146,7 @@ def test_surrounding_is_hidden_when_slot_label_does_not_fit(monkeypatch):
 
   widget._draw_surrounding(START, rl.Rectangle(0., 0., 420., 350.), renderer, [], None)
 
-  draw_marker.assert_not_called()
+  draw_marker.assert_called_once()  # Ordinary marker is independent of its label.
   draw_text.assert_not_called()
 
 
@@ -310,7 +310,7 @@ def test_imperial_readout_shows_numbers_only_and_surrounding_keeps_slot(monkeypa
   widget._draw_surrounding(START, rl.Rectangle(0., 0., 1200., 700.), renderer, [], None)
   assert [call.args[1] for call in draw_text.call_args_list] == ['07']
   assert draw_text.call_args.args[3] == markers.SURROUNDING_SLOT_SIZE
-  widget._draw_marker.assert_not_called()
+  widget._draw_marker.assert_called_once()  # Independent ordinary marker.
 
 
 def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
@@ -338,13 +338,13 @@ def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
   renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral, **kwargs: (1000. + lateral * 100., 600. - distance * 2.))
   widget.draw(rl.Rectangle(0., 0., 2160., 1080.), renderer, SM(modelV2=model, radarState=SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=30., yRel=0., vRel=0.))), show_surrounding=True)
   assert not widget._markers[2]  # Numeric similarity cannot merge independent candidates.
-  assert triangles.call_count == 4  # Outline + solid fill for each independent marker.
+  assert triangles.call_count == 6  # Green lead + three ordinary slots; unknown source cannot emphasize.
   assert markers.LEAD_MARKER_SIZE == (56., 44.) and markers.MARKER_OUTLINE == 5.
   labels = [c.args for c in texts.call_args_list if c.args[1] in ('04', '07', '08')]
-  assert [(c[1], c[3]) for c in labels] == [('04', 48.), ('07', 42.), ('08', 42.)]
-  assert labels[0][5] == markers.RADAR_COLOR
-  assert labels[1][5] == labels[2][5] == markers.SURROUNDING_COLOR
-  assert all(c.args[3].a == 230 for c in backgrounds.call_args_list[:3])
+  assert [(c[1], c[3]) for c in labels] == [('07', 42.), ('08', 42.)]
+  assert all(c[5] == markers.SURROUNDING_COLOR for c in labels)
+  assert widget._emphasis.report['reason'] == 'UNKNOWN_SOURCE_OR_GENERATION'
+  assert sum(c.args[3].a == 230 for c in backgrounds.call_args_list) >= 2  # Two ordinary labels.
 
 
 @pytest.mark.parametrize('slot', (None, -1, 40))

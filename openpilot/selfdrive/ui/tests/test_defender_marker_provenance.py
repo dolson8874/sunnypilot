@@ -11,7 +11,7 @@ from openpilot.selfdrive.ui.landrover.marker_diagnostics import (
   ALL_SLOT_BYTES, NORMAL_BYTES, Element, Item, RenderDiagnostics, Source, render_payload,
 )
 from openpilot.selfdrive.ui.onroad import augmented_road_view as road, defender_lead_markers as markers
-from openpilot.selfdrive.ui.onroad.defender_radar import SlotObservation, Target
+from openpilot.selfdrive.ui.onroad.defender_radar import SlotObservation, SlotLifecycle, Target
 from openpilot.selfdrive.ui.landrover.radar_motion import Motion
 from opendbc.car.landrover.radar_interface import ScanResult, SlotReceipt
 from opendbc.car.landrover.values import CAR
@@ -19,10 +19,28 @@ from opendbc.car.landrover.values import CAR
 NOW = 10_000_000_000
 
 
-def snapshot(targets, *, stamp=NOW, observations=None):
-  pub = ScanResult('complete', None, 7, stamp - 10, stamp - 2, stamp, stamp, 'next_header')
+def snapshot(targets, *, stamp=NOW, observations=None, counter=7):
+  pub = ScanResult('complete', None, counter & 15, stamp - 10, stamp - 2, stamp, stamp, 'next_header')
   receipts = {t.slot: SlotReceipt(t.time_ns, stamp - 5, stamp - 2, stamp) for t in targets}
-  return (targets, receipts, (('occupied', None),) * 40, pub, pub, (('complete', 1),), observations or ())
+  lifecycles = tuple(SlotLifecycle(t.slot, 1, None, t.slot+1, 7, False, True, counter & 255) for t in targets)
+  return (targets, receipts, (('occupied', None),) * 40, pub, pub, (('complete', 1),), observations or (),
+          lifecycles, {}, ('render_fixture', 1, 0))
+
+
+def prime_emphasis(widget, snap, now_ns=NOW):
+  # Rendering-only tests start one genuinely distinct accepted scan before the
+  # displayed snapshot. Temporal behavior itself is tested without priming.
+  if snap is None or len(snap) <= 9 or not snap[0]:
+    return
+  target = snap[0][0]
+  counter = snap[7][0].publication_counter_u8
+  previous = snapshot((target._replace(time_ns=target.time_ns-110_000_000),),
+                      stamp=snap[3].closed_ns-110_000_000, counter=counter-1)
+  previous = (*previous[:7], tuple(r._replace(publication_counter_u8=(counter-1) & 255) for r in snap[7]), previous[8], snap[9])
+  widget._emphasis.clear()
+  widget._emphasis.update(previous[0][0], previous, now_ns-110_000_000)
+  widget._last_receiver_epoch = snap[9]
+
 
 
 def payload(widget):
@@ -43,6 +61,7 @@ def scene(monkeypatch):
     monkeypatch.setattr(rl, name, call)
   target = Target(NOW - 20, 30., 0., -1., slot=4, valid_until_ns=NOW + 400_000_000)
   widget._snapshot = snapshot((target,))
+  prime_emphasis(widget, widget._snapshot)
   widget._motion = Motion(time_ns=NOW, car_ns=NOW, speed=20., curvature_error=.0001, reason=None)
   model = SimpleNamespace(timestampEof=NOW, leadsV3=[SimpleNamespace(prob=.9, x=[30. + RADAR_TO_CAMERA], y=[0.], v=[9.])],
                           velocity=SimpleNamespace(x=[10.]), position=SimpleNamespace(x=[0., 100.], y=[0., 0.]))
@@ -122,12 +141,13 @@ def test_worker_latest_is_separate_from_draw_source(scene, monkeypatch):
   assert rendered['publications'][rendered['latest']['items'][1]['source'][0]]['closed_ns'] == NOW
 
 
-def test_cached_surrounding_keeps_source_a_when_receiver_b_changes(scene):
+def test_cached_surrounding_keeps_source_a_when_receiver_b_changes(scene, monkeypatch):
   surrounding = scene.target._replace(slot=7, lateral=3., distance=40.)
   scene.widget._snapshot = snapshot((scene.target, surrounding))
   draw(scene, show_surrounding=True)
   original_targets = scene.widget._snapshot[0]
-  scene.widget._snapshot = snapshot(original_targets, stamp=NOW + 100)
+  scene.widget._snapshot = snapshot(original_targets, stamp=NOW + 100, counter=8)
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: NOW+100)
   p = draw(scene, show_surrounding=True)
   item = next(i for i in p['latest']['items'] if i['role'] == 'surrounding')
   assert p['publications'][p['latest']['draw_publication']]['closed_ns'] == NOW + 100
@@ -223,10 +243,11 @@ def test_suppression_is_current_empty_draw_without_starting_receiver(scene, reas
   assert scene.widget._thread is None
 
 
-def test_same_slot_new_publication_updates_latest_without_unbounded_transitions(scene):
+def test_same_slot_new_publication_updates_latest_without_unbounded_transitions(scene, monkeypatch):
   first = draw(scene)
   other = scene.target._replace(time_ns=NOW - 1, distance=31.)
-  scene.widget._snapshot = snapshot((other,), stamp=NOW + 1)
+  scene.widget._snapshot = snapshot((other,), stamp=NOW + 1, counter=8)
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: NOW+1)
   p = draw(scene)
   assert p['latest']['items'][1]['target']['distance'] == 31.
   assert p['publications'][p['latest']['items'][1]['source'][0]]['closed_ns'] == NOW + 1
@@ -318,17 +339,20 @@ def test_camera_context_is_observed_not_inferred_when_metadata_does_not_match(mo
   assert widget.camera_context['unknown_reason'] == (None if match else 'RECEIVE_ID_MISMATCH')
 
 
-def test_retained_transition_has_its_own_value_and_receipt_not_latest(scene):
+def test_retained_transition_has_its_own_value_and_receipt_not_latest(scene, monkeypatch):
   draw(scene)
   original = scene.target
   other = scene.target._replace(slot=9, time_ns=NOW - 1, distance=31.)
-  scene.widget._snapshot = snapshot((other,), stamp=NOW + 1)
+  scene.widget._snapshot = snapshot((other,), stamp=NOW + 1, counter=8)
+  monkeypatch.setattr(markers.time, 'monotonic_ns', lambda: NOW+1)
   p = draw(scene)
   original_event = p['transitions'][0]
   radar = next(item for item in original_event[5] if item[0] == 'radar')
   assert radar[1][5] == original.slot and radar[1][1] == original.distance
   assert radar[3][0] == original.time_ns
-  assert p['latest']['items'][1]['target']['slot'] == 9
+  assert p['latest']['items'][1]['target'] is None
+  assert scene.widget._calculated_candidate.slot == 9
+  assert scene.widget._emphasis.report['state'] == 'waiting'
 
 
 def test_decoder_preserves_40_slot_observations_outside_normal_range_and_expires():
