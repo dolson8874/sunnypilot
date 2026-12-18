@@ -360,12 +360,18 @@ schema-2 BIN bundle and host-configured board/tool/helper profile are
 required. No release signature or public key is required. The host pins the
 expected image hash, version/build, source identifier, size, part and erase region
 from the shared release independently of the neighboring manifest. This verifies
-file integrity, not publisher authentication. The current 2.0.0/build2 image is
+file integrity, not publisher authentication. The current 2.0.0/build3 image is
 bundled with its manifest and C3 Linux/ARM programmer/helper configuration.
-Build 2 preserves the build1 display-unit flag and H pairing in CAN1 0x1FB format 1;
+Build 3 preserves the display-unit flag and H pairing in CAN1 0x1FB format 1;
 install the compatible host and actual Panda firmware before programming it.
-The shared build0/build1 images remain available for legacy recovery. Known
-build0/build1 observations receive a build2 update reminder; arbitrary build IDs are not
+Expired HUD commands invalidate the display data and release CAN-origin lane
+overrides after the existing nominal 200 ms watchdog. Fresh standby HUD and
+first recovery remain supported; this does not identify the cause of every
+steering-icon symptom. The bundle reports 2.0.0/build3 and its source provenance
+is `fe1d12378831a1622be7ae8d77bf904e0d5d10bd`, local to the FPGA build owner.
+The shared build0/build1/build2 images remain available for legacy recovery. Known
+1.0.0/build1, 1.1.0/build6 and 2.0.0/build0/build1/build2 observations receive a
+build3 update reminder; arbitrary build IDs are not
 ordered numerically and do not trigger an automatic installation.
 Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
 linked and ships with its sources/licenses; no Windows or target-side build is
@@ -834,6 +840,16 @@ remain unselected, while supported general slots may still be drawn. No model
 lead-distance matching selects radar candidates; radarTracks, radarState.leadOne
 and vehicle control remain unchanged. The known 03D slot-15 distance-jump and
 6.9 m counterexample remains unresolved.
+
+Existing range/lateral stability limits also mark an observed history boundary
+when a jump has no explicit initialization pattern. This boundary survives
+coalesced display snapshots; a recovered slot cannot silently reuse an older
+stationary reference. It is not a physical vehicle identifier. The JSON receiver
+timing record includes bounded per-slot continuity reasons, original member
+times, measured deltas and a separate signed speed prediction. These diagnostics
+belong to the last accepted publication, which may differ from cached draw
+inputs. They neither add a validity gate nor retrospectively reject an earlier
+observation because of a later jump. Distance offsets remain separate trials.
 
 Turn indicators, including both indicators together, are recorded as display
 metadata and do not by themselves suppress radar candidates. Motion revision 4

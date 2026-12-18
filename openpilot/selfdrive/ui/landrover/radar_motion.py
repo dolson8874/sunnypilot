@@ -249,6 +249,7 @@ class StationaryTrack:
 def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=(), receipts=None):
   """Choose a *candidate* in an uncertain motion corridor, never an OEM target."""
   rows, candidates = [], []
+  lifecycle_by_slot = {item.slot: item for item in lifecycles}
   motion_reason = motion.reason
   if motion_reason is None and (not all(math.isfinite(v) for v in
       (motion.speed, motion.yaw, motion.curvature, motion.curvature_error, motion.curvature_rate))
@@ -301,6 +302,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
 
   for target in targets:
     x, y = target.distance, target.lateral
+    lifecycle = lifecycle_by_slot.get(target.slot)
     receipt = (receipts or {}).get(target.slot)
     if receipt is not None and receipt.member2_ns != target.time_ns:
       receipt = None  # Never replace cached target provenance with a newer member.
@@ -355,6 +357,10 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION'):
       candidates.append(target)
     rows.append({'slot': target.slot, 'receipt_ns': target.time_ns, 'distance_m': x if math.isfinite(x) else None, 'stable': target.stable,
+                 'host_generation': lifecycle.generation if lifecycle is not None else None,
+                 'lifecycle_boundary': lifecycle.boundary_reason if lifecycle is not None else None,
+                 'reinitialized': lifecycle.reinitialized if lifecycle is not None else None,
+                 'consecutive_publication': lifecycle.consecutive_publication if lifecycle is not None else None,
                  'm2_age_ns': now_ns-target.time_ns,
                  'm3_ns': receipt.member3_ns if receipt is not None else None,
                  'm3_age_ns': now_ns-receipt.member3_ns if receipt is not None else None,

@@ -63,7 +63,7 @@ def test_bit_header_and_idcode_are_for_the_configured_device():
   assert b'\x30\x01\x80\x01\x03\x62\xf0\x93' in fields['e']
 
 
-def test_tool_metadata_keeps_helper_source_separate_and_build2_unchanged():
+def test_tool_metadata_keeps_helper_source_separate_from_application_release():
   metadata = json.loads((ROOT / 'build-info.json').read_text())
   assert metadata['source_commit'] == tool_bundle.SOURCE_COMMIT and metadata['source_modified']
   assert metadata['patches'][0]['sha256'] == tool_bundle.TOOL_PATCH_SHA256
@@ -72,8 +72,8 @@ def test_tool_metadata_keeps_helper_source_separate_and_build2_unchanged():
   assert metadata['files'][NAME] == {'bytes': 271931, 'sha256': DIGEST}
   _, release, profile = worker.load_release()
   assert profile.bridge.name == NAME and profile.bridge_bytes == 271931 and profile.frequency == 1000000
-  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 2
-  assert release['boot_interface'] == 'SPIx4' and release['image_bytes'] == 1541500
+  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 3
+  assert release['boot_interface'] == 'SPIx4' and release['image_bytes'] == 1542508
   with pytest.raises(ValueError, match='length'):
     programmer.validate_profile(replace(profile, bridge_bytes=271932), release)
 

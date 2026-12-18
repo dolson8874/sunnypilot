@@ -26,7 +26,8 @@ def confirmed():
                                            (TARGET, 'matching'), (FirmwareIdentity(10, 0, 0, 0), 'newer'),
                                            (FirmwareIdentity(2, 0, 0, 0), 'recommended'),
                                            (FirmwareIdentity(2, 0, 0, 1), 'recommended'),
-                                           (FirmwareIdentity(2, 0, 0, 3), 'different'),
+                                           (FirmwareIdentity(2, 0, 0, 2), 'recommended'),
+                                           (FirmwareIdentity(2, 0, 0, 4), 'different'),
                                            (FirmwareIdentity(1, 1, 0, 999), 'different')])
 def test_release_policy_does_not_order_manual_build_ids(identity, state):
   assert classify(identity, TARGET) == state
@@ -118,11 +119,31 @@ def test_identity_decoder_reuses_bus_id_dlc_and_format_checks():
     assert decode_firmware(address, bus, raw, 1) is None
 
 
-def test_build2_identity_vector_matches_the_release_without_becoming_statistics():
-  data = bytes.fromhex('2F 02 00 00 02 00 00 00')
-  assert decode_firmware(0x1fa, 1, data, 1) == TARGET == FirmwareIdentity(2, 0, 0, 2)
+def test_build3_identity_vector_matches_the_release_without_becoming_statistics():
+  data = bytes.fromhex('2F 02 00 00 03 00 00 00')
+  assert decode_firmware(0x1fa, 1, data, 1) == TARGET == FirmwareIdentity(2, 0, 0, 3)
   assert decode_firmware(0x1fa, 0, data, 1) is None
   assert classify(TARGET, TARGET) == 'matching'
+
+
+def test_build2_identity_is_preserved_as_a_predecessor_not_reinterpreted_as_build3():
+  data = bytes.fromhex('2F 02 00 00 02 00 00 00')
+  previous = decode_firmware(0x1fa, 1, data, 1)
+  assert previous == FirmwareIdentity(2, 0, 0, 2) and previous != TARGET
+  assert classify(previous, TARGET) == 'recommended'
+
+
+def test_reminder_saved_for_build2_target_does_not_become_current_runtime_evidence():
+  old_target = FirmwareIdentity(2, 0, 0, 2)
+  old_policy = UpdatePolicy(old_target, 1, BOOT)
+  old_policy.transition(True, 10.)
+  old_policy.accept(OLD, 10., 10.)
+  assert old_policy.accept(OLD, 11., 11.) and old_policy.onroad_due(11.)
+  current = UpdatePolicy(TARGET, 1, BOOT, old_policy.as_dict())
+  assert current.record is None and current.pending is None
+  current.transition(True, 20.)
+  assert not current.accept(old_target, 20., 20.)
+  assert current.accept(old_target, 21., 21.) and current.onroad_due(21.)
 
 
 @pytest.mark.parametrize('field,value', [('bus', True), ('schema', 99), ('target', [2, 0, 0, False]),
@@ -360,9 +381,9 @@ def test_invalid_manual_selection_cannot_enable_automatic_maintenance(selection)
 
 
 
-@pytest.mark.parametrize("old_build", [0, 1])
-def test_build2_target_and_explicit_predecessors_remind_without_writes(old_build):
-  assert TARGET == FirmwareIdentity(2, 0, 0, 2)
+@pytest.mark.parametrize("old_build", [0, 1, 2])
+def test_build3_target_and_explicit_predecessors_remind_without_writes(old_build):
+  assert TARGET == FirmwareIdentity(2, 0, 0, 3)
   p = UpdatePolicy(TARGET, 1, BOOT)
   p.transition(True, 10.)
   legacy = FirmwareIdentity(2, 0, 0, old_build)

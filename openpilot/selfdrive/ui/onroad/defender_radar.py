@@ -19,6 +19,9 @@ MISSED_SCAN_PERIODS = 3
 SCAN_PERIOD_WINDOW = 16
 AUDIT_SAMPLE_PERIOD_NS = 100_000_000
 DISPLAY_TRANSITION_HISTORY = 16
+CONTINUITY_COLUMNS = ('slot', 'member2_ns', 'generation', 'boundary_reason', 'stability_reason',
+                      'previous_member2_ns', 'delta_ns', 'range_delta_m', 'predicted_range_delta_m',
+                      'lateral_delta_m', 'stable')
 
 
 class Target(NamedTuple):
@@ -213,6 +216,7 @@ class RadarMarkerScans:
     self._generations = [0] * RADAR_SLOT_COUNT
     self._previous_metadata = [None] * RADAR_SLOT_COUNT
     self.lifecycles = ()
+    self.continuity = ()
     self.receive_counts = Counter()
     self.last_processed_ns = self.last_event_ns = 0
     self.max_event_to_process_ns = 0
@@ -240,6 +244,7 @@ class RadarMarkerScans:
       self.slot_states = tuple(('stale', 'RECEIVE_TIMEOUT') for _ in range(RADAR_SLOT_COUNT))
       self.observations = tuple(SlotObservation(i, 'stale', 'RECEIVE_TIMEOUT', None, None) for i in range(RADAR_SLOT_COUNT))
       self.lifecycles = ()
+      self.continuity = ()
 
   def timing(self):
     pending = self.decoder.current
@@ -249,6 +254,9 @@ class RadarMarkerScans:
             'pending_start_ns': pending.start_ns if pending is not None else None,
             'tracking_event_deadline_ns': self._tracking_deadline_ns or None,
             'event_watermark_ns': self.decoder.last_ns, 'counts': dict(self.receive_counts),
+            'continuity_revision': 1, 'continuity_columns': CONTINUITY_COLUMNS, 'continuity': self.continuity,
+            'continuity_publication_start_ns': self.publication.start_ns if self.continuity and self.publication else None,
+            'continuity_semantics': 'last accepted observation history, not physical target identity or cached draw provenance',
             'clock': 'processed=CLOCK_MONOTONIC; event=producer Event.logMonoTime',
             'semantics': 'signed host processing age, not physical CAN/USB latency; clock origins must be aligned'}
 
@@ -353,15 +361,35 @@ class RadarMarkerScans:
       states.append(('incomplete', 'REINITIALIZED') if restarted else ('occupied', None))
       targets[slot] = (target._replace(stable=True), None if restarted else classification)
 
-    observations = []
+    observations, continuity = [], []
     for slot, (target, classification) in targets.items():
       stable = False
       previous_slot = self.previous_targets.get(slot)
-      if consecutive and classification is not None and previous_slot is not None and previous_slot[1] == classification:
+      old_ns = delta_ns = range_delta = prediction = lateral_delta = None
+      reason = ('REINITIALIZED' if classification is None else 'PUBLICATION_CONTINUITY_LOST' if not consecutive else
+                'NO_PREVIOUS_OCCUPIED_OBSERVATION' if previous_slot is None else
+                'PREVIOUS_REINITIALIZATION' if previous_slot[1] is None else 'CLASSIFICATION_CHANGED')
+      if previous_slot is not None:
         old = previous_slot[0]
         dt = (target.time_ns - old.time_ns) / 1e9
+        old_ns, delta_ns = old.time_ns, target.time_ns-old.time_ns
+        range_delta, prediction = target.distance-old.distance, old.speed*dt
+        lateral_delta = target.lateral-old.lateral
+      if consecutive and classification is not None and previous_slot is not None and previous_slot[1] == classification:
         stable = (0 < dt <= MAX_RECEIVE_GAP_NS / 1e9 and abs(target.distance - old.distance) <= 2. + dt * abs(old.speed)
                   and abs(target.lateral - old.lateral) <= 1.25)
+        reason = ('NONINCREASING_MEMBER_TIME' if dt <= 0 else 'MEMBER_GAP' if dt > MAX_RECEIVE_GAP_NS / 1e9 else
+                  'RANGE_DISCONTINUITY' if abs(range_delta) > 2. + dt * abs(old.speed) else
+                  'LATERAL_DISCONTINUITY' if abs(lateral_delta) > 1.25 else 'CONTINUOUS_OBSERVATIONS')
+        # Reuse the existing stability limits. A discontinuity is a new observed
+        # history even without an explicit init pattern, never a vehicle ID.
+        if not stable and lifecycles[slot].boundary_reason is None:
+          self._generations[slot] += 1
+          lifecycles[slot] = lifecycles[slot]._replace(generation=self._generations[slot], boundary_reason='KINEMATIC_DISCONTINUITY')
+          self.receive_counts['kinematic_boundaries'] += 1
+      life = lifecycles[slot]
+      continuity.append((slot, target.time_ns, life.generation, life.boundary_reason, reason,
+                         old_ns, delta_ns, range_delta, prediction, lateral_delta, stable))
       # Unstable occupied slots may block a pairing while they gather a new history.
       observations.append(target._replace(stable=stable))
     self.previous_scan = scan
@@ -373,3 +401,4 @@ class RadarMarkerScans:
     self.observations = tuple(SlotObservation(slot, state, reason, all_targets.get(slot), receipts.get(slot))
                               for slot, (state, reason) in enumerate(states))
     self.lifecycles = tuple(lifecycles)
+    self.continuity = tuple(continuity)

@@ -94,6 +94,40 @@ def test_build1_receipt_cannot_complete_build2_or_clear_recovery(tmp_path, recov
   assert m.blocked(tmp_path) == recovery
 
 
+@pytest.mark.parametrize('old_build', [0, 1, 2])
+@pytest.mark.parametrize('recovery', [False, True])
+def test_predecessor_receipt_cannot_complete_current_build3_or_clear_recovery(tmp_path, old_build, recovery):
+  from openpilot.selfdrive.car.landrover.fpga.worker import load_release
+  assets, release, _ = load_release()
+  current_hash = hashlib.sha256(assets[0]).hexdigest()
+  identity = FirmwareIdentity(*(int(v) for v in release['firmware_version'].split('.')), release['build_id'])
+  assert identity == FirmwareIdentity(2, 0, 0, 3)
+  pending(tmp_path, build_id=old_build, manifest_sha256=f'old-build{old_build}-manifest')
+  if recovery:
+    m.write_json(tmp_path / 'maintenance.json', {'verified': False})
+  before = {p.name: p.read_bytes() for p in tmp_path.glob('*.json')}
+  confirm(tmp_path, (identity, 21.), manifest_hash=current_hash)
+  assert {p.name: p.read_bytes() for p in tmp_path.glob('*.json')} == before
+  assert m.blocked(tmp_path) == recovery
+
+
+def test_current_build3_requires_fresh_matching_identity_not_usb_or_previous_build(tmp_path):
+  from openpilot.selfdrive.car.landrover.fpga.worker import load_release
+  assets, release, _ = load_release()
+  digest = hashlib.sha256(assets[0]).hexdigest()
+  identity = FirmwareIdentity(*(int(v) for v in release['firmware_version'].split('.')), release['build_id'])
+  pending(tmp_path, build_id=release['build_id'], manifest_sha256=digest)
+  confirm(tmp_path, None, manifest_hash=digest)
+  assert m.read_status(tmp_path)['phase'] == 'awaiting_onroad'
+  confirm(tmp_path, (FirmwareIdentity(2, 0, 0, 2), 21.), manifest_hash=digest)
+  assert m.read_status(tmp_path)['phase'] == 'boot_mismatch'
+  assert not m.read_status(tmp_path)['boot_verified']
+  confirm(tmp_path, (identity, 24.), manifest_hash=digest, now=25.)
+  status = m.read_status(tmp_path)
+  assert status['phase'] == 'complete' and status['boot_verified']
+  assert status['observed_identity'] == [2, 0, 0, 3]
+
+
 def test_program_flow_does_not_wait_for_offroad_can_or_modify_panda(job_setup):  # noqa: F811 - imported shared pytest fixture
   factory, events, meta, assets, _ = job_setup
   job = factory()

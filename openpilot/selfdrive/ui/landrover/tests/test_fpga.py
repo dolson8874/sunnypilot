@@ -115,7 +115,7 @@ def test_verify_boot_and_failure_have_distinct_visible_stages(panel, phase, labe
 
 
 def test_missing_profile_or_manifest_cannot_enable_writes(panel, monkeypatch):
-  assert worker.TRUSTED_IMAGE_SHA256 == 'ddbd005e4d6b08360d9a99b6dc00e8ea9dfd916d3d563b8592351a46a7f1aa7f'
+  assert worker.TRUSTED_IMAGE_SHA256 == '6f9101d75a3f4114589ba00635d2236555443a3233709138882b49fa370ce49b'
   assert 'flexrayGateway-xa7s50-mt25ql128-v1' in programmer.BOARD_PROFILES
   monkeypatch.setattr(worker, 'BOARD_PROFILES', {})
   assert not worker.programming_configured()
