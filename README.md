@@ -835,6 +835,15 @@ lead-distance matching selects radar candidates; radarTracks, radarState.leadOne
 and vehicle control remain unchanged. The known 03D slot-15 distance-jump and
 6.9 m counterexample remains unresolved.
 
+Turn indicators, including both indicators together, are recorded as display
+metadata and do not by themselves suppress radar candidates. Motion revision 4
+continues to use the measured speed and IMU motion with the same uncertainty,
+slot continuity, freshness and projection guards. Ambiguous candidates remain
+unselected; general slots and the processed green lead remain independent.
+This is a read-only marker policy and does not change MADS, LKAS or Panda rules.
+Restart the UI after updating: private observer IPC version 2 rejects mixed
+parent/child policy versions until both are running the updated code.
+
 Marker JSON retains sampled candidate ranks, member and processing times,
 uncertainty, projection/layout exclusions and actual draw-call records. JSON
 recording remains independent of optional screen recording, with the same 5 Hz

@@ -56,7 +56,7 @@ def test_fresh_stop_track_is_finite_and_does_not_extend_raw_lifetime():
 
 
 @pytest.mark.parametrize('failure', ['vacant', 'expired', 'unstable', 'generation', 'restart', 'nonconsecutive',
-                                    'jump', 'lateral_drift', 'moving_away', 'ambiguous', 'stale', 'blinker', 'rotation'])
+                                    'jump', 'lateral_drift', 'moving_away', 'ambiguous', 'stale', 'legacy_blinker_reason', 'rotation'])
 def test_stop_continuity_is_discarded_on_missing_or_ambiguous_evidence(failure):
   track, target, stop = tracked_stop()
   now = NOW+100_000_000
@@ -75,7 +75,7 @@ def test_stop_continuity_is_discarded_on_missing_or_ambiguous_evidence(failure):
   if failure == 'moving_away': targets = (target._replace(speed=1.01),)
   if failure == 'ambiguous': targets = (target, target._replace(slot=5, distance=6.))
   if failure == 'stale': m = replace(m, car_ns=now-150_000_001)
-  if failure == 'blinker': m = replace(m, reason='TURN_OR_LANE_CHANGE')
+  if failure == 'legacy_blinker_reason': m = replace(m, reason='TURN_OR_LANE_CHANGE')
   if failure == 'rotation': m = replace(m, reason='STOPPED_ROTATION_UNCERTAIN')
   assert select_motion_target(targets, m, now, stationary=track, lifecycles=(life,))[0] is None
   assert track.target is None

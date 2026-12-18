@@ -329,6 +329,7 @@ class DefenderLeadMarkers:
       received = self._snapshot
       context['receiver_observation'] = ({
         'publication': received[3]._asdict() if received[3] is not None else None,
+        'last_scan_result': received[4]._asdict() if received[4] is not None else None,
         'slot_states': received[2], 'decode_counts': received[5],
         'lifecycles': received[7] if len(received) > 7 else None,
         'timing': received[8] if len(received) > 8 else None,

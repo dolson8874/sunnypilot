@@ -42,7 +42,7 @@ PUBLISH_NS = 50_000_000
 MOTION_POLL_S = 0.02
 MAX_PACKET = 128 << 10
 MAX_DRAIN = 16
-IPC_VERSION = 1
+IPC_VERSION = 2  # Motion revision4: mixed parent/child policy versions fail closed.
 
 
 def consume_can(decoder, msg, stopped=lambda: False):
@@ -194,6 +194,7 @@ def run(channel, cpus):
       begin = time.process_time_ns()
       snapshot = (*core.snapshot(now), (status['pid'], wall_start, counts['stream_epoch']))
       report = {
+        'ipc_version': IPC_VERSION,
         **status,
         **counts,
         'started_ns': wall_start,

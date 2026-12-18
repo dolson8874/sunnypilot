@@ -76,7 +76,7 @@ def test_estimator_reuses_vehicle_frame_transform_and_does_not_double_count_yaw(
   assert MotionEstimator().update(sm, NOW).curvature_error == pytest.approx(.003)
 
 
-@pytest.mark.parametrize('case', ['stale', 'future', 'sensor_future', 'uncalibrated', 'invalid', 'std', 'nan', 'reverse', 'blinker'])
+@pytest.mark.parametrize('case', ['stale', 'future', 'sensor_future', 'uncalibrated', 'invalid', 'std', 'nan', 'reverse'])
 def test_bad_context_rejects_without_stale_fallback(case):
   sm = inputs()
   if case == 'stale': sm.logMonoTime['carState'] -= MOTION_AGE_NS+1
@@ -87,7 +87,6 @@ def test_bad_context_rejects_without_stale_fallback(case):
   if case == 'std': sm['deviceMotion'].angularVelocityDevice.zStd = -1.
   if case == 'nan': sm['carState'].yawRate = float('nan')
   if case == 'reverse': sm['carState'].gearShifter = 'reverse'
-  if case == 'blinker': sm['carState'].leftBlinker = True
   assert MotionEstimator().update(sm, NOW).reason is not None
 
 

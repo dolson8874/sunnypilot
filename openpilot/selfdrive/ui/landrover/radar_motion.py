@@ -12,7 +12,7 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 
 
-MOTION_SELECTION_REVISION = 3
+MOTION_SELECTION_REVISION = 4
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
@@ -42,6 +42,8 @@ class Motion:
   checked_ns: int = 0
   input_times: tuple = ()
   standstill_speed_normalized: bool = False
+  left_blinker: bool | None = None
+  right_blinker: bool | None = None
 
   def record(self):
     values = asdict(self)
@@ -66,6 +68,8 @@ class Motion:
       if isinstance(value, float) and not math.isfinite(value):
         values[field] = None
     return {'revision': MOTION_SELECTION_REVISION, **values,
+            'indicator_semantics': 'fresh CarState observation; display metadata, not a lane-change or target identity assertion',
+            'indicator_display_policy': 'evaluate_current_motion; do not reject solely for turn indicators',
             'yaw_unit': 'rad/s', 'curvature_unit': '1/m', 'positive': 'left',
             'source_semantics': 'IMU/camera fusion; vehicle_yaw is steering-derived, not independent truth',
             'input_time_semantics': 'age at checked_ns; received_ns is SubMaster update time, not physical acquisition',
@@ -98,6 +102,7 @@ class MotionEstimator:
             and 0 <= now_ns-calibration_ns <= CALIBRATION_AGE_NS):
       return invalid('STALE_MOTION_INPUT')
     car, device, cal = (sm[s] for s in services)
+    metadata.update(left_blinker=bool(car.leftBlinker), right_blinker=bool(car.rightBlinker))
     sensor_ns = int(device.timestamp)
     a = device.angularVelocityDevice
     if (str(cal.calStatus) != 'calibrated' or len(cal.rpyCalib) != 3 or not np.isfinite(cal.rpyCalib).all()
@@ -123,8 +128,8 @@ class MotionEstimator:
       metadata['standstill_speed_normalized'] = True
     if speed < 0:
       return invalid('INVALID_MOTION_VALUE')
-    if car.leftBlinker or car.rightBlinker:
-      return invalid('TURN_OR_LANE_CHANGE')
+    # Indicators are display metadata. Keep computing from observed motion;
+    # uncertainty, data quality and stationary continuity still gate selection.
 
     stopped = bool(car.standstill) or speed < 1.
     previous = self._moving
