@@ -6,7 +6,8 @@ import numpy as np
 
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from opendbc.car import Bus
-from opendbc.car.landrover.radar_interface import RadarScanDecoder, SCAN_TIMEOUT_NS
+from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
+from openpilot.selfdrive.ui.landrover.marker_scan_diagnostics import MarkerScanDecoder
 from opendbc.car.landrover.radar_dbc import RADAR_SLOT_COUNT
 from opendbc.car.landrover.values import CAR, DBC
 
@@ -200,7 +201,7 @@ class MarkerDiagnostics:
 
 class RadarMarkerScans:
   def __init__(self):
-    self.decoder = RadarScanDecoder(RADAR_DBC_NAME, capture_slot_metadata=True)
+    self.decoder = MarkerScanDecoder(RADAR_DBC_NAME, capture_slot_metadata=True)
     self.previous_scan = None
     self.previous_targets = {}
     self.targets = ()
@@ -257,6 +258,7 @@ class RadarMarkerScans:
             'continuity_revision': 1, 'continuity_columns': CONTINUITY_COLUMNS, 'continuity': self.continuity,
             'continuity_publication_start_ns': self.publication.start_ns if self.continuity and self.publication else None,
             'continuity_semantics': 'last accepted observation history, not physical target identity or cached draw provenance',
+            'scan_diagnostics': self.decoder.diagnostics(),
             'clock': 'processed=CLOCK_MONOTONIC; event=producer Event.logMonoTime',
             'semantics': 'signed host processing age, not physical CAN/USB latency; clock origins must be aligned'}
 
@@ -282,8 +284,12 @@ class RadarMarkerScans:
     if time_ns < self.decoder.last_ns:
       self.receive_counts['reordered_chunks'] += 1
       return
-    self.expire(time_ns)
-    self.decoder.update([(time_ns, frames)])
+    self.decoder.processed_ns = processed_ns
+    try:
+      self.expire(time_ns)
+      self.decoder.update([(time_ns, frames)])
+    finally:
+      self.decoder.processed_ns = None
     scan = self.decoder.latest
     if scan is None:
       # A partial/corrupt scan is unknown, not an observed vacant slot. Keep

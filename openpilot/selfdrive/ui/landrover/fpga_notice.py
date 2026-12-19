@@ -60,7 +60,7 @@ class OnroadFpgaNotice:
     self.key = None
     self.until = 0.
 
-  def render(self, rect, monitor, *, allowed=True):
+  def render(self, rect, monitor, *, allowed=True, right_debug=False):
     view = monitor.view if monitor is not None else None
     post_update = view is not None and view.update_phase in ('boot_unconfirmed', 'boot_mismatch', 'complete')
     if view is None or not view.enabled or not view.onroad or (view.state != 'recommended' and not post_update):
@@ -68,11 +68,29 @@ class OnroadFpgaNotice:
       return
     now = self.clock()
     key = (view.bus, view.current, view.target, view.cycle, view.update_phase)
-    if allowed and (view.onroad_due or post_update) and key != self.key:
-      self.key, self.until = key, now + 8.
+    if allowed and key != self.key:
+      self.key = key
+      self.until = now + 8. if view.onroad_due or post_update else 0.
       if view.onroad_due:
         monitor.acknowledge('onroad')
-    if not allowed or key != self.key or now >= self.until:
+    if not allowed or key != self.key:
+      return
+    if view.state == 'recommended' and (now >= self.until or right_debug):
+      # The checked drive-start result remains pending without additional CAN
+      # polling. Reserve the existing right debug column instead of hiding it.
+      reserve = 252. if right_debug else 24.
+      width = min(620., rect.width - reserve - 24.)
+      if width < 440.:
+        return
+      y = rect.y + (340. if right_debug and rect.width < 2000. else 24.)
+      bounds = rl.Rectangle(rect.x + rect.width - reserve - width, y, width, 116.)
+      rl.draw_rectangle_rounded(bounds, .1, 8, rl.Color(30, 40, 55, 230))
+      gui_label(rl.Rectangle(bounds.x + 16, bounds.y + 10, bounds.width - 32, 52),
+                tr('FPGA update needed'), 42, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
+      gui_label(rl.Rectangle(bounds.x + 16, bounds.y + 64, bounds.width - 32, 42),
+                tr('Vehicle > FPGA (Offroad)'), 34)
+      return
+    if now >= self.until or right_debug:
       return
     bounds = rl.Rectangle(rect.x + rect.width - 964., rect.y + 24., 940., 184.)
     rl.draw_rectangle_rounded(bounds, .1, 8, rl.Color(30, 40, 55, 230))

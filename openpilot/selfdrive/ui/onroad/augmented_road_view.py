@@ -134,7 +134,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     right_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH)
     self._fpga_notice.render(self._content_rect, getattr(ui_state, 'defender_fpga', None),
                              allowed=(alert is None or (gui_app.sunnypilot_ui() and is_low_speed_notice(alert.alert_type, alert.size)))
-                                     and not right_debug and not (self._lane_preference and self._lane_preference.is_open))
+                                     and not (self._lane_preference and self._lane_preference.is_open), right_debug=right_debug)
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds

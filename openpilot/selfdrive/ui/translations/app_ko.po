@@ -2289,3 +2289,51 @@ msgstr "지원 미확인"
 
 msgid "Show the Comma model lead and the CAN1 radar candidate with distance and relative speed. A ? after the slot number marks a trial candidate."
 msgstr "콤마 선행차와 CAN1 레이더 후보의 거리 및 상대속도를 표시합니다. ? = 시험 후보"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Helper transfer (Upload)"
+msgstr "도우미 로드 (Upload)"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Full readback verification"
+msgstr "읽기 검증"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update ready"
+msgstr "업데이트 대기"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Retry the update while offroad."
+msgstr "오프로드에서 업데이트를 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Update failed: {}"
+msgstr "업데이트 실패: {}"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA update worker exited unsuccessfully. Retry while offroad."
+msgstr "FPGA 업데이트 작업이 실패했습니다. 오프로드에서 다시 시도하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "USB2 -> USB-C/A adapter -> Micro USB (5-pin) data cable -> FPGA board."
+msgstr "USB2 → USB-C/A 어댑터 → Micro USB 5핀 데이터 케이블 → FPGA 보드"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Use a data cable; keep power and USB connected."
+msgstr "데이터 케이블을 사용하고 전원과 USB 연결을 유지하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Overall {percent:.0f}%"
+msgstr "진행 {percent:.0f}%"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA update needed"
+msgstr "FPGA 업데이트 필요"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Vehicle > FPGA (Offroad)"
+msgstr "차량 > FPGA (오프로드)"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Erase"
+msgstr "지우기 (Erase)"

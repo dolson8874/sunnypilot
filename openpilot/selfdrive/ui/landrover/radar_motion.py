@@ -10,9 +10,10 @@ import numpy as np
 
 from openpilot.common.transformations.orientation import rot_from_euler
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
+from openpilot.selfdrive.ui.onroad.defender_radar import CONTINUITY_COLUMNS
 
 
-MOTION_SELECTION_REVISION = 5
+MOTION_SELECTION_REVISION = 7
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
@@ -246,11 +247,14 @@ class StationaryTrack:
       self.target, self.key = target, key
 
 
-def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=(), receipts=None):
+def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=(), receipts=None,
+                         continuity=()):
   """Choose a *candidate* in an uncertain motion corridor, never an OEM target."""
   rows, candidates, ambiguity_checks = [], [], []
+  separated_assignments, separated_assignment_count = [], 0
   evaluations = {}
   lifecycle_by_slot = {item.slot: item for item in lifecycles}
+  continuity_by_slot = {row[0]: dict(zip(CONTINUITY_COLUMNS, row)) for row in continuity if len(row) == len(CONTINUITY_COLUMNS)}
   motion_reason = motion.reason
   if motion_reason is None and (not all(math.isfinite(v) for v in
       (motion.speed, motion.yaw, motion.curvature, motion.curvature_error, motion.curvature_rate))
@@ -276,12 +280,15 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
             'car_age_at_decision_ns': now_ns-motion.car_ns if motion.car_ns else None,
             'motion_check_to_decision_ns': now_ns-motion.checked_ns if motion.checked_ns else None,
             'geometry_time_alignment': 'constant ego twist and longitudinal relative speed; raw values unchanged',
-            'selection_status': ('trial' if reason == 'TRIAL_UNCERTAIN_MOTION_CANDIDATE' else
+            'selection_status': ('trial' if reason in ('TRIAL_UNCERTAIN_MOTION_CANDIDATE', 'TRIAL_BOUNDARY_CONTINUITY_CANDIDATE') else
                                  'candidate' if target is not None else 'unconfirmed'),
             'corridor': {'half_width_m': CORRIDOR_HALF_WIDTH_M, 'distance_limit_m': None,
                          'host_distance_cut_applied': False,
                          'uncertainty_motion_age_s': motion_age, 'effective_curvature_error': curvature_error,
                          'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
+    data['boundary_policy'] = {'revision': 1, 'maximum_extra_residual_m': BASE_POSITION_UNCERTAINTY_M,
+      'requires': 'fresh stable same-generation consecutive accepted observations and small observed lateral change',
+      'semantics': 'provisional overlap of the existing position allowance; not a wider measured lane or origin correction'}
     data['stationary_tracking'] = {'used': reason == 'STATIONARY_TRACK_CONTINUITY',
       'reason': stationary.reason if stationary is not None else 'UNAVAILABLE',
       'key': stationary.key if stationary is not None else None,
@@ -290,6 +297,11 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     blocking = next((row for row in ambiguity_checks if row['reason'] != 'OBSERVED_ORDER_SEPARATED'), None)
     data['ambiguity_summary'] = {'comparisons': len(ambiguity_checks), 'blocking_slot': blocking['slot'] if blocking else None,
                                  'reason': blocking['reason'] if blocking else None}
+    data['assignment_geometry'] = {'revision': 2, 'method': 'axis_interval_intersection',
+      'separated_farther_count': separated_assignment_count, 'separated_farther': separated_assignments,
+      'columns': ('slot', 'longitudinal_gap_m', 'longitudinal_margin_m', 'lateral_gap_m', 'lateral_margin_m'),
+      'omitted': max(0, separated_assignment_count-len(separated_assignments)),
+      'semantics': 'lateral uncertainty cannot enlarge longitudinal overlap; not an OEM lead or physical identity assertion'}
     data['path_assumption'] = 'short constant ego curvature hypothesis; not a measured future road path'
     if decision is not None:
       decision.update(data)
@@ -315,6 +327,16 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     reason, residual, envelope = motion_reason, None, None
     xnow = ynow = path_y = order_error = None
     uncertainty = 'NOT_EVALUATED'
+    boundary_evidence = continuity_by_slot.get(target.slot)
+    boundary_continuous = bool(
+      boundary_evidence is not None and lifecycle is not None and target.stable and
+      lifecycle.consecutive_publication and lifecycle.boundary_reason is None and not lifecycle.reinitialized and
+      boundary_evidence['member2_ns'] == target.time_ns and boundary_evidence['generation'] == lifecycle.generation and
+      boundary_evidence['stable'] and boundary_evidence['boundary_reason'] is None and
+      boundary_evidence['stability_reason'] == 'CONTINUOUS_OBSERVATIONS' and
+      boundary_evidence['delta_ns'] is not None and 0 < boundary_evidence['delta_ns'] <= SCAN_TIMEOUT_NS and
+      boundary_evidence['lateral_delta_m'] is not None and math.isfinite(boundary_evidence['lateral_delta_m']) and
+      abs(boundary_evidence['lateral_delta_m']) <= BASE_POSITION_UNCERTAINTY_M)
     if not all(math.isfinite(v) for v in (x, y, target.speed)) or x <= 0:
       reason = 'INVALID_RADAR_POSITION'
     elif not 0 <= now_ns-target.time_ns or now_ns > deadline:
@@ -355,7 +377,8 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
         envelope = BASE_POSITION_UNCERTAINTY_M+.5*xnow*xnow*curvature_error+.5*age
         uncertainty = 'CONTAINED' if abs(residual)+envelope <= CORRIDOR_HALF_WIDTH_M else 'OVERLAPPING'
         if abs(residual) > CORRIDOR_HALF_WIDTH_M:
-          reason = 'OUTSIDE_MOTION_CORRIDOR'
+          reason = ('TRIAL_BOUNDARY_CONTINUITY' if boundary_continuous and
+                    abs(residual) <= CORRIDOR_HALF_WIDTH_M+BASE_POSITION_UNCERTAINTY_M else 'OUTSIDE_MOTION_CORRIDOR')
         elif uncertainty == 'CONTAINED':
           reason = 'ELIGIBLE'
         elif (target.stable and StationaryTrack.lifecycle_key(target, lifecycles) is not None):
@@ -365,7 +388,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
           reason = 'TRIAL_UNCERTAIN_MOTION'
         else:
           reason = 'MOTION_UNCERTAIN'
-    if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION'):
+    if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY'):
       candidates.append(target)
     rows.append({'slot': target.slot, 'receipt_ns': target.time_ns, 'distance_m': x if math.isfinite(x) else None, 'stable': target.stable,
                  'host_generation': lifecycle.generation if lifecycle is not None else None,
@@ -378,6 +401,9 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
                  'aligned_x_m': xnow, 'aligned_y_m': ynow, 'path_y_m': path_y, 'order_error_m': order_error,
                  'reason': reason, 'motion_residual_m': residual, 'uncertainty_envelope_m': envelope,
                  'uncertainty': uncertainty, 'evaluation_rank': None, 'rank': None, 'selected': False})
+    if residual is not None and CORRIDOR_HALF_WIDTH_M < abs(residual) <= CORRIDOR_HALF_WIDTH_M+BASE_POSITION_UNCERTAINTY_M:
+      rows[-1].update(boundary_continuity_eligible=boundary_continuous,
+                     boundary_continuity=boundary_evidence if reason == 'TRIAL_BOUNDARY_CONTINUITY' else None)
     evaluations[id(target)] = rows[-1]
   candidates.sort(key=lambda t: evaluations[id(t)]['aligned_x_m'])
   if not candidates:
@@ -407,21 +433,25 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     gap = row['aligned_x_m']-chosen_row['aligned_x_m']
     order_margin = row['order_error_m']+chosen_row['order_error_m']
     possibly_closer = gap <= order_margin
-    # A trial assignment may also overlap a slightly farther alternative. Use
-    # the existing positional error regions, not all farther slots or a fixed
-    # range window. These are heuristic envelopes, not measured covariances.
+    # A farther alternative is ambiguous only when its longitudinal interval
+    # can reach the chosen interval and its lateral interval can reach the
+    # corridor. These are heuristic bounds, not measured covariances.
     lateral_margin = (row['uncertainty_envelope_m'] or 0.)+(chosen_row['uncertainty_envelope_m'] or 0.)
-    assignment_margin = math.hypot(order_margin, lateral_margin)
-    assignment_overlap = (chosen_row['uncertainty'] == 'OVERLAPPING' and
-                          abs(gap) <= assignment_margin and
-                          abs(row['motion_residual_m']-chosen_row['motion_residual_m']) <= lateral_margin)
-    if possible_corridor and (possibly_closer or assignment_overlap):
+    # These are axis bounds, not an isotropic radius. A large lateral bound
+    # cannot make longitudinally disjoint observations overlap.
+    if possible_corridor and possibly_closer:
       ambiguity_checks.append({'slot': row['slot'],
-                               'reason': 'POSSIBLY_CLOSER_CORRIDOR_OVERLAP' if possibly_closer else 'POSITION_ASSIGNMENT_OVERLAP',
+                               'reason': 'POSSIBLY_CLOSER_CORRIDOR_OVERLAP',
                                'aligned_gap_m': gap, 'required_order_margin_m': order_margin,
-                               'assignment_margin_m': assignment_margin})
+                               'assignment_margin_m': order_margin})
       return finish(None, 'UNCERTAINTY_OVERLAP_AMBIGUITY')
+    if possible_corridor and chosen_row['uncertainty'] == 'OVERLAPPING' and gap > order_margin:
+      separated_assignment_count += 1
+      if len(separated_assignments) < 4:
+        separated_assignments.append((row['slot'], gap, order_margin,
+                                      abs(row['motion_residual_m']-chosen_row['motion_residual_m']), lateral_margin))
   selected_reason = next(r['reason'] for r in rows if r['slot'] == selected.slot and r['receipt_ns'] == selected.time_ns)
   return finish(selected, 'STATIONARY_TRACK_CONTINUITY' if selected is held and motion_reason is not None else
+                'TRIAL_BOUNDARY_CONTINUITY_CANDIDATE' if selected_reason == 'TRIAL_BOUNDARY_CONTINUITY' else
                 'TRIAL_UNCERTAIN_MOTION_CANDIDATE' if selected_reason == 'TRIAL_UNCERTAIN_MOTION' else
                 'NEAREST_STABLE_MOTION_CANDIDATE')

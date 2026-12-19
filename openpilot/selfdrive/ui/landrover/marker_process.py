@@ -5,6 +5,7 @@ import select
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 from openpilot.common.basedir import BASEDIR
@@ -22,12 +23,43 @@ class MarkerProcess:
     self.starts = 0
     self.retry_at = 0
     self.last_error = None
+    self.observation = (None, 0)
+    self.receive_error = None
+    self._receive_lock = threading.Lock()
+
+  @property
+  def latest(self):
+    return self.observation[0]
+
+  def receive_nowait(self):
+    """Bounded UI handoff; never wait for the diagnostics/journal worker."""
+    if not self._receive_lock.acquire(blocking=False):
+      return None
+    try:
+      if self.channel is None or self.receive_error is not None:
+        return None
+      try:
+        packet = receive_latest(self.channel)
+      except (OSError, ValueError, EOFError) as error:
+        # Cleanup/restart belongs to poll(), never the drawing thread.
+        self.observation = (None, 0)
+        self.receive_error = error
+        return None
+      if packet is not None:
+        self.observation = (packet, time.monotonic_ns())
+      return packet
+    finally:
+      self._receive_lock.release()
 
   @property
   def restarts(self):
     return max(0, self.starts - 1)
 
   def poll(self, stop):
+    if self.receive_error is not None:
+      error = self.receive_error
+      self.close()
+      raise RuntimeError('Marker receiver read failed') from error
     if self.process is not None and self.process.poll() is not None:
       code = self.process.returncode
       self.close()
@@ -48,6 +80,7 @@ class MarkerProcess:
           stdout=subprocess.DEVNULL,
         )
         self.channel = parent
+        self.receive_error = None
         self.starts += 1
       except Exception:
         parent.close()
@@ -56,13 +89,16 @@ class MarkerProcess:
       finally:
         child.close()
     if select.select([self.channel], [], [], 0.02)[0]:
-      return receive_latest(self.channel)
+      return self.receive_nowait()
     return None
 
   def close(self):
-    if self.channel is not None:
-      self.channel.close()
-      self.channel = None
+    with self._receive_lock:
+      self.observation = (None, 0)
+      self.receive_error = None
+      if self.channel is not None:
+        self.channel.close()
+        self.channel = None
     if self.process is not None:
       try:
         self.process.wait(timeout=0.3)

@@ -2,7 +2,7 @@
 
 from opendbc.car.landrover.radar_dbc import RADAR_SLOT_COUNT
 
-REVISION = 1
+REVISION = 2
 GENERAL_REORDER_MARGIN_M = 2.
 
 
@@ -98,7 +98,7 @@ class EmphasisTracker:
     self.report = {'state': 'released', 'reason': reason, 'required_scans': self.required_scans,
                    'count': 0, 'highlighted_slot': None, 'candidate_slot': None}
 
-  def update(self, target, snapshot, now_ns, gate=None):
+  def update(self, target, snapshot, now_ns, gate=None, *, evidence=None):
     from openpilot.selfdrive.ui.onroad.defender_radar import target_is_current, MAX_RECEIVE_GAP_NS
     previous_highlight = self.highlighted
     key = observation_key(snapshot, target)
@@ -124,7 +124,29 @@ class EmphasisTracker:
       return None
     current = (publication.start_ns, publication.counter, publication.closed_ns)
     same = key == self.key and current == self.publication
-    if not same:
+    if evidence is not None:
+      # A coalesced UI snapshot is not a missing CAN scan. Only the independent
+      # ordered receiver may attest qualification across unobserved UI frames.
+      matches = (isinstance(evidence, dict) and evidence.get('revision') == REVISION and evidence.get('source') == 'normal_accepted_receiver_scans' and
+                 evidence.get('key') == key and evidence.get('publication') == current and
+                 evidence.get('candidate_slot') == target.slot and type(evidence.get('count')) is int and
+                 1 <= evidence['count'] <= self.required_scans and
+                 type(evidence.get('first_eligible_ns')) is int and 0 < evidence['first_eligible_ns'] <= now_ns and
+                 (evidence['count'] < self.required_scans or
+                  (type(evidence.get('first_emphasized_ns')) is int and
+                   evidence['first_eligible_ns'] <= evidence['first_emphasized_ns'] <= now_ns)))
+      if not matches:
+        self.clear('ACCEPTED_CANDIDATE_MISMATCH')
+        self.report.update(evaluated_ns=now_ns, candidate_slot=target.slot,
+                           evidence_source='normal_accepted_receiver_scans', accepted_evidence=evidence)
+        self._record(now_ns)
+        return None
+      self.key, self.publication, self.sequence = key, current, lifecycle.publication_counter_u8
+      self.count = evidence['count']
+      self.first_ns = evidence['first_eligible_ns']
+      self.first_closed_ns = evidence.get('first_eligible_closed_ns')
+      self.confirmed_ns = evidence.get('first_emphasized_ns') if self.count >= self.required_scans else None
+    elif not same:
       consecutive = (key == self.key and self.publication is not None and
                      0 < publication.start_ns-self.publication[0] <= MAX_RECEIVE_GAP_NS and
                      ((publication.counter-self.publication[1]) & 15) == 1 and
@@ -150,6 +172,9 @@ class EmphasisTracker:
                    'released_key': previous_highlight if previous_highlight != self.highlighted else None,
                    'counted_new_publication': not same,
                    'semantics': 'distinct normal accepted scans; not repeated draws or physical target identity'}
+    if evidence is not None:
+      self.report.update(evidence_source='normal_accepted_receiver_scans', accepted_evidence=evidence,
+                         counted_new_publication=False)
     self._record(now_ns)
     return target if ready else None
 

@@ -78,6 +78,7 @@ def source_metadata():
            'openpilot/selfdrive/ui/onroad/defender_radar.py',
            'openpilot/selfdrive/ui/landrover/marker_diagnostics.py',
            'openpilot/selfdrive/ui/landrover/marker_receiver.py',
+           'openpilot/selfdrive/ui/landrover/marker_scan_diagnostics.py',
            'openpilot/selfdrive/ui/landrover/marker_pending.py',
            'openpilot/selfdrive/ui/landrover/marker_stability.py',
            'openpilot/selfdrive/ui/landrover/marker_process.py',
@@ -104,7 +105,7 @@ def source_metadata():
   except OSError:
     boot_id = None
   return {'app_commit': head(root), 'opendbc_commit': head(dbc.parent), 'dbc_name': name, 'radar_bus': RADAR_BUS, 'boot_id': boot_id,
-          'receiver_process_revision': 1,
+          'receiver_process_revision': 3,
           'existing_model_distance_offset_m': -RADAR_TO_CAMERA,
           'green_display_source': 'radarState.leadOne', 'green_numeric_distance_transform': 'none',
           'dbc_sha256': fingerprint(dbc), 'runtime_file_sha256': {name: fingerprint(root / name) for name in files},
@@ -286,7 +287,7 @@ class MarkerJournal:
                                 'camera_metadata_revision': CAMERA_METADATA_REVISION,
                                 'ground_projection_revision': GROUND_PROJECTION_REVISION,
                                 'motion_selection_revision': MOTION_SELECTION_REVISION,
-                                'receiver_process_revision': 1,
+                                'receiver_process_revision': 3,
                                 'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': LEAD_SOURCE_REVISION,
                                 'distance_candidate_experiment': experiment_metadata(),
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,

@@ -259,8 +259,12 @@ def test_distant_uncertain_alternative_does_not_block_a_separated_trial_assignme
   audit = {}
   assert select_motion_target((a, far), m, NOW, audit=audit, lifecycles=(lifecycle(), lifecycle(slot=5)))[0] is a
   assert audit['selection_status'] == 'trial'
-  # A nearby alternative's error region actually overlaps this trial assignment.
+  # Lateral uncertainty alone cannot extend the longitudinal interval.
   close = far._replace(distance=41., lateral=2.)
+  assert select_motion_target((a, close), motion(curvature_error=.005), NOW,
+                               lifecycles=(lifecycle(), lifecycle(slot=5)))[0] is a
+  # Both longitudinal intervals really overlap for this closer alternative.
+  close = far._replace(distance=40.3, lateral=2.)
   assert select_motion_target((a, close), motion(curvature_error=.005), NOW,
                                lifecycles=(lifecycle(), lifecycle(slot=5)))[0] is None
 

@@ -114,6 +114,8 @@ class DefenderLeadMarkers:
     self._highlighted = None
     self._display_memory = DisplayMemory()
     self._receiver_process_report = {}
+    self._observer = None
+    self._draw_receiver = None
     self._last_receiver_epoch = None
     self._draw_cost = {'calls': 0, 'cpu_ns': 0, 'wall_ns': 0, 'max_wall_ns': 0}
 
@@ -220,7 +222,8 @@ class DefenderLeadMarkers:
     consume_can(decoder, msg, self._stop.is_set)
 
   def _run(self):
-    observer = MarkerProcess()
+    observer = self._observer or MarkerProcess()
+    self._observer = observer
     try:
       drop_realtime()
       try:
@@ -231,16 +234,14 @@ class DefenderLeadMarkers:
         cloudlog.exception('Marker JSON writer could not start; receiver continues')
       while not self._stop.is_set():
         try:
-          packet = observer.poll(self._stop)
+          observer.poll(self._stop)
+          packet, received_ns = observer.observation
           if packet is not None:
             _, published, snapshot, motion, poll, report = packet
             self._motion, self._motion_poll_report = motion, poll
-            self._receiver_process_report = {**report, 'received_ns': time.monotonic_ns(),
+            self._receiver_process_report = {**report, 'received_ns': received_ns,
               'ipc_published_ns': published, 'restarts': observer.restarts, 'state': 'running'}
             self._publish_receiver_state(snapshot)
-          elif self._snapshot is not None:
-            # Reporting/writes cannot stall the independent CAN interpreter.
-            self._publish_receiver_state(self._snapshot)
         except (OSError, RuntimeError, ValueError, EOFError):
           self._targets, self._snapshot = (), None
           self._motion = Motion(reason='RECEIVER_UNAVAILABLE')
@@ -291,6 +292,7 @@ class DefenderLeadMarkers:
     self._journal_pending = None
     self._journal_submitted_draw = 0
     self._journal_at_ns = 0
+    self._observer = MarkerProcess()
     self._thread = threading.Thread(target=self._run, name='defender_radar_markers', daemon=True)
     self._thread.start()
 
@@ -311,9 +313,12 @@ class DefenderLeadMarkers:
                        len(origin[7]) > item.target.slot and item.source.publication == origin[3] else None)
           lifecycle_rows.append((item.role, item.target.slot, lifecycle))
           source_epochs.append((item.role, item.target.slot, origin[9] if origin is not None and len(origin) > 9 else None))
-      context = {'display_cache': {**self._projection_cache.report(), 'layout_hits': self._layout_hits, 'layout_misses': self._layout_misses}, 'receiver_process': self._receiver_process_report,
+      drawn_receiver = self._draw_receiver if self._draw_receiver is not None and self._draw_receiver[0] is snapshot else None
+      draw_poll, draw_report = (drawn_receiver[1:] if drawn_receiver is not None else
+                                (self._motion_poll_report, self._receiver_process_report))
+      context = {'display_cache': {**self._projection_cache.report(), 'layout_hits': self._layout_hits, 'layout_misses': self._layout_misses}, 'receiver_process': draw_report,
                  'marker_draw_cost': {**self._draw_cost, 'semantics': 'completed draws before this handoff; thread CPU and wall cumulative'},
-                 'receiver_process_revision': 1,
+                 'receiver_process_revision': 3,
                  'source_stream_epochs': tuple(source_epochs),
                  'distance_comparison_enabled': self.distance_comparison,
                  'general_slot_evaluation': self._general_preview,
@@ -336,17 +341,19 @@ class DefenderLeadMarkers:
                  'lifecycle_columns': ['slot', 'host_generation', 'boundary_reason', 'index_raw', 'classification_raw',
                                        'reinitialized', 'consecutive_publication', 'publication_counter_u8'],
                  'draw_time_semantics': 'CLOCK_MONOTONIC sampled at marker draw entry, before drawing commands'}
-      received = self._snapshot
+      received = snapshot
       context['receiver_observation'] = ({
         'publication': received[3]._asdict() if received[3] is not None else None,
         'last_scan_result': received[4]._asdict() if received[4] is not None else None,
         'slot_states': received[2], 'decode_counts': received[5],
         'lifecycles': received[7] if len(received) > 7 else None,
         'timing': received[8] if len(received) > 8 else None,
-        'motion_poll': self._motion_poll_report,
-        'process': self._receiver_process_report,
+        'motion_poll': draw_poll,
+        'process': draw_report,
+        'observation_matches_draw': drawn_receiver is not None,
+        'accepted_candidate': received[10] if len(received) > 10 else None,
         'source_stream_epoch': received[9] if len(received) > 9 else None,
-        'semantics': 'receiver observation at handoff; may differ from cached draw item sources',
+        'semantics': 'snapshot captured at draw entry; cached draw item provenance remains recorded separately',
       } if received is not None else None)
       self._journal_pending = (*self._render_pending, context, self._diagnostics.snapshot(), tuple(lifecycle_rows))
     except Exception:
@@ -374,9 +381,24 @@ class DefenderLeadMarkers:
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN' if self.distance_comparison else 'OPTION_OFF'}
     self._readout_backgrounds = ()
     self._readout_cells = ()
-    snapshot = self._snapshot
+    if self._observer is not None:
+      # Socket processing is bounded and try-locked. The UI never waits for the
+      # reporting/JSON thread, child startup, process cleanup, or incoming data.
+      self._observer.receive_nowait()
+      packet, received_ns = self._observer.observation
+      if packet is not None:
+        _, published, snapshot, motion, poll, report = packet
+        process_report = {**report, 'received_ns': received_ns, 'ipc_published_ns': published,
+                          'restarts': self._observer.restarts, 'state': 'running', 'handoff': 'latest_at_draw'}
+        self._draw_receiver = (snapshot, poll, process_report)
+      else:
+        snapshot, motion = None, Motion(reason='RECEIVER_UNAVAILABLE')
+        self._draw_receiver = None
+    else:
+      # Direct read-only decoder/replay adapters have no private child.
+      snapshot, motion = self._snapshot, self._motion
+      self._draw_receiver = None
     self._display_snapshot = snapshot
-    motion = self._motion  # Capture immutable receiver observations before the clock.
     now_ns = time.monotonic_ns()
     epoch = snapshot[9] if snapshot is not None and len(snapshot) > 9 else None
     if epoch != self._last_receiver_epoch:
@@ -397,7 +419,7 @@ class DefenderLeadMarkers:
     self._effective_projection_gate = projection_gate
 
     previous_highlight = self._highlighted
-    targets = snapshot[0] if snapshot is not None else self._targets
+    targets = snapshot[0] if snapshot is not None else self._targets if self._observer is None else ()
     expired = len(self._markers) >= 2 and self._markers[1] is not None and not target_is_current(self._markers[1], now_ns)
     motion_expired = not 0 <= now_ns-min(motion.time_ns, motion.car_ns) <= MOTION_AGE_NS
     refresh = (targets is not self._last_targets or model_time != self._last_model_time or expired
@@ -410,7 +432,8 @@ class DefenderLeadMarkers:
       lifecycles = snapshot[7] if snapshot is not None and len(snapshot) > 7 else ()
       radar, paired = select_motion_target(targets, motion, now_ns, audit=audit, decision=decision,
                                           stationary=self._stationary, lifecycles=lifecycles,
-                                          receipts=snapshot[1] if snapshot is not None else None)
+                                          receipts=snapshot[1] if snapshot is not None else None,
+                                          continuity=snapshot[8].get('continuity', ()) if snapshot is not None and len(snapshot) > 8 else ())
       radar = reject_pending_selection(radar, snapshot, decision, audit, self._stationary)
       if audit is not None:
         self._diagnostics.record_sample(audit)
@@ -429,7 +452,8 @@ class DefenderLeadMarkers:
     if candidate is not None and emphasis_gate is None:
       if self._project(candidate, now_ns, rect, renderer, audit=candidate_projection) is None:
         emphasis_gate = candidate_projection.get('reason') or 'PROJECTION_UNAVAILABLE'
-    highlighted = self._emphasis.update(candidate, snapshot, now_ns, emphasis_gate)
+    evidence = snapshot[10] if snapshot is not None and len(snapshot) > 10 else None
+    highlighted = self._emphasis.update(candidate, snapshot, now_ns, emphasis_gate, evidence=evidence)
     self._highlighted = highlighted
     previous_lead = self._lead_one
     self._lead_one = read_lead_one(sm, now_ns, self.started_frame)

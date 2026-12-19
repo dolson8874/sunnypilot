@@ -16,7 +16,8 @@ from openpilot.selfdrive.car.landrover.fpga.programmer import devices, usb_prese
 from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, defender_selected, readiness, programming_configured
 from openpilot.selfdrive.car.landrover.fpga.update_policy import FRESH_SECONDS, parse_identity
 from openpilot.selfdrive.car.landrover.fpga.progress import read_progress, STEP_LABELS, TOOL_STEPS
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, device
+from openpilot.selfdrive.ui.landrover.fpga_screen import UpdateScreenHold
 from openpilot.selfdrive.ui.landrover.fpga_notice import version_text
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
 from openpilot.system.ui.lib.multilang import tr
@@ -69,13 +70,15 @@ class MaintenanceConfirmDialog(ConfirmDialog):
 STAGES = {'loading_helper': 'Loading flash helper', 'erasing': 'Erasing flash', 'writing': 'Writing flash',
           'tool_verify': 'Programmer verify', 'readback': 'Reading flash',
           'files': 'Checking bundled files', 'maintenance': 'Checking maintenance conditions'}
+DISPLAY_STAGES = {'loading_helper': 'Helper transfer (Upload)', 'erasing': 'Erase', 'writing': 'Write',
+                  'tool_verify': 'Verify', 'readback': 'Full readback verification'}
 
 
 PHASES = {
   'idle': 'Idle', 'preflight': 'Preflight', 'ready': 'Ready', 'waiting_for_usb': 'Waiting for USB',
   'probing': 'Checking FPGA', 'programming': 'Programming', 'verifying': 'Verifying',
   'verified_reboot_required': 'Ready to reboot', 'rebooting': 'Rebooting FPGA',
-  'checking_boot': 'Checking boot response', 'complete': 'Update successful', 'failed': 'Failed', 'recovery_required': 'Recovery required',
+  'checking_boot': 'Checking boot response', 'complete': 'Update successful', 'failed': 'Failed', 'recovery_required': 'Update failed',
   'awaiting_onroad': 'Update complete',
   'boot_unconfirmed': 'Firmware reception not confirmed', 'boot_mismatch': 'Firmware identity mismatch',
 }
@@ -101,6 +104,8 @@ class FpgaUpdateCard(Widget):
     self._usb_inventory_reliable = False
     self._job_context = None
     self._boot_id = boot_id()
+    self._screen_hold = UpdateScreenHold(device)
+    self._hold_requested = False
     self.port = None
     self.device = None
     self.last_device = None
@@ -116,7 +121,6 @@ class FpgaUpdateCard(Widget):
     self._start = self._child(Button(self.action_text, lambda: self.confirm('program'),
                                      font_size=48, button_style=ButtonStyle.PRIMARY))
     self._start.set_enabled(self.can_program)
-    self._details = self._child(Button(lambda: tr('Hide') if self._info_open else tr('Help'), self.show_details, font_size=44))
     self._rect.height = 210
 
   def busy(self):
@@ -219,7 +223,9 @@ class FpgaUpdateCard(Widget):
         return tr('Verification failed')
       if self.status.get('write_result') == 'failed':
         return tr('Firmware write failed')
-      return tr('Recovery required' if phase == 'recovery_required' or self.status.get('recovery_required') else 'Update failed')
+      if self.status.get('image_verified') is True and self.status.get('failed_phase') == 'rebooting':
+        return tr('Write verified; reboot failed')
+      return tr('Update failed')
     progress = read_progress(self.status)
     if phase in ACTIVE_PHASES:
       if progress is not None:
@@ -238,7 +244,20 @@ class FpgaUpdateCard(Widget):
         return tr({'program': '100% - Written and verified', 'verify': '100% - Verification complete',
                    'reboot': '100% - Reboot command complete'}.get(self.status.get('operation'), 'Files checked'))
       return tr('Flash verification passed')
-    return tr('Current board not verified')
+    return tr('Update ready') if phase == 'idle' else tr('Onroad confirmation required.')
+
+  def progress_stage_text(self):
+    if self.status.get('phase') not in ACTIVE_PHASES:
+      return ''
+    progress = read_progress(self.status)
+    stage = self.status.get('substage')
+    label = DISPLAY_STAGES.get(stage) if progress is None or TOOL_STEPS.get(stage) == progress['stage'] else None
+    if label is None and progress is not None:
+      label = STEP_LABELS[progress['stage']]
+    if label is None:
+      return ''
+    prefix = f"{progress['step']}/{progress['total']} | " if progress is not None else ''
+    return prefix + tr(label)
 
   def connection_text(self):
     if self.scan is not None:
@@ -254,23 +273,7 @@ class FpgaUpdateCard(Widget):
   def footer_text(self):
     phase = self.status.get('phase')
     if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
-      step = self.status.get('failed_step')
-      if step in STEP_LABELS:
-        title = self.progress_text()
-        recovery = self.status.get('recovery_required') or phase == 'recovery_required'
-        prefix = tr('Recovery required') + ' - ' if recovery and title != tr('Recovery required') else ''
-        evidence = self.status.get('usb_evidence') or {}
-        reason = evidence.get('reason') if isinstance(evidence, dict) else None
-        if reason == 'missing':
-          return prefix + tr('USB not connected')
-        if reason in ('address_changed', 'identity_changed', 'inventory_error', 'ambiguous'):
-          return prefix + tr('Check USB connection')
-        if title == tr('Recovery required'):
-          return tr('Failed at {stage}').format(stage=tr(STEP_LABELS[step]))
-        return prefix + tr('Open help.')
-      stage = STAGES.get(self.status.get('failed_substage')) or PHASES.get(self.status.get('failed_phase'))
-      verified = tr('Image written and verified' if self.status.get('image_verified') is True else 'Flash unverified')
-      return (tr(stage) + ': ' if stage else '') + verified + ' - ' + tr('Open help.')
+      return self.failure_summary() or tr('Retry the update while offroad.')
     if phase in ACTIVE_PHASES:
       return ''  # Normal progress is a single line, without repeating fixed instructions.
     if phase == 'boot_mismatch':
@@ -278,8 +281,10 @@ class FpgaUpdateCard(Widget):
     if phase == 'complete' and self.current_completion():
       return tr('Verified job and current firmware reception match.')
     if phase == 'boot_unconfirmed':
-      return tr('Firmware reception not confirmed')
-    return tr('Onroad confirmation required.')
+      return tr('Firmware reception not confirmed') if self.current_receipt() else ''
+    if self.status.get('image_verified') is True and self.current_receipt():
+      return tr('Onroad confirmation required.')
+    return ''
 
   def failure_summary(self):
     evidence = self.status.get('usb_evidence') or {}
@@ -294,6 +299,8 @@ class FpgaUpdateCard(Widget):
     if isinstance(reason, str) and reason in labels:
       return tr(labels[reason])
     error = str(self.status.get('error', ''))
+    for obsolete in ('Open help for the recorded result.', 'Open help for the recorded cause.'):
+      error = error.replace(obsolete, '')
     for hint in (
       'Switch to Offroad before updating the FPGA.',
       'FPGA helper protocol changed. Restart the update from the beginning.',
@@ -309,7 +316,7 @@ class FpgaUpdateCard(Widget):
       return tr('FPGA USB disappeared or changed. Check the connection and retry.')
     if error:
       # Keep untranslated tool output in the bounded inline summary and original logs.
-      return tr('The update failed. Open help for the recorded cause.')
+      return tr('Update failed: {}').format(' '.join(error.split())[:180])
     return ''
 
   def summary(self):
@@ -343,7 +350,8 @@ class FpgaUpdateCard(Widget):
       error = ' '.join(error.split())
       result = error if len(error) <= 240 else error[:115] + ' ... ' + error[-115:]
       reason = self.failure_summary()
-      if reason and reason != tr('The update failed. Open help for the recorded cause.'):
+      raw_reason = tr('Update failed: {}').format(' '.join(str(self.status.get('error', '')).split())[:180])
+      if reason and reason != raw_reason:
         result = reason + '\n' + result
     elif phase == 'idle':
       result = tr('The connected board has not been verified. Confirm the running firmware onroad.')
@@ -491,6 +499,9 @@ class FpgaUpdateCard(Widget):
     self.on_focus()
     self.usb_message = 'Searching for FPGA USB (up to 3 seconds)...'
     self.scan_operation = operation
+    if operation == 'program':
+      self._hold_requested = True
+      self._sync_screen_hold()
     future = self.scan = Future()
     inventory, presence = devices, usb_present
 
@@ -539,6 +550,9 @@ class FpgaUpdateCard(Widget):
         self.port = self.device.port
         if operation is not None:
           self.confirm_selected(operation)
+      elif result == DialogResult.CANCEL:
+        self._hold_requested = False
+        self._sync_screen_hold()
     # A single board is shown in the following confirmation. Ambiguous
     # inventories always require an explicit selection before confirmation.
     self.dialog = MultiOptionDialog(tr('Select FPGA device'), options, '', callback=choose)
@@ -562,6 +576,9 @@ class FpgaUpdateCard(Widget):
     def confirmed(result):
       if result == DialogResult.CONFIRM:
         self.start(operation)
+      else:
+        self._hold_requested = False
+        self._sync_screen_hold()
     dialog = MaintenanceConfirmDialog(device_label(self.device), confirmed)
     gui_app.push_widget(dialog)
 
@@ -592,16 +609,21 @@ class FpgaUpdateCard(Widget):
   def show_event(self):
     super().show_event()
     self._shown = True
+    gui_app.add_nav_stack_tick(self._sync_screen_hold)
     self._usb_checked = False
     self._connected_devices = ()
     self._usb_inventory_reliable = False
     self._job_context = None
     self.usb_message = 'USB not checked'
     self.refresh_at = 0.
+    self._sync_screen_hold()
 
   def hide_event(self):
     super().hide_event()
     self._shown = False
+    gui_app.remove_nav_stack_tick(self._sync_screen_hold)
+    self._hold_requested = False
+    self._screen_hold.update(False)
     self._job_context = None  # USB continuity cannot be observed while this card is hidden.
     self._connected_devices = ()
     self._usb_inventory_reliable = False
@@ -612,10 +634,15 @@ class FpgaUpdateCard(Widget):
   def set_touch_valid_callback(self, callback):
     super().set_touch_valid_callback(callback)
     self._start.set_touch_valid_callback(callback)
-    self._details.set_touch_valid_callback(callback)
+
+  def _sync_screen_hold(self):
+    live_child = self.child is not None and self.child.poll() is None
+    self._screen_hold.update(self._shown and self.is_visible and ui_state.is_offroad()
+                             and (self._hold_requested or live_child))
 
   def _update_state(self):
     super()._update_state()
+    self._sync_screen_hold()
     if not self._shown or not self.is_visible:
       return
     if self.scan is not None and self.scan.done():
@@ -633,11 +660,11 @@ class FpgaUpdateCard(Widget):
     if (self.child is not None and self.child.poll() not in (None, 0)
         and status.get('phase') not in ('failed', 'recovery_required')):
       status = status | {'phase': 'recovery_required' if blocked() else 'failed', 'local_update_complete': False,
-                         'error': tr('FPGA worker exited unsuccessfully. Open help for the recorded result.')}
+                         'error': tr('FPGA update worker exited unsuccessfully. Retry while offroad.')}
     self.status = status
     # No USB polling at settings construction, while hidden or offscreen.
     on_screen = self._parent_rect is None or rl.check_collision_recs(self._rect, self._parent_rect)
-    if not self.expanded() or not on_screen:
+    if not on_screen:
       return
     present = devices()
     self.observe_usb(present)
@@ -673,35 +700,48 @@ class FpgaUpdateCard(Widget):
 
   def content_layout(self, rect):
     x, y, width = rect.x + 24, rect.y + 24, rect.width - 48
-    # Reserve the longest localized USB label to keep the row steady as state changes.
-    labels = ('Searching...', 'USB not checked', 'USB connected', 'USB not connected', 'Check USB connection')
-    usb_width = max(measure_text_cached(gui_app.font(FontWeight.NORMAL), tr(label), 44).x for label in labels) + 24
-    usb_width = min(max(240, usb_width), max(1, width * .45))
-    versions_width = max(1, width - usb_width - 32)
-    lines = self.version_lines(versions_width)
-    versions = rl.Rectangle(x, y + 88, versions_width, 56 * len(lines))
-    result = {'versions': versions, 'version_lines': lines,
-              'usb': rl.Rectangle(x + width - usb_width, versions.y, usb_width, 56)}
+    font = gui_app.font(FontWeight.NORMAL)
+    lines = self.version_lines(max(1, width))
+    versions = rl.Rectangle(x, y + 88, width, 56 * len(lines))
+    result = {'versions': versions, 'version_lines': lines}
     bottom = versions.y + versions.height + 20
+    connection = tr('USB2 -> USB-C/A adapter -> Micro USB (5-pin) data cable -> FPGA board.')
+    help_lines = list(wrap_text(font, connection, 44, max(1, int(width))))
+    help_lines += wrap_text(font, tr('Use a data cable; keep power and USB connected.'), 44, max(1, int(width)))
+    result['connection_lines'] = help_lines
+    result['connection'] = rl.Rectangle(x, bottom, width, 52 * len(help_lines))
+    bottom += result['connection'].height + 16
+    usb = wrap_text(font, self.usb_details(), 40, max(1, int(width - 40)))
+    result['usb_lines'] = usb[:2]
+    if len(usb) > 2:
+      last = result['usb_lines'][-1]
+      while last and measure_text_cached(font, last + ' ...', 40).x > width - 40:
+        last = last[:-1]
+      result['usb_lines'][-1] = last + ' ...'
+    main = self.progress_text()
+    progress = read_progress(self.status)
+    if self.status.get('phase') in ACTIVE_PHASES and progress is not None:
+      main = tr('Overall {percent:.0f}%').format(percent=math.floor(progress['overall_percent']))
+    main_size = 64
+    while main_size > 44 and measure_text_cached(font, main, main_size).x > width - 40:
+      main_size -= 2
+    result['progress_lines'] = wrap_text(font, main, main_size, max(1, int(width - 40)))
+    result['progress_size'] = main_size
+    result['stage_text'] = self.progress_stage_text()
     caption = self.footer_text()
     result['caption'] = caption
-    result['bar'] = rl.Rectangle(x, bottom, width, 176 if caption else 104)
-    bottom += result['bar'].height + 20
-    if self._info_open:
-      font = gui_app.font(FontWeight.NORMAL)
-      label_width = min(320, width * .24)
-      rows = []
-      for title, text in self.inline_info_rows():
-        value_width = max(1, width - label_width - 24)
-        lines = [line for part in text.splitlines() for line in wrap_text(font, part, 40, int(value_width))]
-        if len(lines) > 2:
-          lines = [lines[0] + ' ...', '... ' + lines[-1]]
-        height = max(1, len(lines)) * 50
-        rows.append((title, rl.Rectangle(x, bottom, label_width, 50),
-                     rl.Rectangle(x + label_width + 24, bottom, value_width, height), lines))
-        bottom += height + 14
-      result['info_rows'] = rows
-    result['height'] = bottom - rect.y
+    result['caption_lines'] = wrap_text(font, caption, 42, max(1, int(width - 40)))[:2] if caption else []
+    bar_y = bottom
+    result['usb'] = rl.Rectangle(x + 20, bottom + 12, width - 40, 48 * len(result['usb_lines']))
+    bottom = result['usb'].y + result['usb'].height + 8
+    result['progress'] = rl.Rectangle(x + 20, bottom, width - 40, 76 * len(result['progress_lines']))
+    bottom += result['progress'].height
+    result['stage'] = rl.Rectangle(x + 20, bottom, width - 40, 60 if result['stage_text'] else 0)
+    bottom += result['stage'].height
+    result['caption_rect'] = rl.Rectangle(x + 20, bottom, width - 40, 52 * len(result['caption_lines']))
+    bottom += result['caption_rect'].height + 16
+    result['bar'] = rl.Rectangle(x, bar_y, width, bottom - bar_y)
+    result['height'] = bottom + 20 - rect.y
     return result
 
   def set_parent_rect(self, rect):
@@ -709,7 +749,6 @@ class FpgaUpdateCard(Widget):
     self._rect.width = rect.width
     self._rect.height = self.content_layout(self._rect)['height']
     self._start.set_parent_rect(rect)
-    self._details.set_parent_rect(rect)
 
   def _render(self, rect):
     if self._parent_rect is not None and not rl.check_collision_recs(rect, self._parent_rect):
@@ -717,13 +756,13 @@ class FpgaUpdateCard(Widget):
     layout = self.content_layout(rect)
     self._rect.height = layout['height']
     x, width = rect.x + 24, rect.width - 48
-    gui_label(rl.Rectangle(x, rect.y + 24, width - 640, 72), tr('FPGA Update'), 52, font_weight=FontWeight.BOLD)
-    self._details.render(rl.Rectangle(x + width - 620, rect.y + 24, 220, 72))
+    gui_label(rl.Rectangle(x, rect.y + 24, width - 400, 72), tr('FPGA Update'), 52, font_weight=FontWeight.BOLD)
     self._start.render(rl.Rectangle(x + width - 376, rect.y + 24, 376, 72))
     versions = layout['versions']
     for i, line in enumerate(layout['version_lines']):
       gui_label(rl.Rectangle(versions.x, versions.y + i * 56, versions.width, 56), line, 44)
-    gui_label(layout['usb'], self.connection_text(), 44, alignment=TextAlignment.RIGHT)
+    for i, line in enumerate(layout['connection_lines']):
+      gui_label(rl.Rectangle(x, layout['connection'].y + i * 52, width, 52), line, 44)
     bar = layout['bar']
     failed = self.status.get('phase') in ('failed', 'recovery_required', 'boot_mismatch') or self.status.get('recovery_required')
     rl.draw_rectangle_rounded(bar, .12, 8, rl.Color(70, 30, 30, 255) if failed else rl.Color(50, 55, 65, 255))
@@ -731,14 +770,15 @@ class FpgaUpdateCard(Widget):
     if value is not None and value > 0:
       rl.draw_rectangle_rec(rl.Rectangle(bar.x + 3, bar.y + 3, (bar.width - 6) * value / 100, bar.height - 6),
                             self.progress_color())
-    # One state area: phase/percentage and required action, with no duplicate rows.
-    title = rl.Rectangle(bar.x, bar.y + 6, bar.width, 80)
-    shadow = rl.Rectangle(title.x + 2, title.y + 2, title.width, title.height)
-    gui_label(shadow, self.progress_text(), 64, color=rl.BLACK, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
-    gui_label(title, self.progress_text(), 64, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
-    if layout['caption']:
-      gui_label(rl.Rectangle(bar.x + 16, bar.y + 102, bar.width - 32, 54), layout['caption'], 42, alignment=TextAlignment.CENTER)
-    for name, label, area, lines in layout.get('info_rows', ()):
-      gui_label(label, name, 38, color=rl.Color(175, 185, 200, 255))
-      for i, line in enumerate(lines):
-        gui_label(rl.Rectangle(area.x, area.y + i * 50, area.width, 50), line, 40)
+    for i, line in enumerate(layout['usb_lines']):
+      gui_label(rl.Rectangle(layout['usb'].x, layout['usb'].y + i * 48, layout['usb'].width, 48), line, 40)
+    for i, line in enumerate(layout['progress_lines']):
+      title = rl.Rectangle(layout['progress'].x, layout['progress'].y + i * 76, layout['progress'].width, 76)
+      gui_label(rl.Rectangle(title.x + 2, title.y + 2, title.width, title.height), line, layout['progress_size'],
+                color=rl.BLACK, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+      gui_label(title, line, layout['progress_size'], font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
+    if layout['stage_text']:
+      gui_label(layout['stage'], layout['stage_text'], 48, alignment=TextAlignment.CENTER)
+    for i, line in enumerate(layout['caption_lines']):
+      gui_label(rl.Rectangle(layout['caption_rect'].x, layout['caption_rect'].y + i * 52, layout['caption_rect'].width, 52),
+                line, 42, alignment=TextAlignment.CENTER)

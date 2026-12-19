@@ -347,6 +347,7 @@ class Device(DeviceSP):
     self._ignition = False
     self._interaction_time: float = -1
     self._override_interactive_timeout: int | None = None
+    self._interactive_timeout_owner: object | None = None
     self._interactive_timeout_callbacks: list[Callable] = []
     self._prev_timed_out = False
     self._awake: bool = True
@@ -362,9 +363,14 @@ class Device(DeviceSP):
   def awake(self) -> bool:
     return self._awake
 
-  def set_override_interactive_timeout(self, timeout: int | None) -> None:
+  @property
+  def interactive_timeout_override(self) -> tuple[int | None, object | None]:
+    return self._override_interactive_timeout, self._interactive_timeout_owner
+
+  def set_override_interactive_timeout(self, timeout: int | None, *, owner: object | None = None) -> None:
     # Override the interactive timeout duration temporarily
     self._override_interactive_timeout = timeout
+    self._interactive_timeout_owner = owner
     self._reset_interactive_timeout()
 
   @property

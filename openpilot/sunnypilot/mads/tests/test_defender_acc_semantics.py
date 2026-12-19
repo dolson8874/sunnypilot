@@ -123,7 +123,7 @@ def coupled(linked, monkeypatch, request):
 
 @pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
 @pytest.mark.parametrize('flags', (0x50, 0xB0))
-def test_hold_keeps_only_existing_steering_and_respects_selected_brake_mode(coupled, flags):
+def test_override_and_gray_hold_respect_selected_brake_mode(coupled, flags):
   update, interface, safety = coupled
   update(1, 0x1FB, 1, hud(0, 0xC0, 6), 55.)
   update(5_001, 0x24, 0, bytes(8), 55.)
@@ -131,7 +131,7 @@ def test_hold_keeps_only_existing_steering_and_respects_selected_brake_mode(coup
   assert engine.active and command.latActive
   _, engine, command = update(50_001, 0x1FB, 1, hud(1, flags, 6), 55.)
   assert engine.active and command.latActive and safety.get_controls_allowed_lateral()
-  assert not interface.CS.out.cruiseState.enabled
+  assert interface.CS.out.cruiseState.enabled == (flags == 0xB0)
   _, engine, command = update(60_001, 0x84, 0, BRAKE, 55.)
   mode = engine.steering_mode_on_brake
   assert engine.active == (mode == 0)
@@ -139,9 +139,61 @@ def test_hold_keeps_only_existing_steering_and_respects_selected_brake_mode(coup
   _, engine, _ = update(70_001, 0x84, 0, bytes(8), 55.)
   assert engine.active == (mode != 2)
   _, engine, command = update(80_001, 0x24, 0, bytes(8), 55.)
+  if flags == 0xB0 and mode == 2:
+    # This press starts disabled MADS in a valid active ACC session. A second
+    # explicit toggle turns it off; returning from override must not undo it.
+    assert engine.active and command.latActive
+    _, engine, command = update(85_001, 0x24, 0, ON, 55.)
   assert not engine.active and not command.latActive
   _, engine, command = update(90_001, 0x1FB, 1, hud(2, 0x30, 3), 55.)
   assert not engine.active and not command.latActive
+
+
+@pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
+@pytest.mark.parametrize('speed', (40., 55.))
+def test_first_active_override_uses_uem_once_and_preserves_low_speed_gate(coupled, speed, monkeypatch):
+  update, interface, safety = coupled
+  reported = Mock()
+  monkeypatch.setattr('openpilot.sunnypilot.mads.landrover.cloudlog.event', reported)
+  update(1, 0x1FB, 1, hud(0, 0x80, 0), speed)
+  _, engine, _ = update(10_001, 0x24, 0, ON, speed)
+  assert not engine.active  # First button observation is initialization.
+  cs, engine, command = update(50_001, 0x1FB, 1, hud(1, 0xB0, 6), speed)
+  assert cs.cruiseState.enabled and not cs.blockPcmEnable
+  expected = engine.landrover.uem
+  assert engine.active == expected
+  assert bool(safety.get_controls_allowed_lateral()) == expected
+  assert command.latActive == (expected and speed > 50.)
+  # Keep valid input fresh beyond both the old 249 ms and 1.56 s first phases.
+  for counter in range(2, 43):
+    us = 50_001+(counter-1)*50_000
+    cs, engine, command = update(us, 0x1FB, 1, hud(counter & 15, 0xB0, 6), speed)
+    assert cs.cruiseState.enabled and cs.blockPcmEnable
+    assert engine.active == expected and command.latActive == (expected and speed > 50.)
+    if counter % 2 == 0:
+      update(us+1, 0x24, 0, ON, speed)
+  cs, engine, command = update(us+49_000, 0x1FB, 1, hud(43 & 15, 0x30, 3), speed)
+  assert cs.cruiseState.enabled and cs.blockPcmEnable and engine.active == expected
+  requests = [call.kwargs for call in reported.call_args_list if call.args and call.args[0] == 'defender_mads_request'
+              and call.kwargs.get('action') == 'request']
+  assert len(requests) == int(expected)
+  assert all(r['source'] == 'acc' for r in requests)
+  assert not engine.landrover.pending_until_ns
+
+
+@pytest.mark.parametrize('first_flags,first_mode', ((0x30, 3), (0xB0, 6)))
+def test_active_state_return_after_explicit_lkas_off_never_reengages(coupled, first_flags, first_mode):
+  update, _, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0x80, 0), 55.)
+  update(10_001, 0x24, 0, ON, 55.)
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, first_flags, first_mode), 55.)
+  assert engine.active and command.latActive
+  _, engine, command = update(60_001, 0x24, 0, bytes(8), 55.)
+  assert not engine.active and not command.latActive
+  for counter, flags, mode in ((2, 0x30, 3), (3, 0xB0, 6), (4, 0x30, 3)):
+    cs, engine, command = update(60_001+counter*20_000, 0x1FB, 1, hud(counter, flags, mode), 55.)
+    assert cs.cruiseState.enabled and cs.blockPcmEnable
+    assert not engine.active and not command.latActive and not safety.get_controls_allowed_lateral()
 
 
 def test_unknown_recovery_needs_new_acc_then_low_speed_waits_without_losing_mads(coupled):

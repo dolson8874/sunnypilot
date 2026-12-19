@@ -176,10 +176,11 @@ def test_motion_subscriber_startup_failure_keeps_can_assembly(monkeypatch):
   monkeypatch.setattr(
     receiver,
     'OrderedReceiver',
-    lambda: NS(
+    lambda epoch=None: NS(
       counts=Counter(),
       consume=lambda msg, now: scans.update(msg.logMonoTime, msg.frames),
       snapshot=lambda now: (*scans.snapshot(), scans.lifecycles, scans.timing()),
+      qualification=lambda: {},
     ),
   )
   monkeypatch.setattr(receiver.messaging, 'SubMaster', Mock(side_effect=RuntimeError('unavailable')))
@@ -341,7 +342,7 @@ def test_json_keeps_source_epoch_separate_from_latest_receiver_epoch(scene):
   context = scene.widget._journal_pending[2]
   assert ('radar', 4, epoch) in context['source_stream_epochs']
   assert context['receiver_observation']['source_stream_epoch'] == epoch
-  assert context['receiver_process_revision'] == 1
+  assert context['receiver_process_revision'] == 3
 
 
 @pytest.mark.parametrize('part', ['transform', 'height', 'lanes', 'path', 'probability', 'std', 'offset', 'clip'])

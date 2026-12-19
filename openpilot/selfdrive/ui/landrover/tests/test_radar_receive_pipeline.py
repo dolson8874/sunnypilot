@@ -110,7 +110,10 @@ def test_uncertain_nominal_track_is_explicit_trial_not_a_confirmed_lead(scene):
   audit={}
   assert select_motion_target((target,),m,NOW,audit=audit,lifecycles=(life,))[0] is target
   assert audit['selection_status']=='trial' and audit['candidates'][0]['uncertainty']=='OVERLAPPING'
-  scene.widget._snapshot=(*snapshot((target,)),(life,))
+  original_snapshot=snapshot((target,))
+  scene.widget._snapshot=(*original_snapshot[:7],
+                         (life._replace(publication_counter_u8=original_snapshot[7][0].publication_counter_u8),),
+                         *original_snapshot[8:])
   scene.widget._motion=m
   scene.widget.draw(scene.rect,scene.renderer,scene.sm)
   record=bounded_record(scene.widget._journal_pending)
@@ -129,7 +132,7 @@ def test_reuse_or_unknown_lifecycle_cannot_create_uncertain_trial(changes):
 
 
 def test_ambiguous_and_adjacent_tracks_are_not_resolved_by_model_numbers():
-  a=Target(NOW,40.,0.,0.,slot=4);b=a._replace(slot=5,distance=41.,lateral=2.)
+  a=Target(NOW,40.,0.,0.,slot=4);b=a._replace(slot=5,distance=40.3,lateral=2.)
   m=replace(motion(),curvature_error=.005)
   audit={}
   assert select_motion_target((a,b),m,NOW,audit=audit,lifecycles=(lifecycle(),lifecycle(slot=5)))[0] is None
