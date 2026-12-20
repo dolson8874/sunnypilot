@@ -2337,3 +2337,9 @@ msgstr "차량 > FPGA (오프로드)"
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Erase"
 msgstr "지우기 (Erase)"
+
+msgid "CCM marker comparison (test)"
+msgstr "CCM 마커 시험"
+
+msgid "White upward triangle: H+ or H- rotation of the same radar candidate. Cyan marker and numbers stay unchanged. Experimental angle; correct sign is unknown."
+msgstr "하양 위쪽 마커: 동일 레이더 후보에 H+ / H- 회전 적용. 기존 마커와 값 유지. 시험 각도이며 올바른 방향은 미확정입니다."

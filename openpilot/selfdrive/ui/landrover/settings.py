@@ -6,6 +6,7 @@ from opendbc.car.landrover.values import CAR
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.landrover.features import FEATURES
+from openpilot.selfdrive.ui.landrover.ccm_comparison import display_mode
 from openpilot.selfdrive.ui.landrover.steering import selected_platform
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                         lane_preference_label, save_lane_preference)
@@ -81,6 +82,15 @@ class LandRoverLayout(Widget):
       )
       self._distance_comparison_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self._bindings.append(("DefenderDistanceComparison", self._distance_comparison_toggle))
+      self._ccm_comparison_mode = multiple_button_item(
+        lambda: tr("CCM marker comparison (test)"),
+        lambda: tr("White upward triangle: H+ or H- rotation of the same radar candidate. Cyan marker and numbers stay unchanged. Experimental angle; correct sign is unknown."),
+        buttons=[lambda: tr("Off"), lambda: "H+", lambda: "H-"],
+        selected_index=display_mode(self._params.get("DefenderCcmComparison")),
+        callback=lambda index: self._params.put("DefenderCcmComparison", display_mode(index), block=True), inline=True,
+      )
+      self._ccm_comparison_mode.action_item.set_enabled(self._lead_markers_toggle.action_item.get_state)
+      self._ccm_comparison_mode.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self._surrounding_markers_toggle = toggle_item(
         lambda: tr("Surrounding radar slot numbers"),
         description=lambda: tr("Show only orange slot numbers for up to four other radar candidates."),
@@ -101,7 +111,8 @@ class LandRoverLayout(Widget):
       self._bindings.extend([("DefenderLeadMarkers", self._lead_markers_toggle),
                              ("DefenderSurroundingRadarMarkers", self._surrounding_markers_toggle),
                              ("DefenderAllRadarSlots", self._all_radar_slots_toggle)])
-      self.items.extend([self._lead_markers_toggle, self._distance_comparison_toggle, self._surrounding_markers_toggle, self._all_radar_slots_toggle])
+      self.items.extend([self._lead_markers_toggle, self._distance_comparison_toggle, self._ccm_comparison_mode,
+                         self._surrounding_markers_toggle, self._all_radar_slots_toggle])
       for row in (self._lead_markers_toggle, self._surrounding_markers_toggle):
         row.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
     if FEATURES.gear:
@@ -208,6 +219,8 @@ class LandRoverLayout(Widget):
     for key, item in self._bindings:
       value = self._params.get_bool(key)
       item.action_item.set_state(bool(value))
+    if FEATURES.radar:
+      self._ccm_comparison_mode.action_item.set_selected_button(display_mode(self._params.get("DefenderCcmComparison")))
     if FEATURES.recording:
       self._screen_recording_mode.action_item.set_selected_button(self._recording_modes.index(ui_state.ui_recording_mode))
     if self._fpga_card is not None:

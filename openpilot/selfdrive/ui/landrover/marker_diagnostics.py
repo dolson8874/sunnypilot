@@ -67,7 +67,7 @@ class RenderDiagnostics:
     self.failures = 0
 
   def record(self, now_ns, model_ns, model_event_ns, decision_ns, metric, merged, publication, items,
-             *, gate=None, all_slots=False, slots=(), surrounding_enabled=False):
+             *, gate=None, all_slots=False, slots=(), surrounding_enabled=False, extra_signature=None):
     self.draw_sequence += 1
     items = tuple(items)
     if len(items) > 41 or len(slots) > 40:
@@ -81,7 +81,7 @@ class RenderDiagnostics:
                  tuple((item.connector.drawn, item.connector.reason) for item in items),
                  tuple((bool(edge := (item.projection or {}).get('edge_proxy')),
                         edge.get('connector_drawn') if edge else None,
-                        edge.get('connector_reason') if edge else None) for item in items))
+                        edge.get('connector_reason') if edge else None) for item in items), extra_signature)
     if signature != self.signature:
       self.sequence += 1
       if len(self.history) == RENDER_HISTORY:

@@ -26,6 +26,7 @@ from openpilot.selfdrive.ui.landrover.marker_projection import GROUND_PROJECTION
 from openpilot.selfdrive.ui.landrover.distance_comparison import comparison_record, experiment_metadata
 from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_SELECTION_REVISION
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import LEAD_SOURCE_REVISION
+from opendbc.car.landrover.radar_ccm_comparison import profile_metadata as ccm_profile_metadata
 
 
 DIRECTORY = Path('/data/media/0/ui_marker_logs')
@@ -73,6 +74,9 @@ def source_metadata():
   name = DBC[CAR.LANDROVER_DEFENDER_2023][Bus.radar]
   dbc = Path(DBC_PATH) / f'{name}.dbc'
   files = ('openpilot/selfdrive/ui/landrover/lead_distance.py',
+           'opendbc_repo/opendbc/car/landrover/radar_ccm_comparison.py',
+           'opendbc_repo/opendbc/car/landrover/radar_dbc.py',
+           'openpilot/selfdrive/ui/landrover/ccm_comparison.py',
            'openpilot/selfdrive/ui/onroad/defender_lead_markers.py',
            'openpilot/selfdrive/ui/onroad/augmented_road_view.py',
            'openpilot/selfdrive/ui/onroad/defender_radar.py',
@@ -118,6 +122,8 @@ def source_metadata():
 def bounded_record(pending, *, after_sequence=0, after_draw=0):
   """Serialize already computed outcomes; never rerun selection or decode CAN."""
   instance, snapshot, context, selection, lifecycles = pending
+  ccm = context.get('ccm_primary_comparison')
+  context = {k: v for k, v in context.items() if k != 'ccm_primary_comparison'}
   # Reserve 4 KiB for ranked-candidate evidence. Latest draw provenance has
   # priority; omitted transition rows remain explicitly counted.
   ranked = (context.get('receiver_observation') or {}).get('accepted_candidate') or {}
@@ -161,6 +167,7 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
   record['selection_decision_matches_draw'] = bool(latest and latest['gate'] is None and decision and
     latest['decision_ns'] == decision.get('decision_ns') and latest['model_ns'] == decision.get('model_ns'))
   record['distance_candidate_comparison'] = comparison_record(rendered, selection, lifecycles, context)
+  record['ccm_primary_comparison'] = ccm
   return record
 
 
@@ -306,6 +313,7 @@ class MarkerJournal:
                                 'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': LEAD_SOURCE_REVISION,
                                 'projection_readout_revision': PROJECTION_READOUT_REVISION,
                                 'distance_candidate_experiment': experiment_metadata(),
+                                'ccm_primary_experiment': ccm_profile_metadata(),
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,
                                 'unknown_value': None, 'route_association': 'CurrentRoute observation; cross-check rlog times',
                                 'generation_semantics': 'host observations, not physical vehicle identity',

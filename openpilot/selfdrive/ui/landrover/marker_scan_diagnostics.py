@@ -2,6 +2,7 @@
 from collections import deque
 
 from opendbc.car.landrover.radar_interface import RadarScanDecoder
+from opendbc.car.landrover.radar_dbc import RADAR_BUS
 
 REVISION = 1
 HISTORY_LIMIT = 4
@@ -21,6 +22,27 @@ class MarkerScanDecoder(RadarScanDecoder):
       address: (self.layout.messages[address].name, slot, member)
       for slot, members in enumerate(self.layout.slots) for member, address in enumerate(members)
     }
+    self.alignment_times = {}
+
+  def update(self, can_packets):
+    # Passive Event timestamps only. Native decoder still owns all acceptance.
+    start = self.current.start_ns if self.current is not None else None
+    watermark = self.last_ns
+    for stamp, frames in can_packets:
+      if stamp < watermark:
+        continue
+      watermark = stamp
+      for address, data, source in frames:
+        message = self.layout.messages.get(address)
+        if source != RADAR_BUS or message is None or len(data) != message.size:
+          continue
+        if address == self.layout.scan_header:
+          start = stamp
+        elif start is not None and address in self.layout.alignment_headers:
+          self.alignment_times.setdefault((start, address), stamp)
+        while len(self.alignment_times) > 8:
+          self.alignment_times.pop(next(iter(self.alignment_times)))
+    super().update(can_packets)
 
   def _result(self, scan, state, reason, observed_ns, slot=None, *, closed_ns=None, time_kind):
     super()._result(scan, state, reason, observed_ns, slot, closed_ns=closed_ns, time_kind=time_kind)

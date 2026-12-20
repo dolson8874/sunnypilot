@@ -179,6 +179,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       'draw_model_time_basis': 'timestampEof' if sm['modelV2'].timestampEof else 'Event.logMonoTime fallback',
     } if sm.valid.get('modelV2', False) else None)
     self._lead_markers.started_frame = ui_state.started_frame
+    self._lead_markers.ccm_comparison_mode = getattr(ui_state, 'defender_ccm_comparison', 0)
     self._lead_markers.distance_comparison = bool(getattr(ui_state, 'defender_distance_comparison', False))
     self._lead_markers._start()  # Record suppression too, independently of screen recording.
     calibration = sm["extrinsicsCalibration"]

@@ -17,6 +17,7 @@ from openpilot.selfdrive.ui.landrover.marker_stability import DisplayMemory, Emp
 from openpilot.selfdrive.ui.landrover.lead_distance import LEAD_SOURCE_REVISION, LeadObservation, read_lead_one
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
 from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_text
+from openpilot.selfdrive.ui.landrover.ccm_comparison import primary_comparison
 from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_AGE_NS, MOTION_SELECTION_REVISION, Motion, StationaryTrack, select_motion_target
 from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, target_is_current
 from openpilot.system.ui.lib.application import FontWeight, font_fallback, gui_app
@@ -92,6 +93,8 @@ class DefenderLeadMarkers:
     self._journal_submitted_draw = 0
     self._journal_at_ns = 0
     self.distance_comparison = False
+    self.ccm_comparison_mode = 0
+    self._ccm_comparison = primary_comparison(None, None, 0)
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN'}
     self._readout_backgrounds = ()
     self._readout_cells = ()
@@ -309,9 +312,13 @@ class DefenderLeadMarkers:
                      *, gate=None, all_slots=False, surrounding_enabled=False):
     try:
       slots = snapshot[6] if all_slots and snapshot is not None and len(snapshot) > 6 else ()
+      ccm = self._ccm_comparison
+      ccm_state = ((ccm['display_mode'], ccm['reason'], ccm['display']['drawn'], ccm['display']['reason'])
+                   if ccm['display_mode'] != 'off' else ('off',))
       self._render_diagnostics.record(now_ns, model_ns, model_event_ns, self._marker_decision_ns, metric, merged,
                                       snapshot[3] if snapshot is not None else None, items,
-                                      gate=gate, all_slots=all_slots, slots=slots, surrounding_enabled=surrounding_enabled)
+                                      gate=gate, all_slots=all_slots, slots=slots, surrounding_enabled=surrounding_enabled,
+                                      extra_signature=ccm_state)
       self._render_pending = (self._render_diagnostics.instance, self._render_diagnostics.snapshot())
       lifecycle_rows = []
       source_epochs = []
@@ -330,6 +337,7 @@ class DefenderLeadMarkers:
                  'receiver_process_revision': 5,
                  'source_stream_epochs': tuple(source_epochs),
                  'distance_comparison_enabled': self.distance_comparison,
+                 'ccm_primary_comparison': self._ccm_comparison,
                  'general_slot_evaluation': self._general_preview,
                  'display_stability_revision': DISPLAY_STABILITY_REVISION,
                  'projection_readout_revision': PROJECTION_READOUT_REVISION,
@@ -387,6 +395,8 @@ class DefenderLeadMarkers:
       self._journal_pending = None
 
   def suppress(self, reason):
+    self._ccm_comparison = primary_comparison(None, None, 0, self.ccm_comparison_mode)
+    self._ccm_comparison['display']['reason'] = reason
     self._display_memory.clear()
     self._emphasis.clear(reason)
     self._alternative_emphasis.clear(reason)
@@ -407,6 +417,7 @@ class DefenderLeadMarkers:
   def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True, bottom_debug=False, right_debug=False, alert_height=0, all_slots=False):
     cpu_start, wall_start = time.thread_time_ns(), time.perf_counter_ns()
     self._start()
+    self._ccm_comparison = primary_comparison(None, None, 0, self.ccm_comparison_mode)
     self._display_layout = {'bottom_debug': bool(bottom_debug), 'right_debug': bool(right_debug),
                             'alert_height_px': alert_height, 'surrounding_enabled': bool(show_surrounding or all_slots)}
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN' if self.distance_comparison else 'OPTION_OFF'}
@@ -561,6 +572,15 @@ class DefenderLeadMarkers:
                                    'NO_TARGET' if vision is None and radar is None else 'NO_READOUT_SPACE')
     readout_bounds = readout_layout['bounds'] if readout_layout is not None else None
     reserved_readouts = [readout_bounds] if readout_bounds is not None else []
+    self._ccm_comparison = primary_comparison(radar, self._marker_origin, now_ns, self.ccm_comparison_mode)
+    self._ccm_comparison['draw_ns'] = now_ns
+    self._ccm_comparison['model_ns'] = model_time
+    self._ccm_comparison['model_event_ns'] = model_event_ns
+    self._ccm_comparison['raw_projection'] = dict(projections[1])
+    if radar is not None:
+      self._ccm_comparison['raw_triangle'] = triangles.get('radar', Element())._asdict()
+    self._draw_ccm_comparison(radar, now_ns, rect, renderer, projection_gate,
+                              occupied, reserved_readouts, bottom_debug, right_debug, alert_height)
     if self.distance_comparison:
       self._candidate_display['reason'] = ('NO_RADAR_CANDIDATE' if radar is None else
                                             self._readout_layout_reason if readout_bounds is None else 'NOT_DRAWN')
@@ -750,6 +770,78 @@ class DefenderLeadMarkers:
     left = min(x, x + top_offset - width / 2)
     right = max(x, x + top_offset + width / 2)
     return rl.Rectangle(left, y - height, right - left, height)
+
+  def _draw_ccm_comparison(self, target, now_ns, rect, renderer, gate, occupied, readouts,
+                            bottom_debug, right_debug, alert_height):
+    comparison = self._ccm_comparison
+    display = comparison['display']
+    if comparison['display_mode'] == 'off':
+      return
+    display['reason'] = gate or comparison['reason'] or 'NOT_DRAWN'
+    if gate or comparison['reason'] or target is None:
+      return
+    trial = comparison['h_plus' if comparison['display_mode'] == 'H+' else 'h_minus']
+    projection = {}
+    display['projection'] = projection
+    if trial['trial_forward_m'] <= 0:
+      display['reason'] = 'NONPOSITIVE_TRIAL_FORWARD'
+      return
+    # Same cache/model/calibration/viewport as the raw primary, translation once.
+    point = renderer.project_defender_lead(trial['trial_forward_m']+RADAR_TO_CAMERA, trial['trial_left_m'], audit=projection)
+    projected = point if point is not None else projection.get('unclipped_anchor')
+    if projected is None:
+      display['reason'] = projection.get('reason') or 'PROJECTION_UNAVAILABLE'
+      return
+    projection['anchor'] = tuple(projected)
+    width, height = LEAD_MARKER_SIZE
+    raw_bounds = (comparison.get('raw_triangle') or {}).get('bounds')
+    reserved = [r for r in occupied if (r.x, r.y, r.width, r.height) != raw_bounds]
+    reserved += readouts+self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
+    display['paired_body_overlap_allowed'] = True  # The same subject is intentionally drawn twice.
+    edge = None
+    bounds = rl.Rectangle(point[0]-width/2, point[1], width, height) if point is not None else None
+    inside = (bounds is not None and rect.x+2 <= bounds.x and bounds.x+width <= rect.x+rect.width-2
+              and rect.y+2 <= bounds.y and bounds.y+height <= rect.y+rect.height-2)
+    if not inside:
+      # Reuse the original proxy's available rectangle, with the UP tip at its
+      # top. Do not rotate or shift the original geometry to manufacture space.
+      if projection.get('reason') in (None, 'OUTSIDE_VIEW', 'OUTSIDE_PROJECTION_CLIP'):
+        edge = bottom_proxy(projected, getattr(self, '_edge_rect', rect), LEAD_MARKER_SIZE,
+                            [*getattr(self, '_edge_reserved', ()), *reserved])
+      if edge is None:
+        display['reason'] = projection.get('reason') or 'OUTSIDE_VIEW'
+        return
+      px, py = edge['display_anchor']
+      point = (px, py-height)
+      edge.update(display_anchor=point, orientation='up')
+      projection['edge_proxy'] = edge
+      bounds = rl.Rectangle(point[0]-width/2, point[1], width, height)
+    if any(rl.check_collision_recs(bounds, r) for r in reserved):
+      display['reason'] = 'TRIAL_LAYOUT_OVERLAP'
+      return
+    self._draw_up_marker(point)
+    display.update(drawn=True, reason=None, anchor=tuple(point), bounds=(bounds.x, bounds.y, bounds.width, bounds.height))
+    projection.update(reason=None, display_anchor=tuple(point))
+    occupied.append(bounds)
+    if edge is not None:
+      x, y = edge['boundary_anchor']
+      request = LabelConnection(target.slot, tuple(point), (x-1., y, 2., 2.), rl.WHITE, display['bounds'])
+      connector = self._draw_connections((request,), reserved)[target.slot]
+      edge.update(connector_drawn=connector.drawn, connector_reason=connector.reason,
+                  connector_start=connector.start, connector_end=connector.end)
+
+  @staticmethod
+  def _draw_up_marker(point):
+    x, y = point
+    width, height = LEAD_MARKER_SIZE
+    # Same winding as DOWN, reflected and reversed. Tip is the true anchor.
+    rl.draw_triangle_fan([rl.Vector2(x+width/2, y+height), rl.Vector2(x, y),
+                          rl.Vector2(x-width/2, y+height)], 3, rl.BLACK)
+    inset = MARKER_OUTLINE/height
+    half = width/2*(1-inset)-MARKER_OUTLINE
+    rl.draw_triangle_fan([rl.Vector2(x+half, y+height-MARKER_OUTLINE),
+                          rl.Vector2(x, y+1.7*MARKER_OUTLINE),
+                          rl.Vector2(x-half, y+height-MARKER_OUTLINE)], 3, rl.WHITE)
 
   def _project(self, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE, *, audit=None, reserved=()):
     audit = audit if audit is not None else {}

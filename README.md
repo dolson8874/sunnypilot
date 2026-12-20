@@ -929,3 +929,27 @@ observation qualification/reset reasons and a comparison of at most two observed
 moving/creep seeds. These are diagnostic fields, not new candidate permission,
 physical target identities or changes to raw radar values. Existing worker,
 sampling, expiry and source-generation rules remain in force.
+
+### CCM primary marker comparison (C3 FlexRay WIP)
+
+In Vehicle → Land Rover, **CCM marker comparison (test)** defaults to **Off**.
+H+ / H- adds a white upward triangle for a horizontal-rotation experiment on
+exactly the current radar primary hypothesis. The existing cyan downward
+triangle and its numeric readout remain unchanged. These are two presentations
+of one hypothesis, not two detected vehicles or a confirmed OEM correction.
+
+The optional `ccm_primary_comparison` marker-JSON object records both rotation
+signs even when the extra triangle is off, provided a qualified primary and an
+applicable accepted-header profile are available. The frozen header-affine
+example is numerically supported over its recorded raw-code domain only;
+physical applicability, radar-internal compensation and the correct sign are
+unknown. Outside that domain, absent/stale input, invalid projection or warning
+priority hides the comparison with an explicit reason. No old point is retained.
+Pitch and velocity-vector corrections are unavailable. The existing yellow
+radar-minus-4.82 m display is a separate experiment.
+
+This uses the existing sampled JSON worker and does not enable screen recording,
+transmit diagnostic CAN, change candidate selection, alter `radarTracks` or
+`radarState.leadOne`, or affect vehicle control. After updating the application
+and its pinned submodules, remove `prebuilt` if present and restart for the new
+parameter registration. Hardware/physical correction validation is outstanding.
