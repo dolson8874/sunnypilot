@@ -10,6 +10,7 @@ from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.cereal import custom, log
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.events import ET
+from openpilot.sunnypilot.mads.landrover_diagnostics import DefenderMadsDiagnostics
 from openpilot.sunnypilot.selfdrive.car.landrover import defender_steering_ready
 
 ButtonType = structs.CarState.ButtonEvent.Type
@@ -113,6 +114,7 @@ class LandroverMadsPolicy:
       self.uem = bool(cp.alternativeExperience & ALTERNATIVE_EXPERIENCE.ENABLE_MADS) and not bool(cp.flags & LandroverFlags.RR2017_MADS_ACC_DISABLED)
     self.lkas_button_only = cp.brand == "landrover" and bool(cp.flags & LandroverFlags.CRUISE_HUD_BENCH)
     self.acc_off_seen = False
+    self.diagnostics = DefenderMadsDiagnostics(cloudlog) if self.acc_linked else None
 
   def handle_lkas_button(self, button, mads_enabled, events_sp) -> bool:
     if not (self.rr2017 and button.type == ButtonType.lkas and button.pressed):
@@ -165,6 +167,7 @@ class LandroverMadsPolicy:
     events_sp.remove(EventNameSP.lkasEnable)
     events_sp.remove(EventNameSP.silentLkasEnable)
     valid = cs.canValid and cs.cruiseState.available
+    previous_acc = self.previous_acc
     edge = self.uem and valid and self.previous_acc is False and cs.cruiseState.enabled and not cs.blockPcmEnable
     self.previous_acc = bool(cs.cruiseState.enabled) if valid else None
     disengage = bool(self.cp.alternativeExperience & ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE)
@@ -178,11 +181,12 @@ class LandroverMadsPolicy:
       ('no_entry', events.contains(ET.NO_ENTRY)), ('immediate_disable', events.contains(ET.IMMEDIATE_DISABLE)),
       ('user_disable', events.contains(ET.USER_DISABLE) or events_sp.contains(ET.USER_DISABLE)),
     ) if blocked), None)
+    self.diagnostics.observe(self, cs, mads_enabled, events, events_sp, sm, now_ns, previous_acc=previous_acc,
+                             edge=edge, button_request=button_request, braking=braking, pause=pause, blocked_reason=blocked_reason)
     if blocked_reason:
       self.clear_request(blocked_reason, now_ns, sm)
       if mads_enabled:
-        cloudlog.event('defender_mads_request', action='disable', reason=blocked_reason,
-                       now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
+        self.diagnostics.emit('disable', reason=blocked_reason, now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
         events_sp.add(EventNameSP.lkasDisable)
       return
     if pause and braking:
@@ -195,8 +199,8 @@ class LandroverMadsPolicy:
       self.pending_until_ns = now_ns + 250_000_000
       self.pending_started_ns = now_ns
       self.pending_from_acc = edge and not button_request
-      cloudlog.event('defender_mads_request', action='request', source='acc' if self.pending_from_acc else 'button',
-                     request_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
+      self.diagnostics.emit('request', source='acc' if self.pending_from_acc else 'button',
+                            request_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
     ready = defender_steering_ready(self.cp, sm, now_ns)
     if pause and mads_enabled and resume_request and ready:
       events_sp.add(EventNameSP.silentLkasEnable)
@@ -210,14 +214,13 @@ class LandroverMadsPolicy:
         events_sp.add(EventNameSP.lkasEnable)
     if mads_enabled and not ready:
       self.clear_request('permission_lost', now_ns, sm)
-      cloudlog.event('defender_mads_request', action='disable', reason='permission_lost',
-                     now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
+      self.diagnostics.emit('disable', reason='permission_lost', now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
       events_sp.add(EventNameSP.lkasDisable)
 
   def clear_request(self, reason, now_ns, sm):
     if self.pending_until_ns:
-      cloudlog.event('defender_mads_request', action='finish', reason=reason, request_ns=self.pending_started_ns,
-                     now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
+      self.diagnostics.emit('finish', reason=reason, request_ns=self.pending_started_ns,
+                            now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
     self.pending_until_ns = 0
     self.pending_started_ns = 0
     self.pending_from_acc = False
