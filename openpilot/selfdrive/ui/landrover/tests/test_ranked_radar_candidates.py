@@ -127,7 +127,7 @@ def receiver_scene(monkeypatch):
 def test_real_accepted_pair_has_distinct_membership_proofs_and_current_validity(monkeypatch):
   core = receiver_scene(monkeypatch)
   proof = core.qualification()
-  assert proof['revision'] == 3 and proof['qualification_basis'] == 'consecutive_accepted_candidate_membership'
+  assert proof['revision'] == 4 and proof['qualification_basis'] == 'consecutive_accepted_eligible_observations'
   assert proof['count'] == 2 and len(proof['alternatives']) == 1 and proof['alternatives'][0]['count'] == 2
   snap = (*core.snapshot(NOW), (*core.epoch, 0), proof)
   assert accepted_candidate(snap, core.motion, NOW, decision={}).slot == 4
@@ -210,6 +210,7 @@ def test_alternative_reuse_requires_new_normal_membership_not_old_slot_number(mo
   monkeypatch.setattr(marker_receiver.time, 'monotonic_ns', lambda: at[0])
   saw_vacant = False
   new_count = []
+  observation_counts = []
   for i in range(7, 18):
     at[0] = NOW + (i - 6) * PERIOD
     core.set_motion(Motion(time_ns=at[0], car_ns=at[0], sensor_ns=at[0], checked_ns=at[0], speed=20.0, curvature_error=0.005, reason=None))
@@ -219,9 +220,14 @@ def test_alternative_reuse_requires_new_normal_membership_not_old_slot_number(mo
     if i == 9:
       assert not proof['alternatives']
       saw_vacant = True
+    if saw_vacant and 5 in core.observation_qualifiers:
+      observation_counts.append(core.observation_qualifiers[5].count)
     if i > 9 and proof['alternatives']:
       new_count.append(proof['alternatives'][0]['count'])
-  assert saw_vacant and new_count and new_count[0] == 1 and new_count[-1] == 2
+  # Fresh generation starts with one normal eligible observation; selection
+  # may only publish it later, after a second such scan already arrived.
+  assert saw_vacant and observation_counts[0] == 1 and observation_counts[-1] == 2
+  assert new_count and new_count[0] == new_count[-1] == 2
 
 
 @pytest.mark.parametrize(

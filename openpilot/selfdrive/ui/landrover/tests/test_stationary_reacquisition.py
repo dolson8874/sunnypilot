@@ -108,7 +108,11 @@ def test_real_travel_discards_ego_reference_and_repeated_pose_does_not_accumulat
   for i in range(2, 8):
     m = advance(sm, est, NOW+i*100_000_000, speed=.9)
   assert m.stopped_approach is None
-  assert advance(sm, est, NOW+800_000_000).stopped_approach is None
+  # A quiet stop after distinct NEW creep measurements may establish another
+  # reference. It must not resurrect the original NOW moving observation.
+  reference = advance(sm, est, NOW+800_000_000).stopped_approach
+  assert reference is not None and reference.moving_ns == NOW+700_000_000
+  assert reference.travelled_m == 0.
 
 
 def test_fused_pose_heading_wrap_is_left_positive_with_pose_uncertainty_preserved():

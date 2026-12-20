@@ -552,6 +552,8 @@ class GuiApplication(GuiApplicationExt):
                             alpha_premultiply: bool = False, keep_aspect_ratio: bool = True, flip_x: bool = False) -> rl.Image:
     """Load and resize an image, storing it for later automatic unloading."""
     image = rl.load_image(image_path)
+    if image.width <= 0 or image.height <= 0:
+      raise RuntimeError(f"Unable to load UI image {image_path!r}: {image.width}x{image.height}; check asset/LFS content")
 
     if alpha_premultiply:
       rl.image_alpha_premultiply(image)

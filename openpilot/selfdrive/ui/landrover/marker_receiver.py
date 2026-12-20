@@ -36,7 +36,7 @@ from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS
 from openpilot.selfdrive.ui.landrover.radar_motion import Motion, MotionEstimator, StationaryTrack, CorridorHistory, select_motion_target
 from openpilot.selfdrive.ui.landrover.candidate_ranking import CandidateRanker
 from openpilot.selfdrive.ui.landrover.marker_pending import PendingDisplay, reject_pending_selection, REASON as PENDING_REASON
-from openpilot.selfdrive.ui.landrover.marker_stability import EmphasisTracker
+from openpilot.selfdrive.ui.landrover.marker_stability import EmphasisTracker, observation_key
 from openpilot.selfdrive.ui.landrover.marker_scan_diagnostics import AcceptanceRecovery
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.radar_dbc import RADAR_BUS
@@ -46,7 +46,7 @@ PUBLISH_NS = 50_000_000
 MOTION_POLL_S = 0.02
 MAX_PACKET = 128 << 10
 MAX_DRAIN = 16
-IPC_VERSION = 8  # Ranked candidate membership evidence; mixed policies fail closed.
+IPC_VERSION = 9  # Eligible-observation evidence; mixed policies fail closed.
 
 
 def consume_can(decoder, msg, stopped=lambda: False, after_step=None):
@@ -140,6 +140,8 @@ class OrderedReceiver:
     self.motion = Motion()
     self.qualifier = EmphasisTracker()
     self.candidate_qualifiers = {}
+    self.observation_qualifiers = {}
+    self.observation_breaks = {}  # At most one diagnostic per physical slot.
     self.ranker = CandidateRanker()
     self.stationary = StationaryTrack()
     self.corridor_history = CorridorHistory()
@@ -151,10 +153,13 @@ class OrderedReceiver:
   def set_motion(self, motion):
     self.motion = motion
     if motion.reason not in (None, 'STOPPED_WITHOUT_RECENT_HEADING'):
+      for slot in self.observation_qualifiers:
+        self.observation_breaks[slot] = (motion.checked_ns or motion.time_ns, motion.reason, self.observation_qualifiers[slot].key)
       self.qualifier.clear(motion.reason)
       for tracker in self.candidate_qualifiers.values():
         tracker.clear(motion.reason)
       self.candidate_qualifiers.clear()
+      self.observation_qualifiers.clear()
       self.ranker.clear()
       self.stationary.clear(motion.reason)
       self.corridor_history.clear()
@@ -172,6 +177,16 @@ class OrderedReceiver:
       stationary=self.stationary, lifecycles=snapshot[7], receipts=snapshot[1], continuity=snapshot[8].get('continuity', ()),
       history=self.corridor_history, publication=self.decoder.publication, ranker=self.ranker)
     candidate = reject_pending_selection(candidate, snapshot, decision, stationary=self.stationary)
+    # Receive-state conflicts retire the observation immediately. A geometric
+    # motion veto hides selection, not the evidence from normal accepted scans;
+    # only the next actual scan can continue or break eligible membership.
+    retained = {t.slot: self.observation_qualifiers[t.slot] for t in snapshot[0]
+      if t.slot in self.observation_qualifiers and snapshot[2][t.slot] == ('occupied', None)
+      and observation_key(snapshot, t) == self.observation_qualifiers[t.slot].key}
+    for slot in self.observation_qualifiers.keys() - retained.keys():
+      self.observation_breaks[slot] = (now_ns, snapshot[2][slot][1] or 'CURRENT_OBSERVATION_STATE_CHANGED',
+                                       self.observation_qualifiers[slot].key)
+    self.observation_qualifiers = retained
     expected = self.selection_decision.get('selected_slot')
     current_slots = (decision.get('candidate_ranking') or {}).get('slots') or ((candidate.slot,) if candidate is not None else ())
     accepted_slots = (self.selection_decision.get('candidate_ranking') or {}).get('slots') or ((expected,) if expected is not None else ())
@@ -202,18 +217,35 @@ class OrderedReceiver:
     start = time.process_time_ns()
     snapshot = (*self.snapshot(now_ns), (*self.epoch, self.counts['stream_epoch']))
     decision = {}
+    audit = {}
     self.ranker.blocked_slots = frozenset(i for i, state in enumerate(snapshot[2]) if state == ('incomplete', PENDING_REASON))
     candidate, _ = select_motion_target(snapshot[0], self.motion, now_ns, decision=decision,
       stationary=self.stationary, lifecycles=snapshot[7], receipts=snapshot[1], continuity=snapshot[8].get('continuity', ()),
-      history=self.corridor_history, publication=publication, accept_history=True, ranker=self.ranker)
+      history=self.corridor_history, publication=publication, accept_history=True, ranker=self.ranker, audit=audit)
     candidate = reject_pending_selection(candidate, snapshot, decision, stationary=self.stationary)
     group_slots = (decision.get('candidate_ranking') or {}).get('slots') or ((candidate.slot,) if candidate is not None else ())
     if candidate is None:
       group_slots = ()  # A contradicted winner never promotes a farther pending alternative.
     group = tuple(t for slot in group_slots for t in snapshot[0] if t.slot == slot and snapshot[2][slot] == ('occupied', None))
-    self.candidate_qualifiers = {t.slot: (self.candidate_qualifiers.get(t.slot) or EmphasisTracker()) for t in group}
-    for target in group:
-      self.candidate_qualifiers[target.slot].update(target, snapshot, now_ns)
+    eligible = decision.get('eligible_observation_slots', ())
+    pool = tuple(t for t in snapshot[0] if t.slot in eligible and snapshot[2][t.slot] == ('occupied', None))
+    # Diagnose actual eligibility breaks without retaining their qualification.
+    # Ranking-only changes leave this pool intact; partial/reused observations
+    # still lose support immediately. No extra draw/publication counts accrue.
+    reasons = {row['slot']: row['reason'] if row['stable'] else 'UNSTABLE_OBSERVATION' for row in audit.get('candidates', ())}
+    for slot in self.observation_qualifiers.keys() - {t.slot for t in pool}:
+      self.observation_breaks[slot] = (now_ns, snapshot[2][slot][1] or reasons.get(slot) or 'NOT_ELIGIBLE_ON_ACCEPTED_SCAN',
+                                       self.observation_qualifiers[slot].key)
+    self.observation_qualifiers = {t.slot: (self.observation_qualifiers.get(t.slot) or EmphasisTracker()) for t in pool}
+    for target in pool:
+      tracker = self.observation_qualifiers[target.slot]
+      tracker.update(target, snapshot, now_ns)
+      prior = self.observation_breaks.get(target.slot)
+      tracker.report['eligibility_restart'] = ((prior[:2] if prior[2] == tracker.key else (now_ns, 'OBSERVATION_KEY_CHANGED'))
+                                                if tracker.count == 1 and prior is not None else None)
+    # Rank membership is distinct from valid scan evidence. Only the current
+    # selected group is published; an ordinary slot is never promoted by this.
+    self.candidate_qualifiers = {t.slot: self.observation_qualifiers[t.slot] for t in group if t.slot in self.observation_qualifiers}
     self.qualifier = self.candidate_qualifiers[candidate.slot] if candidate is not None and candidate.slot in self.candidate_qualifiers else EmphasisTracker()
     decision['display_candidate_slots'] = tuple(t.slot for t in group)
     self.selection_decision = {**decision, 'decision_ns': now_ns}
@@ -230,10 +262,11 @@ class OrderedReceiver:
     # Only the current accepted publication owns selection. Current motion may
     # veto it, never qualify another candidate or restore cleared scan evidence.
     fields = ('key', 'publication', 'count', 'first_eligible_ns', 'first_eligible_closed_ns',
-              'first_emphasized_ns', 'confirmation_delay_ns', 'candidate_slot', 'reason')
+              'first_emphasized_ns', 'confirmation_delay_ns', 'candidate_slot', 'reason',
+              'observation_event', 'eligibility_restart')
     def proof(tracker):
-      return {'revision': 3, 'source': 'normal_accepted_ranked_candidates',
-              'qualification_basis': 'consecutive_accepted_candidate_membership',
+      return {'revision': 4, 'source': 'normal_accepted_eligible_observations',
+              'qualification_basis': 'consecutive_accepted_eligible_observations',
               **{key: tracker.report.get(key) for key in fields}}
     primary = self.selection_decision.get('selected_slot')
     return {**proof(self.qualifier), 'selection_revision': 2,
@@ -256,6 +289,8 @@ class OrderedReceiver:
         self.counts['backlog_resets'] += 1
         self.qualifier.clear('SOURCE_EPOCH_CHANGED')
         self.candidate_qualifiers.clear()
+        self.observation_qualifiers.clear()
+        self.observation_breaks.clear()
         self.ranker.clear()
         self.stationary.clear('SOURCE_EPOCH_CHANGED')
         self.corridor_history.clear()

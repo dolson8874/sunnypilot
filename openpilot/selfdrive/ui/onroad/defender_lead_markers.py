@@ -25,6 +25,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.landrover.radar_dbc import RADAR_BUS, RADAR_SLOT_COUNT
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 from openpilot.selfdrive.ui.landrover.marker_cache import ProjectionCache
+from openpilot.selfdrive.ui.landrover.marker_edge_layout import bottom_proxy
 from openpilot.selfdrive.ui.landrover.marker_process import MarkerProcess
 from openpilot.selfdrive.ui.landrover.marker_receiver import CAN_FRAMES_PER_STEP as CAN_FRAMES_PER_STEP, consume_can
 
@@ -439,6 +440,12 @@ class DefenderLeadMarkers:
       self._last_targets = None
       self._last_receiver_epoch = epoch
     renderer = self._projection_cache.bind(renderer)
+    bottom_guard = max(alert_height, 61. if bottom_debug else 0.)
+    self._edge_rect = rl.Rectangle(rect.x, rect.y, rect.width, max(0., rect.height-bottom_guard))
+    self._edge_reserved = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
+    numeric = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug, alert_height=alert_height)
+    if numeric is not None:
+      self._edge_reserved.append(numeric)
     model = sm['modelV2']
     model_event_ns = sm.logMonoTime['modelV2']
     model_time = model.timestampEof or model_event_ns
@@ -563,7 +570,7 @@ class DefenderLeadMarkers:
     secondary_label = Element(reason='NO_ALTERNATIVE_MARKER')
     secondary_point = None
     if secondary is not None and projection_gate is None:
-      secondary_point = self._project(secondary, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=secondary_projection)
+      secondary_point = self._project(secondary, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=secondary_projection, reserved=occupied+reserved_readouts)
       if secondary_point is not None:
         protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
         geometry = self._general_marker_geometry(secondary_point, rect, occupied+reserved_readouts+protected, secondary)
@@ -705,9 +712,22 @@ class DefenderLeadMarkers:
                           dict(secondary_projection)))
       for target, element in surrounding:
         items.append(Item('surrounding', target, source_for(target, self._surrounding_origin),
-                          general_triangles.get(target.slot, Element(reason='NOT_ATTEMPTED')), element, Element(reason='NOT_APPLICABLE'), element.anchor,
+                          general_triangles.get(target.slot, Element(reason='NOT_ATTEMPTED')), element, Element(reason='NOT_APPLICABLE'), (slot_projections.get(target.slot) or {}).get('anchor', element.anchor),
                           line_results.get(target.slot, Connector(reason='ADJACENT' if element.drawn else 'NO_LABEL')),
                           slot_projections.get(target.slot)))
+      # Draw proxy-to-boundary lines after all actual text/marker placements are
+      # known. Label connectors and these edge connectors have separate audits.
+      edge_obstacles = occupied+reserved_readouts+self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
+      for item in items:
+        edge = (item.projection or {}).get('edge_proxy')
+        if edge is None or not item.triangle.drawn or item.target is None:
+          continue
+        x, y = edge['boundary_anchor']
+        color = RADAR_COLOR if item.role == 'radar' else SURROUNDING_COLOR
+        request = LabelConnection(item.target.slot, item.triangle.anchor, (x-1., y, 2., 2.), color, item.triangle.bounds)
+        connector = self._draw_connections((request,), edge_obstacles)[item.target.slot]
+        edge.update(connector_drawn=connector.drawn, connector_reason=connector.reason,
+                    connector_start=connector.start, connector_end=connector.end)
       self._record_render(now_ns, model_time, model_event_ns, metric,
                            paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.,
                            snapshot, items, all_slots=all_slots, surrounding_enabled=show_surrounding or all_slots)
@@ -731,25 +751,33 @@ class DefenderLeadMarkers:
     right = max(x, x + top_offset + width / 2)
     return rl.Rectangle(left, y - height, right - left, height)
 
-  @classmethod
-  def _project(cls, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE, *, audit=None):
-    if audit is not None:
-      audit['reason'] = 'NO_TARGET' if target is None else 'EXPIRED_OR_FUTURE'
+  def _project(self, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE, *, audit=None, reserved=()):
+    audit = audit if audit is not None else {}
+    audit['reason'] = 'NO_TARGET' if target is None else 'EXPIRED_OR_FUTURE'
     if not target_is_current(target, now_ns):
       return None
-    if audit is not None:
-      audit['reason'] = 'PROJECTION_UNAVAILABLE'
+    audit['reason'] = 'PROJECTION_UNAVAILABLE'
     point = renderer.project_defender_lead(target.distance + RADAR_TO_CAMERA, target.lateral, audit=audit)
-    if point is None:
+    projected = point if point is not None else audit.get('unclipped_anchor')
+    if projected is None:
       return None
-    bounds = cls._marker_bounds(point, size)
-    if audit is not None:
-      audit.update(reason='OUTSIDE_VIEW', anchor=tuple(point))
-    if (rect.x + 2. <= bounds.x and bounds.x + bounds.width <= rect.x + rect.width - 2.
-        and rect.y + 2. <= bounds.y and bounds.y + bounds.height <= rect.y + rect.height - 2.):
-      if audit is not None:
+    audit.update(anchor=tuple(projected))
+    if point is not None:
+      bounds = self._marker_bounds(point, size)
+      if (rect.x+2. <= bounds.x and bounds.x+bounds.width <= rect.x+rect.width-2.
+          and rect.y+2. <= bounds.y and bounds.y+bounds.height <= rect.y+rect.height-2.):
         audit['reason'] = None
-      return point
+        return point
+      audit['reason'] = 'OUTSIDE_VIEW'
+    # Only a positive-depth, calibrated ground projection may become a proxy.
+    # Keep the real projection in anchor; the triangle records display_anchor.
+    if target.slot is not None and audit.get('reason') in (None, 'OUTSIDE_VIEW', 'OUTSIDE_PROJECTION_CLIP'):
+      edge = bottom_proxy(projected, getattr(self, '_edge_rect', rect), size,
+                          [*getattr(self, '_edge_reserved', ()), *reserved])
+      if edge is not None:
+        audit.update(reason=None, edge_proxy=edge, display_anchor=edge['display_anchor'])
+        return edge['display_anchor']
+    audit['reason'] = audit.get('reason') or 'OUTSIDE_VIEW'
     return None
 
   def _draw_leads(self, rect, vision_point, radar_point, paired, *, audit=None, radar_size=LEAD_MARKER_SIZE):
@@ -913,7 +941,7 @@ class DefenderLeadMarkers:
     # slot's label must not make a later valid marker blink out of existence.
     for target in self._surrounding:
       projection = {'membership_reason': self._display_memory.reasons.get(target.slot, 'ALL_SLOT_MODE')}
-      point = self._project(target, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=projection)
+      point = self._project(target, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=projection, reserved=reserved)
       triangle = Element(reason=projection['reason'], anchor=projection.get('anchor'))
       if point is not None:
         geometry = self._general_marker_geometry(point, rect, reserved, target)
@@ -958,7 +986,8 @@ class DefenderLeadMarkers:
   def _stable_slot_label(self, target, *args, placement_audit=None, **kwargs):
     preferred = self._display_memory.preferred(self._display_snapshot, target)
     layout = {'observation_key': observation_key(self._display_snapshot, target), 'preferred': preferred}
-    result = self._draw_slot_label(target, *args, preferred_placement=preferred, placement_audit=layout, **kwargs)
+    result = self._draw_slot_label(target, *args, preferred_placement=preferred, placement_audit=layout,
+                                   edge_proxy=bool(placement_audit and placement_audit.get('edge_proxy')), **kwargs)
     if layout.get('used') is not None:
       self._display_memory.placed(self._display_snapshot, target, layout['used'])
     if placement_audit is not None:
@@ -966,8 +995,10 @@ class DefenderLeadMarkers:
     return result
 
   @classmethod
-  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False, trial_prefix=False, preferred_placement=None, placement_audit=None):
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False, trial_prefix=False, preferred_placement=None, placement_audit=None, edge_proxy=False):
     label = cls._slot_label(target)
+    if label and edge_proxy:
+      label += '*'
     if label and trial:
       label = '?'+label if trial_prefix else label+'?'
     if not label:
@@ -1168,8 +1199,8 @@ class DefenderLeadMarkers:
       if role == 'radar' and radar_label is not None and distance_value is not None:
         distance = f'{radar_label} {distance}'
       columns.append((role, distance, speed, color, (distance_reason, speed_reason)))
-    widths = [max(measure_text_cached(font, text, base_size).x for text in (column[1], column[2]) if text is not None)
-              for column in columns]
+    templates = {'trial': ('9999.9',), 'model': ('9999.9', '-999.9'), 'radar': ('?39 9999', '-999.9')}
+    widths = [max(measure_text_cached(font, text, base_size).x for text in templates[column[0]]) for column in columns]
     available = bounds.width-2*padding-gap*(len(columns)-1)
     factor = min(1., available/max(sum(widths), 1.))
     if factor < 40./READOUT_VALUE_SIZE or bounds.height <= 0:
@@ -1181,13 +1212,17 @@ class DefenderLeadMarkers:
         if text is None:
           continue
         measured = measure_text_cached(font, text, size)
+        if measured.x > widths[index]*factor:
+          text, measured = '-', measure_text_cached(font, '-', size)
+          reason = 'VALUE_EXCEEDS_FIXED_CELL'
+        else:
+          reason = reasons[row]
         top = bounds.y+bounds.height*(.25+row*.5)-measured.y/2
         cells.append((role, row, index, text, color, size,
-                      (left, top, measured.x, measured.y), reasons[row]))
+                      (left, top, measured.x, measured.y), reason))
       left += widths[index]*factor+gap
     cells.sort(key=lambda cell: (cell[1], cell[2]))
-    width = max(cell[6][0]+cell[6][2] for cell in cells)-bounds.x+padding
-    return {'bounds': rl.Rectangle(bounds.x, bounds.y, width, bounds.height), 'reason': None,
+    return {'bounds': rl.Rectangle(bounds.x, bounds.y, bounds.width, bounds.height), 'reason': None,
             'cells': tuple(cells), 'font': font, 'scale': scale}
 
   @classmethod
@@ -1204,11 +1239,9 @@ class DefenderLeadMarkers:
     padding = 14.*scale
     # Paint row backgrounds first, only under the actual strings. The trial's
     # empty speed cell has no background and no invented speed/placeholder.
-    for row in (0, 1):
-      row_cells = [c for c in cells if c[1] == row]
-      left = min(c[6][0] for c in row_cells)-padding
-      right = max(c[6][0]+c[6][2] for c in row_cells)+padding
-      background = rl.Rectangle(left, bounds.y+row*bounds.height/2, right-left, bounds.height/2)
+    for cell in cells:
+      row, box = cell[1], cell[6]
+      background = rl.Rectangle(box[0]-padding, bounds.y+row*bounds.height/2, box[2]+2*padding, bounds.height/2)
       rl.draw_rectangle_rounded(background, .24, 8, rl.Color(0, 0, 0, 174))
       if background_audit is not None:
         background_audit.append((row, (background.x, background.y, background.width, background.height)))

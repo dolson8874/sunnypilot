@@ -308,7 +308,9 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     if getattr(self, '_defender_surface_path', None) is not self._path.raw_points:
       self._defender_surface_path = self._path.raw_points
       self._defender_surface = GroundSurface(self._path.raw_points, [line.raw_points for line in self._lane_lines],
-                                             self._lane_line_probs, self._defender_lane_stds, self._camera_offset)
+                                             self._lane_line_probs, self._defender_lane_stds, self._camera_offset,
+                                             edges=[line.raw_points for line in getattr(self, '_road_edges', ())],
+                                             edge_stds=getattr(self, '_road_edge_stds', ()))
     return self._defender_surface.project(distance, lateral, self._path_offset_z, self._car_space_transform,
                                            self._clip_region, audit=audit)
 
@@ -316,7 +318,9 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     # Exact bounded model geometry and calibration, including in-place changes.
     # Freshness/viewport containment remain in the marker caller on every draw.
     surface = (self._path.raw_points.tobytes(), tuple(line.raw_points.tobytes() for line in self._lane_lines),
-               self._lane_line_probs.tobytes(), tuple(getattr(self, '_defender_lane_stds', ())), self._camera_offset)
+               self._lane_line_probs.tobytes(), tuple(getattr(self, '_defender_lane_stds', ())), self._camera_offset,
+               tuple(line.raw_points.tobytes() for line in getattr(self, '_road_edges', ())),
+               tuple(getattr(self, '_road_edge_stds', ())))
     if surface != getattr(self, '_defender_surface_geometry', None):
       self._defender_surface_path = None
       self._defender_surface_geometry = surface

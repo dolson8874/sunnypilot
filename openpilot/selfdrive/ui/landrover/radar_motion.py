@@ -11,10 +11,10 @@ import numpy as np
 from openpilot.common.transformations.orientation import rot_from_euler
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 from openpilot.selfdrive.ui.onroad.defender_radar import CONTINUITY_COLUMNS, MAX_RECEIVE_GAP_NS, target_is_current
-from openpilot.selfdrive.ui.landrover.stationary_geometry import StationaryApproach, StoppedApproach, usable_approach
+from openpilot.selfdrive.ui.landrover.stationary_geometry import StationaryApproach, StoppedApproach, usable_approach, seed_diagnostics
 
 
-MOTION_SELECTION_REVISION = 10
+MOTION_SELECTION_REVISION = 11
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
@@ -47,6 +47,7 @@ class Motion:
   left_blinker: bool | None = None
   right_blinker: bool | None = None
   stopped_approach: StationaryApproach | None = None
+  stationary_reference: dict | None = None
 
   def record(self):
     values = asdict(self)
@@ -54,6 +55,8 @@ class Motion:
       del values['stopped_approach']
     else:
       values['stopped_approach']['semantics'] = 'fresh observed stationary ego reference; provisional approach corridor, not a future lane or target identity'
+    if values['stationary_reference'] is None:
+      del values['stationary_reference']
     values['inputs'] = {}
     for service, event_ns, received_ns, valid in values.pop('input_times'):
       age = self.checked_ns-event_ns if event_ns else None
@@ -89,6 +92,8 @@ class MotionEstimator:
   def __init__(self):
     self.latest = Motion()
     self._moving = None
+    self._creeping = None
+    self._creep_count = 0
     self._stopped_approach = StoppedApproach()
 
   def update(self, sm, now_ns):
@@ -100,6 +105,8 @@ class MotionEstimator:
 
     def invalid(reason):
       self._moving = None
+      self._creeping = None
+      self._creep_count = 0
       self._stopped_approach.clear()
       self.latest = Motion(time_ns=now_ns, reason=reason, **metadata)
       return self.latest
@@ -147,11 +154,31 @@ class MotionEstimator:
     if stopped:
       if abs(yaw) > .02:
         return invalid('STOPPED_ROTATION_UNCERTAIN')
-    approach = self._stopped_approach.update(previous=previous, stopped=stopped, speed=speed, yaw_std=std,
+    # A slow approach can last longer than the two-second moving-heading bound.
+    # Seed only from distinct fresh sensor observations of actual forward creep,
+    # never repeated polls or an already-stopped startup. Keep the full low-speed
+    # curvature uncertainty; do not turn it into a confident future road path.
+    if not car.standstill and STOP_SPEED_EPSILON <= speed < 1.:
+      old = self._creeping
+      if old is None or sensor_ns > old.sensor_ns:
+        self._creep_count = (min(2, self._creep_count+1) if old is not None and 0 < sensor_ns-old.sensor_ns <= MOTION_AGE_NS else 1)
+        self._creeping = Motion(time_ns=event_ns, car_ns=car_ns, sensor_ns=sensor_ns, moving_ns=event_ns,
+          speed=speed, yaw=yaw, yaw_std=std, vehicle_yaw=vehicle_yaw,
+          curvature=yaw/speed, curvature_error=max(.0001, 2*std/speed, abs(yaw-vehicle_yaw)/speed),
+          source='observed_forward_creep', reason=None)
+    elif not stopped:
+      self._creeping, self._creep_count = None, 0
+    seed = (self._creeping if self._creep_count >= 2 and self._creeping is not None
+            and 0 <= event_ns-self._creeping.time_ns <= STOP_HOLD_NS
+            and (previous is None or self._creeping.time_ns > previous.time_ns) else previous)
+    approach = self._stopped_approach.update(previous=seed, stopped=stopped, speed=speed, yaw_std=std,
       device=device, calibration=cal, event_ns=event_ns, sensor_ns=sensor_ns,
       max_age_ns=MOTION_AGE_NS, heading_hold_ns=STOP_HOLD_NS, position_budget_m=BASE_POSITION_UNCERTAINTY_M,
       quiet_speed=STOP_SPEED_EPSILON, yaw=yaw)
     metadata['stopped_approach'] = approach
+    metadata['stationary_reference'] = {**self._stopped_approach.report,
+      'seed_source': seed.source if seed is not None else None, 'creep_observations': min(self._creep_count, 2),
+      'seed_comparison': seed_diagnostics(previous, self._creeping, self._creep_count, seed, approach, event_ns, STOP_HOLD_NS)} if stopped else None
     if stopped:
       if previous is None or not 0 <= event_ns-previous.moving_ns <= STOP_HOLD_NS:
         self.latest = Motion(time_ns=event_ns, car_ns=car_ns, sensor_ns=sensor_ns,
@@ -394,6 +421,8 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
                          'host_distance_cut_applied': False,
                          'uncertainty_motion_age_s': motion_age, 'effective_curvature_error': curvature_error,
                          'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
+    data['eligible_observation_slots'] = tuple(r['slot'] for r in rows if r['stable'] and r['reason'] in (
+      'ELIGIBLE', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'TRIAL_STATIONARY_APPROACH', 'STATIONARY_CONTINUITY'))
     if ranking is not None:
       data.update(candidate_ranking=ranking, legacy_selected_slot=legacy_slot, legacy_selection_reason=legacy_reason)
     data['boundary_policy'] = {'revision': 1, 'maximum_extra_residual_m': BASE_POSITION_UNCERTAINTY_M,

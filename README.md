@@ -837,13 +837,17 @@ M2/M3 receipt. Motion polling runs independently of bounded CAN processing.
 The display has no host minimum/maximum range or speed-based distance horizon.
 Occupied finite observations, vacancy, member age, reinitialization and observed
 slot continuity remain distinct. Geometry still requires a valid calibration and
-observed ground support at the target position; off-screen and warning-priority
-hiding remains. Road-path drawing limits are independent of marker projection.
+observed ground support at the target position. A valid radar projection below
+the viewport can use a bottom-edge proxy: its slot label gains `*` and a connector
+points toward the lower visible boundary when unblocked. The original projected
+point and the drawn proxy are recorded separately; this is not a vehicle-position
+or range correction. Invalid calibration, left/right/top outside points, unavailable
+placement and warning-priority suppression remain hidden. Road-path drawing limits are independent of marker projection.
 
 A radar slot number followed by **?** is a trial candidate: its nominal motion
 corridor fits a continuous observation, but uncertainty overlaps the corridor
 boundary. It is not a confirmed vehicle or OEM ACC target. Ambiguous candidates
-remain unselected, while supported general slots may still be drawn. No model
+can be displayed as two trial candidates, while supported general slots remain independent. No model
 lead-distance matching selects radar candidates; radarTracks, radarState.leadOne
 and vehicle control remain unchanged. The known 03D slot-15 distance-jump and
 6.9 m counterexample remains unresolved.
@@ -859,12 +863,11 @@ inputs. They neither add a validity gate nor retrospectively reject an earlier
 observation because of a later jump. Distance offsets remain separate trials.
 
 Turn indicators, including both indicators together, are recorded as display
-metadata and do not by themselves suppress radar candidates. Motion revision 4
+metadata and do not by themselves suppress radar candidates. Motion revision 11
 continues to use the measured speed and IMU motion with the same uncertainty,
-slot continuity, freshness and projection guards. Ambiguous candidates remain
-unselected; general slots and the processed green lead remain independent.
+slot continuity, freshness and projection guards. Trial selection and emphasis remain separate from general slots and the processed green lead.
 This is a read-only marker policy and does not change MADS, LKAS or Panda rules.
-Restart the UI after updating: private observer IPC version 2 rejects mixed
+Restart the UI after updating: private observer IPC version 9 rejects mixed
 parent/child policy versions until both are running the updated code.
 
 Marker JSON retains sampled candidate ranks, member and processing times,
@@ -872,3 +875,57 @@ uncertainty, projection/layout exclusions and actual draw-call records. JSON
 recording remains independent of optional screen recording, with the same 5 Hz
 sampling, bounded queue and background writer. Recorded draw calls do not prove
 final screen presentation or physical lead accuracy.
+
+### Current ground, stationary reacquisition and fixed marker values
+
+Display-only ground projection preserves the normal motion-path calculation.
+When that path folds or is too short, it can use a uniquely observed monotonic
+segment, or current enclosing lane/road-edge heights that agree in range, grade,
+height and lateral uncertainty. This conditional surface is a display trial,
+not a confirmed road or independent sensor measurement. It never extends a short
+path straight or changes candidate selection. Calibration/model freshness and
+screen/alert guards remain active.
+
+Stationary reacquisition can also start after two distinct fresh forward-creep
+motion observations followed by a quiet stop. Curvature uncertainty, the travel
+budget and continuous pose checks remain; an old consumed moving sample or
+already-stopped startup cannot create a new reference. New accepted observations
+must still pass CRC, sequence, lifetime, pending-conflict and generation checks.
+Normal eligible-observation evidence is tracked separately from rank membership,
+so entering the displayed pair need not repeat already valid normal scan history.
+Motion polls never count as new scans or promote another lead.
+
+The numeric panel uses fixed columns: optional yellow distance trial, green
+processed `radarState.leadOne`, then cyan radar candidate. Distances are on the
+first row and relative speeds on the second; the distance-only trial has no
+invented speed. Missing values use `-` in their existing cells without moving
+other columns or changing the font. Black backgrounds cover only actual strings.
+Fresh qualified numbers remain available even when projection/placement fails;
+expired or revoked candidates do not retain their previous values. JSON records
+actual strings, bounds, proxy/connector calls and reasons; these are draw-call
+observations, not proof of final physical screen presentation.
+
+
+### PC UI startup checks
+
+Use the branch's prepared Python environment and dependencies. The PC-only C3-size
+startup fixture makes the desktop scale explicit and observes actual UI render
+messages for four seconds:
+
+```bash
+xvfb-run -a python -m openpilot.selfdrive.ui.tests.pc_ui_smoke
+```
+
+Missing LFS images fail with their path and preparation instructions. Use the
+repository's `lfs.py pull` in an isolated test copy, or add
+`--asset-source /path/to/existing/clone` to resolve only size/SHA256-matching real
+assets from that clone. The fixture never downloads assets, changes tracked
+files, or substitutes placeholder images. It is a PC offroad startup/render
+check; comma-device camera/onroad validation remains separate. Native desktop
+window faults must still be investigated if they recur.
+
+Marker JSON additionally records bounded ground-support subreasons, accepted
+observation qualification/reset reasons and a comparison of at most two observed
+moving/creep seeds. These are diagnostic fields, not new candidate permission,
+physical target identities or changes to raw radar values. Existing worker,
+sampling, expiry and source-generation rules remain in force.

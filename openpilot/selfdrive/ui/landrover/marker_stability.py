@@ -137,6 +137,7 @@ class EmphasisTracker:
       return None
     current = (publication.start_ns, publication.counter, publication.closed_ns)
     same = key == self.key and current == self.publication
+    observation_event = 'REPEATED_PUBLICATION'
     if evidence is not None:
       # Selection details are recorded separately; do not multiply their IPC/
       # JSON size by embedding the full accepted decision in every transition.
@@ -146,7 +147,9 @@ class EmphasisTracker:
       matches = (isinstance(evidence, dict) and
                  ((evidence.get('revision') == REVISION and evidence.get('source') == 'normal_accepted_receiver_scans') or
                   (evidence.get('revision') == 3 and evidence.get('source') == 'normal_accepted_ranked_candidates' and
-                   evidence.get('qualification_basis') == 'consecutive_accepted_candidate_membership')) and
+                   evidence.get('qualification_basis') == 'consecutive_accepted_candidate_membership') or
+                  (evidence.get('revision') == 4 and evidence.get('source') == 'normal_accepted_eligible_observations' and
+                   evidence.get('qualification_basis') == 'consecutive_accepted_eligible_observations')) and
                  evidence.get('key') == key and evidence.get('publication') == current and
                  evidence.get('candidate_slot') == target.slot and type(evidence.get('count')) is int and
                  1 <= evidence['count'] <= self.required_scans and
@@ -165,6 +168,7 @@ class EmphasisTracker:
       self.first_ns = evidence['first_eligible_ns']
       self.first_closed_ns = evidence.get('first_eligible_closed_ns')
       self.confirmed_ns = evidence.get('first_emphasized_ns') if self.count >= self.required_scans else None
+      observation_event = evidence.get('observation_event')
     elif not same:
       consecutive = (key == self.key and self.publication is not None and
                      0 < publication.start_ns-self.publication[0] <= MAX_RECEIVE_GAP_NS and
@@ -172,7 +176,14 @@ class EmphasisTracker:
                      ((lifecycle.publication_counter_u8-self.sequence) & 255) == 1)
       if consecutive:
         self.count += 1
+        observation_event = 'CONSECUTIVE_ACCEPTED_OBSERVATION'
       else:
+        observation_event = ('FIRST_ELIGIBLE_OBSERVATION' if self.key is None else
+                             'SOURCE_EPOCH_CHANGED' if key[0] != self.key[0] else
+                             'OBSERVATION_KEY_CHANGED' if key != self.key else
+                             'PUBLICATION_TIME_DISCONTINUITY' if not 0 < publication.start_ns-self.publication[0] <= MAX_RECEIVE_GAP_NS else
+                             'PUBLICATION_COUNTER_DISCONTINUITY' if ((publication.counter-self.publication[1]) & 15) != 1 else
+                             'SLOT_COUNTER_DISCONTINUITY')
         self.count, self.first_ns, self.first_closed_ns = 1, now_ns, publication.closed_ns
         self.confirmed_ns = None
       self.key, self.publication, self.sequence = key, current, lifecycle.publication_counter_u8
@@ -189,10 +200,12 @@ class EmphasisTracker:
                    'confirmation_delay_ns': self.confirmed_ns-self.first_ns if ready else None,
                    'first_emphasized_ns': self.confirmed_ns,
                    'released_key': previous_highlight if previous_highlight != self.highlighted else None,
+                   'observation_event': observation_event,
                    'counted_new_publication': not same,
                    'semantics': 'distinct normal accepted scans; not repeated draws or physical target identity'}
     if evidence is not None:
       self.report.update(evidence_source=evidence.get('source'), accepted_evidence=evidence,
+                         eligibility_restart=evidence.get('eligibility_restart'),
                          qualification_basis=evidence.get('qualification_basis', 'consecutive_accepted_single_candidate'),
                          counted_new_publication=False)
     self._record(now_ns)
@@ -230,7 +243,8 @@ def accepted_candidate(snapshot, motion, now_ns, *, decision):
   publication = snapshot[3]
   current = (publication.start_ns, publication.counter, publication.closed_ns) if publication is not None else None
   if reason is None:
-    if (proof.get('source') not in ('normal_accepted_receiver_scans', 'normal_accepted_ranked_candidates') or proof.get('publication') != current
+    if (proof.get('source') not in ('normal_accepted_receiver_scans', 'normal_accepted_ranked_candidates',
+                                  'normal_accepted_eligible_observations') or proof.get('publication') != current
         or proof.get('key') != observation_key(snapshot, target)):
       reason = 'ACCEPTED_SELECTION_IDENTITY_MISMATCH'
     elif target is None or not target_is_current(target, now_ns):

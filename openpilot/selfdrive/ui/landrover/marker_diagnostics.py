@@ -6,7 +6,7 @@ import uuid
 
 
 RENDER_HISTORY = 16
-READOUT_LAYOUT_REVISION = 1
+READOUT_LAYOUT_REVISION = 2
 PROJECTION_READOUT_REVISION = 1
 LEAD_SOURCE_REVISION = 2
 NORMAL_BYTES = 8192
@@ -78,7 +78,10 @@ class RenderDiagnostics:
                       i.triangle.drawn, i.triangle.reason, i.label.drawn, i.label.reason,
                       i.numbers.drawn, i.numbers.reason) for i in items)
     signature = (gate, metric, merged, all_slots, surrounding_enabled, statuses,
-                 tuple((item.connector.drawn, item.connector.reason) for item in items))
+                 tuple((item.connector.drawn, item.connector.reason) for item in items),
+                 tuple((bool(edge := (item.projection or {}).get('edge_proxy')),
+                        edge.get('connector_drawn') if edge else None,
+                        edge.get('connector_reason') if edge else None) for item in items))
     if signature != self.signature:
       self.sequence += 1
       if len(self.history) == RENDER_HISTORY:

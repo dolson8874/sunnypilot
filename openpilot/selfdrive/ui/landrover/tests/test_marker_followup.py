@@ -196,7 +196,7 @@ def test_live_receiver_counts_accepted_scans_while_ui_delivery_is_coalesced():
         time.sleep(.03)
       assert result is not None
       snap, motion, report = result[2], result[3], result[5]
-      assert snap[10]['source'] == 'normal_accepted_ranked_candidates' and report['qualified_scans'] >= 3
+      assert snap[10]['source'] == 'normal_accepted_eligible_observations' and report['qualified_scans'] >= 3
       assert snap[10]['key'][0] == snap[9] and snap[9][0] == report['pid']
       assert motion.reason is None
     finally:

@@ -61,9 +61,8 @@ def test_two_rows_put_trial_first_and_preserve_original_values(scene,metric):
   assert display['bounds'][0] < items['model']['numbers'][4][0] < items['radar']['numbers'][4][0]
   assert display['distance_unit'] == ('m' if metric else 'ft')
   for row,background in active['context']['readout_backgrounds']:
-    row_cells = [c for c in cells if c['row'] == row]
-    assert background[0] == pytest.approx(min(c['bounds'][0] for c in row_cells)-14.)
-    assert background[0]+background[2] == pytest.approx(max(c['bounds'][0]+c['bounds'][2] for c in row_cells)+14.)
+    cell = next(c for c in cells if c['row'] == row and abs(c['bounds'][0]-14.-background[0]) < .001)
+    assert background[2] == pytest.approx(cell['bounds'][2]+28.)
   comparison = active['distance_candidate_comparison']
   assert comparison['uncorrected_distance_m'] == scene.target.distance
   assert comparison['candidate_distance_m'] == pytest.approx(scene.target.distance-OFFSET_M)
@@ -83,8 +82,8 @@ def test_option_off_has_two_columns_and_no_hidden_trial_speed(scene):
   cells = active['context']['readout_cells']
   assert not any(c['role']=='trial' and c['row']==1 for c in cells)
   bgs = active['context']['readout_backgrounds']
-  assert len(bgs) == 2 and bgs[1][1][0] > bgs[0][1][0]
-  assert active['readout_layout_revision'] == active['context']['readout_layout_revision'] == 1
+  assert len(bgs) == 5 and bgs[3][1][0] > bgs[0][1][0]
+  assert active['readout_layout_revision'] == active['context']['readout_layout_revision'] == 2
   assert active['context']['readout_cells_draw_sequence'] == active['render']['latest']['draw_sequence']
   assert active['context']['readout_cells_draw_ns'] == active['render']['latest']['draw_ns']
 

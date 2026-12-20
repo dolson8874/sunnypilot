@@ -5,9 +5,12 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 from enum import IntEnum
+import time
 
 import raylib_nb as rl
+from openpilot.cereal import log
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui.cpu_usage import CpuUsageSummary, CPU_MAX_AGE_NS
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui.elements import (
   UiElement, RelDistElement, RelSpeedElement, SteeringAngleElement,
   DesiredLateralAccelElement, ActualLateralAccelElement, DesiredSteeringAngleElement,
@@ -60,6 +63,7 @@ class DeveloperUiRenderer(Widget):
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
     self._font_semi_bold: rl.Font = gui_app.font(FontWeight.SEMI_BOLD)
     self.dev_ui_mode = DeveloperUiState.OFF
+    self.cpu_usage = CpuUsageSummary()
 
     self.rel_dist_elem = RelDistElement()
     self.rel_speed_elem = RelSpeedElement()
@@ -81,7 +85,15 @@ class DeveloperUiRenderer(Widget):
 
   def _render(self, rect: rl.Rectangle) -> None:
     if self.dev_ui_mode == DeveloperUiState.OFF:
+      self.cpu_usage.reset()
       return
+
+    # Device diagnostics remain useful when vehicle CAN has not arrived.
+    if self.dev_ui_mode in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH) and ui_state.started:
+      if ui_state.sm['selfdriveState'].alertSize not in (log.SelfdriveState.AlertSize.mid, log.SelfdriveState.AlertSize.full):
+        self._draw_cpu_summary(rect)
+    else:
+      self.cpu_usage.reset()
 
     if not ui_state.received_since_started("carState"):
       return
@@ -93,6 +105,26 @@ class DeveloperUiRenderer(Widget):
     elif self.dev_ui_mode == DeveloperUiState.BOTH:
       self._draw_right_dev_ui(rect)
       self._draw_bottom_dev_ui(rect)
+
+  def _draw_cpu_summary(self, rect: rl.Rectangle) -> None:
+    sm = ui_state.sm
+    stamp = sm.logMonoTime.get('deviceState', 0)
+    fresh = (sm.valid.get('deviceState', False) and ui_state.received_since_started('deviceState') and
+             0 < stamp <= time.monotonic_ns() < stamp + CPU_MAX_AGE_NS)
+    text = self.cpu_usage.update(sm['deviceState'].cpuUsagePercent, stamp) if fresh else self.cpu_usage.reset()
+    # Fit the longest text in the existing 224px reserved right-debug column.
+    size = 32
+    width = measure_text_cached(self._font_bold, text, size).x
+    if width > 212:
+      size *= 212 / width
+      width = measure_text_cached(self._font_bold, text, size).x
+    if rect.width < 224 or rect.height < 100:
+      return
+    x = rect.x + rect.width - 112 - width / 2
+    y = rect.y + 30
+    rl.draw_rectangle(int(x - 6), int(y - 4), int(width + 12), 52, rl.Color(0, 0, 0, 120))
+    color = rl.WHITE if fresh and self.cpu_usage.stamp is not None else rl.GRAY
+    rl.draw_text_ex(self._font_bold, text, rl.Vector2(x, y), size, 0, color)
 
   def _draw_right_dev_ui(self, rect: rl.Rectangle) -> None:
     sm = ui_state.sm
