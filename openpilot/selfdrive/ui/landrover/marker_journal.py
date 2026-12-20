@@ -20,7 +20,7 @@ import uuid
 
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, render_payload
+from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, PROJECTION_READOUT_REVISION, render_payload
 from openpilot.selfdrive.ui.landrover.camera_metadata import CAMERA_METADATA_REVISION
 from openpilot.selfdrive.ui.landrover.marker_projection import GROUND_PROJECTION_REVISION
 from openpilot.selfdrive.ui.landrover.distance_comparison import comparison_record, experiment_metadata
@@ -90,6 +90,8 @@ def source_metadata():
            'openpilot/selfdrive/ui/landrover/marker_projection.py',
            'openpilot/selfdrive/ui/landrover/distance_comparison.py',
            'openpilot/selfdrive/ui/landrover/radar_motion.py',
+           'openpilot/selfdrive/ui/landrover/candidate_ranking.py',
+           'openpilot/selfdrive/ui/landrover/stationary_geometry.py',
            'openpilot/selfdrive/ui/landrover/settings.py',
            'openpilot/selfdrive/ui/ui_state.py',
            'openpilot/common/params_keys.h')
@@ -105,7 +107,7 @@ def source_metadata():
   except OSError:
     boot_id = None
   return {'app_commit': head(root), 'opendbc_commit': head(dbc.parent), 'dbc_name': name, 'radar_bus': RADAR_BUS, 'boot_id': boot_id,
-          'receiver_process_revision': 3,
+          'receiver_process_revision': 5,
           'existing_model_distance_offset_m': -RADAR_TO_CAMERA,
           'green_display_source': 'radarState.leadOne', 'green_numeric_distance_transform': 'none',
           'dbc_sha256': fingerprint(dbc), 'runtime_file_sha256': {name: fingerprint(root / name) for name in files},
@@ -115,7 +117,14 @@ def source_metadata():
 def bounded_record(pending, *, after_sequence=0, after_draw=0):
   """Serialize already computed outcomes; never rerun selection or decode CAN."""
   instance, snapshot, context, selection, lifecycles = pending
-  rendered = render_payload(snapshot, instance, after_sequence, after_draw, byte_limit=65536)
+  # Reserve 4 KiB for ranked-candidate evidence. Latest draw provenance has
+  # priority; omitted transition rows remain explicitly counted.
+  ranked = (context.get('receiver_observation') or {}).get('accepted_candidate') or {}
+  render_budget = 61440 if ranked.get('selection_revision') == 2 else 65536
+  rendered = render_payload(snapshot, instance, after_sequence, after_draw, byte_limit=render_budget)
+  if rendered['latest_omitted'] and render_budget < 65536:
+    # A large latest frame takes priority over the extra history reserve.
+    rendered = render_payload(snapshot, instance, after_sequence, after_draw, byte_limit=65536)
   latest = rendered.get('latest')
   leads = {item['role']: item['target'] for item in latest.get('items', []) if item.get('target') and item['role'] in ('model', 'radar')} if latest else {}
   observation = context.get('lead_one') or {}
@@ -136,12 +145,12 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
   audit = selection.get('sample') if selection else None
   record = {'kind': 'sample', 'clock': 'CLOCK_MONOTONIC', 'render': rendered, 'context': context,
             'selection': selection, 'selection_audit_matches_decision': bool(audit and selection.get('decision') and
-              audit['audit_ns'] == selection['decision'].get('decision_ns')),
+              audit.get('authoritative_selection', True) and audit['audit_ns'] == selection['decision'].get('decision_ns')),
             'source_lifecycles': lifecycles, 'lead_distance_comparison': residual,
             'semantics': 'computed_candidates_and_draw_calls_not_final_screen_present',
             'motion_selection_revision': MOTION_SELECTION_REVISION,
             'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': context.get('lead_source_revision', 1),
-            'role_semantics': f'model={lead_source} display (legacy role name); radar=vehicle-motion corridor candidate, not verified OEM ACC target; slot is not a vehicle ID'}
+            'role_semantics': f'model={lead_source} display (legacy role name); radar=vehicle-motion corridor candidate, not verified OEM ACC target; radar_alternative=second provisional candidate with separate key, primary readout unchanged; slot is not a vehicle ID'}
   record['draw_ns'] = latest['draw_ns'] if latest else None
   record['selection_audit_age_ms'] = ((record['draw_ns'] - audit['audit_ns']) / 1e6
                                      if audit and record['draw_ns'] is not None else None)
@@ -287,8 +296,9 @@ class MarkerJournal:
                                 'camera_metadata_revision': CAMERA_METADATA_REVISION,
                                 'ground_projection_revision': GROUND_PROJECTION_REVISION,
                                 'motion_selection_revision': MOTION_SELECTION_REVISION,
-                                'receiver_process_revision': 3,
+                                'receiver_process_revision': 5,
                                 'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': LEAD_SOURCE_REVISION,
+                                'projection_readout_revision': PROJECTION_READOUT_REVISION,
                                 'distance_candidate_experiment': experiment_metadata(),
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,
                                 'unknown_value': None, 'route_association': 'CurrentRoute observation; cross-check rlog times',
@@ -313,7 +323,7 @@ class MarkerJournal:
     signature = (pending[0], latest[9], latest[6], pending[2].get('distance_comparison_enabled', False),
                  candidate.get('drawn'), candidate.get('reason'), decision.get('selected_slot'), decision.get('selection_reason'),
                  decision.get('pairing_reason'), tuple((i.role, i.target.slot if i.target else None,
-                  i.triangle.drawn, i.label.drawn, i.numbers.drawn) for i in latest[8] if i.role in ('model', 'radar')))
+                  i.triangle.drawn, i.label.drawn, i.numbers.drawn) for i in latest[8] if i.role in ('model', 'radar', 'radar_alternative')))
     transition = signature != self._last_signature
     if stamp <= self._last_sample_ns or stamp - self._last_sample_ns < (self.profile.transition_ns if transition else self.profile.sample_ns):
       self.counts['coalesced_draws'] += 1

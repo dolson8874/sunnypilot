@@ -338,10 +338,10 @@ def test_lead_marker_slot_and_surrounding_slot_only_display(monkeypatch):
   renderer = SimpleNamespace(project_defender_lead=lambda distance, lateral, **kwargs: (1000. + lateral * 100., 600. - distance * 2.))
   widget.draw(rl.Rectangle(0., 0., 2160., 1080.), renderer, SM(modelV2=model, radarState=SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=30., yRel=0., vRel=0.))), show_surrounding=True)
   assert not widget._markers[2]  # Numeric similarity cannot merge independent candidates.
-  assert triangles.call_count == 6  # Green lead + three ordinary slots; unknown source cannot emphasize.
+  assert triangles.call_count == 8  # Green plus three ordinary slots, including a separately drawn shared tip.
   assert markers.LEAD_MARKER_SIZE == (56., 44.) and markers.MARKER_OUTLINE == 5.
   labels = [c.args for c in texts.call_args_list if c.args[1] in ('04', '07', '08')]
-  assert [(c[1], c[3]) for c in labels] == [('07', 42.), ('08', 42.)]
+  assert [(c[1], c[3]) for c in labels] == [('04', 42.), ('07', 42.), ('08', 42.)]
   assert all(c[5] == markers.SURROUNDING_COLOR for c in labels)
   assert widget._emphasis.report['reason'] == 'UNKNOWN_SOURCE_OR_GENERATION'
   assert sum(c.args[3].a == 230 for c in backgrounds.call_args_list) >= 2  # Two ordinary labels.

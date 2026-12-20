@@ -33,8 +33,9 @@ from capnp import KjException
 from openpilot.cereal import messaging
 from openpilot.selfdrive.ui.onroad.defender_radar import RadarMarkerScans
 from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS
-from openpilot.selfdrive.ui.landrover.radar_motion import Motion, MotionEstimator, StationaryTrack, select_motion_target
-from openpilot.selfdrive.ui.landrover.marker_pending import PendingDisplay, reject_pending_selection
+from openpilot.selfdrive.ui.landrover.radar_motion import Motion, MotionEstimator, StationaryTrack, CorridorHistory, select_motion_target
+from openpilot.selfdrive.ui.landrover.candidate_ranking import CandidateRanker
+from openpilot.selfdrive.ui.landrover.marker_pending import PendingDisplay, reject_pending_selection, REASON as PENDING_REASON
 from openpilot.selfdrive.ui.landrover.marker_stability import EmphasisTracker
 from openpilot.selfdrive.ui.landrover.marker_scan_diagnostics import AcceptanceRecovery
 from opendbc.car.can_definitions import CanData
@@ -45,7 +46,7 @@ PUBLISH_NS = 50_000_000
 MOTION_POLL_S = 0.02
 MAX_PACKET = 128 << 10
 MAX_DRAIN = 16
-IPC_VERSION = 5  # Axis-aware assignment policy; mixed policies fail closed.
+IPC_VERSION = 8  # Ranked candidate membership evidence; mixed policies fail closed.
 
 
 def consume_can(decoder, msg, stopped=lambda: False, after_step=None):
@@ -138,15 +139,59 @@ class OrderedReceiver:
     self.epoch = epoch
     self.motion = Motion()
     self.qualifier = EmphasisTracker()
+    self.candidate_qualifiers = {}
+    self.ranker = CandidateRanker()
     self.stationary = StationaryTrack()
+    self.corridor_history = CorridorHistory()
     self.qualified_publication = None
     self.recovery = AcceptanceRecovery()
+    self.selection_decision = {}
+    self.selection_validation = {}
 
   def set_motion(self, motion):
     self.motion = motion
     if motion.reason not in (None, 'STOPPED_WITHOUT_RECENT_HEADING'):
       self.qualifier.clear(motion.reason)
+      for tracker in self.candidate_qualifiers.values():
+        tracker.clear(motion.reason)
+      self.candidate_qualifiers.clear()
+      self.ranker.clear()
       self.stationary.clear(motion.reason)
+      self.corridor_history.clear()
+    if self.qualified_publication is not None:
+      self.validate_selection(motion.checked_ns or motion.time_ns)
+
+  def validate_selection(self, now_ns):
+    # Revalidate the accepted choice on fresh motion, but never count motion
+    # polls or promote a different slot without another normal accepted scan.
+    start = time.process_time_ns()
+    snapshot = (*self.snapshot(now_ns), (*self.epoch, self.counts['stream_epoch']))
+    decision = {}
+    self.ranker.blocked_slots = frozenset(i for i, state in enumerate(snapshot[2]) if state == ('incomplete', PENDING_REASON))
+    candidate, _ = select_motion_target(snapshot[0], self.motion, now_ns, decision=decision,
+      stationary=self.stationary, lifecycles=snapshot[7], receipts=snapshot[1], continuity=snapshot[8].get('continuity', ()),
+      history=self.corridor_history, publication=self.decoder.publication, ranker=self.ranker)
+    candidate = reject_pending_selection(candidate, snapshot, decision, stationary=self.stationary)
+    expected = self.selection_decision.get('selected_slot')
+    current_slots = (decision.get('candidate_ranking') or {}).get('slots') or ((candidate.slot,) if candidate is not None else ())
+    accepted_slots = (self.selection_decision.get('candidate_ranking') or {}).get('slots') or ((expected,) if expected is not None else ())
+    valid_slots = tuple(slot for slot in accepted_slots if slot in current_slots and snapshot[2][slot] == ('occupied', None))
+    same = candidate is not None and expected in valid_slots
+    reason = None if same else decision.get('selection_reason') if candidate is None else 'CURRENT_CANDIDATE_CONFLICT'
+    self.selection_validation = {'validated_ns': now_ns, 'reason': reason, 'selected_slot': expected if same else None,
+                                 'current_candidate_slot': candidate.slot if candidate is not None else None,
+                                 'valid_slots': valid_slots,
+                                 'ambiguous_pair': (decision.get('candidate_ranking') or {}).get('state') == 'ambiguous_pair',
+                                 'current_selection_reason': decision.get('selection_reason'),
+                                 'current_selection_status': decision.get('selection_status'),
+                                 'motion_ns': self.motion.time_ns, 'car_ns': self.motion.car_ns,
+                                 'sensor_ns': self.motion.sensor_ns, 'curvature': decision['motion']['curvature'],
+                                 'curvature_error': decision['motion']['curvature_error']}
+    # A current veto hides immediately. It does not turn a motion poll into a
+    # missing/accepted CAN scan; original scan evidence stays separate. Invalid
+    # input, a new acceptance or source reset still clears that evidence.
+    self.counts['selection_validation_calls'] += 1
+    self.counts['selection_validation_cpu_ns'] += time.process_time_ns()-start
 
   def observe_accepted(self, now_ns):
     self.recovery.observe_result(self.decoder.decoder.last_result)
@@ -157,21 +202,43 @@ class OrderedReceiver:
     start = time.process_time_ns()
     snapshot = (*self.snapshot(now_ns), (*self.epoch, self.counts['stream_epoch']))
     decision = {}
+    self.ranker.blocked_slots = frozenset(i for i, state in enumerate(snapshot[2]) if state == ('incomplete', PENDING_REASON))
     candidate, _ = select_motion_target(snapshot[0], self.motion, now_ns, decision=decision,
-      stationary=self.stationary, lifecycles=snapshot[7], receipts=snapshot[1], continuity=snapshot[8].get('continuity', ()))
+      stationary=self.stationary, lifecycles=snapshot[7], receipts=snapshot[1], continuity=snapshot[8].get('continuity', ()),
+      history=self.corridor_history, publication=publication, accept_history=True, ranker=self.ranker)
     candidate = reject_pending_selection(candidate, snapshot, decision, stationary=self.stationary)
-    self.qualifier.update(candidate, snapshot, now_ns)
+    group_slots = (decision.get('candidate_ranking') or {}).get('slots') or ((candidate.slot,) if candidate is not None else ())
+    if candidate is None:
+      group_slots = ()  # A contradicted winner never promotes a farther pending alternative.
+    group = tuple(t for slot in group_slots for t in snapshot[0] if t.slot == slot and snapshot[2][slot] == ('occupied', None))
+    self.candidate_qualifiers = {t.slot: (self.candidate_qualifiers.get(t.slot) or EmphasisTracker()) for t in group}
+    for target in group:
+      self.candidate_qualifiers[target.slot].update(target, snapshot, now_ns)
+    self.qualifier = self.candidate_qualifiers[candidate.slot] if candidate is not None and candidate.slot in self.candidate_qualifiers else EmphasisTracker()
+    decision['display_candidate_slots'] = tuple(t.slot for t in group)
+    self.selection_decision = {**decision, 'decision_ns': now_ns}
+    self.selection_validation = {'validated_ns': now_ns, 'reason': None if candidate is not None else decision['selection_reason'],
+                                 'selected_slot': candidate.slot if candidate is not None else None,
+                                 'current_candidate_slot': candidate.slot if candidate is not None else None,
+                                 'current_selection_reason': decision['selection_reason'], 'valid_slots': tuple(t.slot for t in group),
+                                 'ambiguous_pair': len(group) > 1 and (decision.get('candidate_ranking') or {}).get('state') == 'ambiguous_pair'}
     self.recovery.observe_acceptance(publication, self.qualifier.report, now_ns, decision)
     self.counts['qualified_scans'] += 1
     self.counts['qualification_cpu_ns'] += time.process_time_ns()-start
 
   def qualification(self):
-    # No target/coordinate cache crosses this boundary. UI must select and
-    # validate its current candidate against this exact accepted publication.
+    # Only the current accepted publication owns selection. Current motion may
+    # veto it, never qualify another candidate or restore cleared scan evidence.
     fields = ('key', 'publication', 'count', 'first_eligible_ns', 'first_eligible_closed_ns',
               'first_emphasized_ns', 'confirmation_delay_ns', 'candidate_slot', 'reason')
-    return {'revision': 2, 'source': 'normal_accepted_receiver_scans',
-            **{key: self.qualifier.report.get(key) for key in fields}}
+    def proof(tracker):
+      return {'revision': 3, 'source': 'normal_accepted_ranked_candidates',
+              'qualification_basis': 'consecutive_accepted_candidate_membership',
+              **{key: tracker.report.get(key) for key in fields}}
+    primary = self.selection_decision.get('selected_slot')
+    return {**proof(self.qualifier), 'selection_revision': 2,
+            'selection_decision': self.selection_decision, 'selection_validation': self.selection_validation,
+            'alternatives': tuple(proof(tracker) for slot, tracker in self.candidate_qualifiers.items() if slot != primary)}
 
   def consume(self, msg, now_ns):
     self.counts['last_input_event_ns'] = msg.logMonoTime
@@ -188,8 +255,12 @@ class OrderedReceiver:
         self.counts['stream_epoch'] += 1
         self.counts['backlog_resets'] += 1
         self.qualifier.clear('SOURCE_EPOCH_CHANGED')
+        self.candidate_qualifiers.clear()
+        self.ranker.clear()
         self.stationary.clear('SOURCE_EPOCH_CHANGED')
+        self.corridor_history.clear()
         self.qualified_publication = None
+        self.selection_decision, self.selection_validation = {}, {}
         self.recovery = AcceptanceRecovery()
       self.catching_up = True
     else:

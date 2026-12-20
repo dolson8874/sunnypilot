@@ -43,7 +43,7 @@ def test_indicator_metadata_does_not_invalidate_measured_motion_or_change_input(
   assert select_motion_target((target,), value, NOW, decision=decision)[0] is target
   assert decision['motion']['left_blinker'] is left
   assert decision['motion']['right_blinker'] is right
-  assert decision['motion']['revision'] == MOTION_SELECTION_REVISION == 7
+  assert decision['motion']['revision'] == MOTION_SELECTION_REVISION == 10
   json.dumps(decision, allow_nan=False)
 
 
@@ -186,7 +186,7 @@ def test_native_child_observes_real_indicator_fields_and_motion_policy():
       first = None
       while time.monotonic() < end and first is None:
         first = observer.poll(stop)
-      assert first is not None and first[0] == marker_receiver.IPC_VERSION == 5
+      assert first is not None and first[0] == marker_receiver.IPC_VERSION == 8
       value = None
       for _ in range(20):
         now = time.monotonic_ns()
@@ -216,9 +216,9 @@ def test_native_child_observes_real_indicator_fields_and_motion_policy():
           break
       assert value is not None and value[3].reason is None
       assert value[3].left_blinker is value[3].right_blinker is True
-      assert value[3].record()['revision'] == MOTION_SELECTION_REVISION == 7
+      assert value[3].record()['revision'] == MOTION_SELECTION_REVISION == 10
       assert value[3].yaw == pytest.approx(0.04)
-      assert value[5]['ipc_version'] == marker_receiver.IPC_VERSION == 5
+      assert value[5]['ipc_version'] == marker_receiver.IPC_VERSION == 8
     finally:
       stop.set()
       observer.close()

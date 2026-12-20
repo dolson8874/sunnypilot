@@ -10,10 +10,11 @@ import numpy as np
 
 from openpilot.common.transformations.orientation import rot_from_euler
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
-from openpilot.selfdrive.ui.onroad.defender_radar import CONTINUITY_COLUMNS
+from openpilot.selfdrive.ui.onroad.defender_radar import CONTINUITY_COLUMNS, MAX_RECEIVE_GAP_NS, target_is_current
+from openpilot.selfdrive.ui.landrover.stationary_geometry import StationaryApproach, StoppedApproach, usable_approach
 
 
-MOTION_SELECTION_REVISION = 7
+MOTION_SELECTION_REVISION = 10
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
@@ -45,9 +46,14 @@ class Motion:
   standstill_speed_normalized: bool = False
   left_blinker: bool | None = None
   right_blinker: bool | None = None
+  stopped_approach: StationaryApproach | None = None
 
   def record(self):
     values = asdict(self)
+    if values['stopped_approach'] is None:
+      del values['stopped_approach']
+    else:
+      values['stopped_approach']['semantics'] = 'fresh observed stationary ego reference; provisional approach corridor, not a future lane or target identity'
     values['inputs'] = {}
     for service, event_ns, received_ns, valid in values.pop('input_times'):
       age = self.checked_ns-event_ns if event_ns else None
@@ -83,6 +89,7 @@ class MotionEstimator:
   def __init__(self):
     self.latest = Motion()
     self._moving = None
+    self._stopped_approach = StoppedApproach()
 
   def update(self, sm, now_ns):
     services = ('carState', 'deviceMotion', 'extrinsicsCalibration')
@@ -93,6 +100,7 @@ class MotionEstimator:
 
     def invalid(reason):
       self._moving = None
+      self._stopped_approach.clear()
       self.latest = Motion(time_ns=now_ns, reason=reason, **metadata)
       return self.latest
 
@@ -139,6 +147,12 @@ class MotionEstimator:
     if stopped:
       if abs(yaw) > .02:
         return invalid('STOPPED_ROTATION_UNCERTAIN')
+    approach = self._stopped_approach.update(previous=previous, stopped=stopped, speed=speed, yaw_std=std,
+      device=device, calibration=cal, event_ns=event_ns, sensor_ns=sensor_ns,
+      max_age_ns=MOTION_AGE_NS, heading_hold_ns=STOP_HOLD_NS, position_budget_m=BASE_POSITION_UNCERTAINTY_M,
+      quiet_speed=STOP_SPEED_EPSILON, yaw=yaw)
+    metadata['stopped_approach'] = approach
+    if stopped:
       if previous is None or not 0 <= event_ns-previous.moving_ns <= STOP_HOLD_NS:
         self.latest = Motion(time_ns=event_ns, car_ns=car_ns, sensor_ns=sensor_ns,
                              calibration_ns=calibration_ns, standstill=True, reason='STOPPED_WITHOUT_RECENT_HEADING', **metadata)
@@ -168,6 +182,7 @@ class StationaryTrack:
   Any ambiguity, missed continuity or invalid motion discards the reference.
   """
   def __init__(self):
+    self.last_failure = None
     self.clear()
 
   def clear(self, reason='NO_REFERENCE'):
@@ -216,9 +231,13 @@ class StationaryTrack:
         not 0 < current.distance or abs(current.speed) > 1.):
       self.clear('INVALID_STOP_TRACK_POSITION_OR_SPEED')
       return None
-    if (not 0 <= now_ns-current.time_ns <= SCAN_TIMEOUT_NS or
-        now_ns > (current.valid_until_ns or current.time_ns+SCAN_TIMEOUT_NS) or
-        not 0 <= current.time_ns-self.target.time_ns <= SCAN_TIMEOUT_NS):
+    # Assembly's 200ms deadline is not the lifetime of an accepted target.
+    # Keep the actual display deadline; generations still reject lost scans.
+    if (not target_is_current(current, now_ns) or
+        not 0 <= current.time_ns-self.target.time_ns <= MAX_RECEIVE_GAP_NS):
+      self.last_failure = {'observed_ns': now_ns, 'target_ns': current.time_ns,
+                           'valid_until_ns': current.valid_until_ns,
+                           'previous_target_ns': self.target.time_ns}
       self.clear('TRACK_EXPIRED_OR_REORDERED')
       return None
     if (abs(current.lateral-self.anchor_lateral) > .75 or
@@ -227,8 +246,7 @@ class StationaryTrack:
       return None
     # Without a new heading, a closer/nearby observation in this narrow region
     # is ambiguous. Do not silently promote it or hide it behind the old track.
-    if any(t is not current and 0 <= now_ns-t.time_ns <= SCAN_TIMEOUT_NS and
-           now_ns <= (t.valid_until_ns or t.time_ns+SCAN_TIMEOUT_NS) and
+    if any(t is not current and target_is_current(t, now_ns) and
            0 < t.distance <= current.distance+3. and abs(t.lateral-current.lateral) <= CORRIDOR_HALF_WIDTH_M
            for t in targets):
       self.clear('STOP_TRACK_AMBIGUOUS')
@@ -247,15 +265,93 @@ class StationaryTrack:
       self.target, self.key = target, key
 
 
+class CorridorHistory:
+  """Three actual accepted scans, never repeated evaluations or a noise estimator."""
+  required = 3
+
+  def __init__(self):
+    self.clear()
+
+  def clear(self):
+    self.rows, self.publication = {}, None
+
+  @staticmethod
+  def category(row):
+    residual = row['motion_residual_m']
+    if residual is None or row['aligned_x_m'] is None or not row['stable'] or row['lifecycle_boundary'] is not None:
+      return None
+    allowance = BASE_POSITION_UNCERTAINTY_M + .5*max(0., row['m2_age_ns']/1e9)
+    if abs(residual)+allowance <= CORRIDOR_HALF_WIDTH_M:
+      return 'core'
+    if abs(residual)-allowance > CORRIDOR_HALF_WIDTH_M:
+      return 'left' if residual > 0 else 'right'
+    return None
+
+  def observe(self, rows, publication):
+    token = (publication.start_ns, publication.counter, publication.closed_ns)
+    if token == self.publication:
+      return
+    consecutive = (self.publication is not None and publication.state == 'complete' and
+                   0 < token[0]-self.publication[0] <= MAX_RECEIVE_GAP_NS and
+                   ((token[1]-self.publication[1]) & 15) == 1)
+    current = {}
+    for row in rows:
+      category = self.category(row)
+      if (category is None or row['reinitialized'] or not row['consecutive_publication'] or
+          row['reason'] not in ('ELIGIBLE', 'TRIAL_UNCERTAIN_MOTION', 'OUTSIDE_MOTION_CORRIDOR')):
+        continue
+      key = (row['slot'], row['host_generation'])
+      previous = self.rows.get(key) if consecutive else None
+      continuous = (previous is not None and previous[0] == category and
+                    0 < row['receipt_ns']-previous[1] <= SCAN_TIMEOUT_NS and
+                    abs(row['motion_residual_m']-previous[2]) <= BASE_POSITION_UNCERTAINTY_M)
+      current[key] = (category, row['receipt_ns'], row['motion_residual_m'],
+                      min(self.required, previous[3]+1) if continuous else 1)
+    self.rows, self.publication = current, token
+
+  def count(self, row):
+    previous = self.rows.get((row['slot'], row['host_generation']))
+    if (previous is not None and previous[0] == self.category(row) and previous[1] == row['receipt_ns'] and
+        abs(previous[2]-row['motion_residual_m']) <= BASE_POSITION_UNCERTAINTY_M):
+      return previous[3]
+    return 0
+
+  def separates(self, chosen, other):
+    counts = (self.count(chosen), self.count(other))
+    result = {'required_scans': self.required, 'counts': counts,
+              'semantics': 'conditional shared ego curvature hypothesis; neither covariance reduction nor physical lead truth'}
+    if (min(counts) < self.required or self.category(chosen) != 'core' or self.category(other) not in ('left', 'right')):
+      return False, {**result, 'reason': 'INSUFFICIENT_CONTINUOUS_PATH_EVIDENCE'}
+    intervals = []
+    for row, inner in ((chosen, True), (other, False)):
+      x, y = row['aligned_x_m'], row['aligned_y_m']
+      allowance = BASE_POSITION_UNCERTAINTY_M+.5*row['m2_age_ns']/1e9
+      half = CORRIDOR_HALF_WIDTH_M-allowance if inner else CORRIDOR_HALF_WIDTH_M+allowance
+      low, high = y-half, y+half
+      if x <= 0 or half <= 0 or max(abs(low), abs(high)) >= x:
+        return False, {**result, 'reason': 'CURVATURE_INTERVAL_UNSUPPORTED'}
+      intervals.append((2*low/(x*x+low*low), 2*high/(x*x+high*high)))
+    # The ego curvature is a common hypothesis, not independent noise attached
+    # to each slot. This does NOT prove which hypothesis is the real road.
+    separate = intervals[0][1] < intervals[1][0] or intervals[1][1] < intervals[0][0]
+    return separate, {**result, 'curvature_intervals': intervals,
+                      'reason': 'CONDITIONAL_PATHS_DISJOINT' if separate else 'COMMON_PATH_INTERVAL_OVERLAP'}
+
+
 def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=(), receipts=None,
-                         continuity=()):
+                         continuity=(), history=None, publication=None, accept_history=False, ranker=None):
   """Choose a *candidate* in an uncertain motion corridor, never an OEM target."""
   rows, candidates, ambiguity_checks = [], [], []
   separated_assignments, separated_assignment_count = [], 0
   evaluations = {}
+  common_path_trials, common_path_checks = [], []
   lifecycle_by_slot = {item.slot: item for item in lifecycles}
   continuity_by_slot = {row[0]: dict(zip(CONTINUITY_COLUMNS, row)) for row in continuity if len(row) == len(CONTINUITY_COLUMNS)}
   motion_reason = motion.reason
+  approach = motion.stopped_approach
+  stationary_geometry = (motion_reason == 'STOPPED_WITHOUT_RECENT_HEADING' and motion.standstill
+    and 0 <= now_ns-motion.time_ns <= MOTION_AGE_NS and 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS
+    and usable_approach(approach, now_ns, max_age_ns=MOTION_AGE_NS, position_budget_m=BASE_POSITION_UNCERTAINTY_M))
   if motion_reason is None and (not all(math.isfinite(v) for v in
       (motion.speed, motion.yaw, motion.curvature, motion.curvature_error, motion.curvature_rate))
       or motion.speed < 0 or motion.curvature_error < 0 or motion.curvature_rate < 0):
@@ -270,6 +366,16 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     curvature_error = motion.curvature_error+motion.curvature_rate*motion_age
 
   def finish(target, reason):
+    legacy_slot, legacy_reason = (target.slot if target else None), reason
+    ranking = None
+    if ranker is not None:
+      blocking = next((r['slot'] for r in ambiguity_checks if r['reason'] not in
+                      ('OBSERVED_ORDER_SEPARATED', 'TRIAL_COMMON_CURVATURE_SEPARATED')), None)
+      target, ranking = ranker.evaluate(targets, rows, publication, now_ns, accept=accept_history,
+        half_width=CORRIDOR_HALF_WIDTH_M, allowance=BASE_POSITION_UNCERTAINTY_M,
+        legacy_target=target, legacy_reason=reason, blocking_slot=blocking)
+      if target is not None and ranking['slots']:
+        reason = 'TRIAL_AMBIGUOUS_RANKED_CANDIDATES' if ranking['state'] == 'ambiguous_pair' else 'TRIAL_RANKED_MOTION_CANDIDATE'
     if stationary is not None:
       stationary.observe(target, motion, now_ns, lifecycles)
     data = {'selected_slot': target.slot if target is not None else None, 'selection_reason': reason,
@@ -280,12 +386,16 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
             'car_age_at_decision_ns': now_ns-motion.car_ns if motion.car_ns else None,
             'motion_check_to_decision_ns': now_ns-motion.checked_ns if motion.checked_ns else None,
             'geometry_time_alignment': 'constant ego twist and longitudinal relative speed; raw values unchanged',
-            'selection_status': ('trial' if reason in ('TRIAL_UNCERTAIN_MOTION_CANDIDATE', 'TRIAL_BOUNDARY_CONTINUITY_CANDIDATE') else
+            'selection_status': ('trial' if reason in ('TRIAL_UNCERTAIN_MOTION_CANDIDATE', 'TRIAL_BOUNDARY_CONTINUITY_CANDIDATE',
+                                                      'TRIAL_STATIONARY_APPROACH_CANDIDATE', 'TRIAL_SHARED_CURVATURE_PATH_CANDIDATE',
+                                                      'TRIAL_AMBIGUOUS_RANKED_CANDIDATES', 'TRIAL_RANKED_MOTION_CANDIDATE') else
                                  'candidate' if target is not None else 'unconfirmed'),
             'corridor': {'half_width_m': CORRIDOR_HALF_WIDTH_M, 'distance_limit_m': None,
                          'host_distance_cut_applied': False,
                          'uncertainty_motion_age_s': motion_age, 'effective_curvature_error': curvature_error,
                          'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
+    if ranking is not None:
+      data.update(candidate_ranking=ranking, legacy_selected_slot=legacy_slot, legacy_selection_reason=legacy_reason)
     data['boundary_policy'] = {'revision': 1, 'maximum_extra_residual_m': BASE_POSITION_UNCERTAINTY_M,
       'requires': 'fresh stable same-generation consecutive accepted observations and small observed lateral change',
       'semantics': 'provisional overlap of the existing position allowance; not a wider measured lane or origin correction'}
@@ -294,7 +404,15 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
       'key': stationary.key if stationary is not None else None,
       'stop_ns': (stationary.stop_ns or None) if stationary is not None else None, 'max_hold_ns': STOP_TRACK_NS,
       'semantics': 'fresh observed lifecycle continuity only; not a physical target identity or new path'}
-    blocking = next((row for row in ambiguity_checks if row['reason'] != 'OBSERVED_ORDER_SEPARATED'), None)
+    data['stationary_tracking']['approach_requalification'] = bool(stationary_geometry)
+    if stationary is not None and getattr(stationary, 'last_failure', None):
+      data['stationary_tracking']['last_failure'] = stationary.last_failure
+    blocking = next((row for row in ambiguity_checks if row['reason'] not in
+                     ('OBSERVED_ORDER_SEPARATED', 'TRIAL_COMMON_CURVATURE_SEPARATED')), None)
+    data['shared_path_evidence'] = {'revision': 1, 'trial': bool(common_path_trials), 'alternatives': [row['slot'] for row in common_path_trials],
+      'checks': common_path_checks[:4], 'checks_omitted': max(0, len(common_path_checks)-4),
+      'required_accepted_scans': CorridorHistory.required, 'uncertainty_values_changed': False,
+      'semantics': 'conditional nominal path after continuous core/outside observations; real future road remains unknown'}
     data['ambiguity_summary'] = {'comparisons': len(ambiguity_checks), 'blocking_slot': blocking['slot'] if blocking else None,
                                  'reason': blocking['reason'] if blocking else None}
     data['assignment_geometry'] = {'revision': 2, 'method': 'axis_interval_intersection',
@@ -341,6 +459,30 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
       reason = 'INVALID_RADAR_POSITION'
     elif not 0 <= now_ns-target.time_ns or now_ns > deadline:
       reason = 'EXPIRED_OR_FUTURE'
+    elif stationary_geometry:
+      age = (now_ns-target.time_ns)/1e9
+      xnow, ynow = x+target.speed*age, y
+      c, s = math.cos(approach.heading_change), math.sin(approach.heading_change)
+      ax, ay = c*xnow-s*ynow, s*xnow+c*ynow
+      k = approach.curvature
+      if xnow <= 0 or ax <= 0 or abs(k*ax) >= 1.:
+        reason = 'CURVATURE_GEOMETRY_UNSUPPORTED'
+      else:
+        path_y = 0. if abs(k) < 1e-8 else k*ax*ax/(1+math.sqrt(1-(k*ax)**2))
+        residual = ay-path_y
+        envelope = (BASE_POSITION_UNCERTAINTY_M+approach.travelled_m+abs(ax)*approach.heading_error
+                    +.5*ax*ax*approach.curvature_error+.5*age)
+        order_error = BASE_POSITION_UNCERTAINTY_M+approach.travelled_m+.5*age
+        uncertainty = 'OVERLAPPING'
+        if not all(math.isfinite(v) for v in (xnow, ynow, residual, envelope, order_error)):
+          reason = 'INVALID_STATIONARY_GEOMETRY'
+        elif abs(residual) > CORRIDOR_HALF_WIDTH_M:
+          reason = 'OUTSIDE_MOTION_CORRIDOR'
+        elif (target.stable and StationaryTrack.lifecycle_key(target, lifecycles) is not None
+              and abs(target.speed) <= 1.):
+          reason = 'TRIAL_STATIONARY_APPROACH'
+        else:
+          reason = 'MOTION_UNCERTAIN'
     elif motion_reason == 'STOPPED_WITHOUT_RECENT_HEADING' and target is held:
       reason = 'STATIONARY_CONTINUITY'
       xnow, ynow, path_y = x, y, y
@@ -388,7 +530,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
           reason = 'TRIAL_UNCERTAIN_MOTION'
         else:
           reason = 'MOTION_UNCERTAIN'
-    if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY'):
+    if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'TRIAL_STATIONARY_APPROACH'):
       candidates.append(target)
     rows.append({'slot': target.slot, 'receipt_ns': target.time_ns, 'distance_m': x if math.isfinite(x) else None, 'stable': target.stable,
                  'host_generation': lifecycle.generation if lifecycle is not None else None,
@@ -405,6 +547,8 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
       rows[-1].update(boundary_continuity_eligible=boundary_continuous,
                      boundary_continuity=boundary_evidence if reason == 'TRIAL_BOUNDARY_CONTINUITY' else None)
     evaluations[id(target)] = rows[-1]
+  if history is not None and publication is not None and accept_history:
+    history.observe(rows, publication)
   candidates.sort(key=lambda t: evaluations[id(t)]['aligned_x_m'])
   if not candidates:
     return finish(None, motion_reason or 'NO_MOTION_CORRIDOR_CANDIDATE')
@@ -440,6 +584,14 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     # These are axis bounds, not an isotropic radius. A large lateral bound
     # cannot make longitudinally disjoint observations overlap.
     if possible_corridor and possibly_closer:
+      separate, proof = history.separates(chosen_row, row) if history is not None else (False, None)
+      if proof is not None:
+        common_path_checks.append({'slot': row['slot'], **proof})
+      if separate:
+        common_path_trials.append({'slot': row['slot'], **proof})
+        ambiguity_checks.append({'slot': row['slot'], 'reason': 'TRIAL_COMMON_CURVATURE_SEPARATED',
+                                 'aligned_gap_m': gap, 'required_order_margin_m': order_margin})
+        continue
       ambiguity_checks.append({'slot': row['slot'],
                                'reason': 'POSSIBLY_CLOSER_CORRIDOR_OVERLAP',
                                'aligned_gap_m': gap, 'required_order_margin_m': order_margin,
@@ -451,7 +603,9 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
         separated_assignments.append((row['slot'], gap, order_margin,
                                       abs(row['motion_residual_m']-chosen_row['motion_residual_m']), lateral_margin))
   selected_reason = next(r['reason'] for r in rows if r['slot'] == selected.slot and r['receipt_ns'] == selected.time_ns)
-  return finish(selected, 'STATIONARY_TRACK_CONTINUITY' if selected is held and motion_reason is not None else
+  return finish(selected, 'TRIAL_SHARED_CURVATURE_PATH_CANDIDATE' if common_path_trials else
+                'TRIAL_STATIONARY_APPROACH_CANDIDATE' if selected_reason == 'TRIAL_STATIONARY_APPROACH' else
+                'STATIONARY_TRACK_CONTINUITY' if selected is held and motion_reason is not None else
                 'TRIAL_BOUNDARY_CONTINUITY_CANDIDATE' if selected_reason == 'TRIAL_BOUNDARY_CONTINUITY' else
                 'TRIAL_UNCERTAIN_MOTION_CANDIDATE' if selected_reason == 'TRIAL_UNCERTAIN_MOTION' else
                 'NEAREST_STABLE_MOTION_CANDIDATE')

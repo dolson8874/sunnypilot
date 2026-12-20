@@ -28,23 +28,31 @@ def observation_key(snapshot, target):
 class DisplayMemory:
   def __init__(self):
     self.positions = {}
+    self.body_sides = {}
     self.members = ()
+    self.recent_emphasis = None
     self.reasons = {}
 
   def clear(self):
     self.positions.clear()
+    self.body_sides.clear()
     self.members = ()
+    self.recent_emphasis = None
     self.reasons = {}
 
   def prune(self, snapshot, targets):
     live = {key for target in targets if (key := observation_key(snapshot, target)) is not None}
     self.positions = {k: v for k, v in self.positions.items() if k in live}
+    self.body_sides = {k: v for k, v in self.body_sides.items() if k in live}
     self.members = tuple(k for k in self.members if k in live)
+    if self.recent_emphasis not in live:
+      self.recent_emphasis = None
 
   def order(self, snapshot, targets, limit):
     available = sorted(targets, key=lambda t: (t.distance, t.slot))
     by_key = {key: t for t in available if (key := observation_key(snapshot, t)) is not None}
-    chosen = [by_key[k] for k in self.members if k in by_key][:limit]
+    preferred = (self.recent_emphasis,) if self.recent_emphasis in by_key else ()
+    chosen = [by_key[k] for k in dict.fromkeys((*preferred, *self.members)) if k in by_key][:limit]
     reasons = {t.slot: 'RETAINED_VALID_MEMBERSHIP' for t in chosen}
     for target in available:
       if target in chosen:
@@ -53,11 +61,16 @@ class DisplayMemory:
         chosen.append(target)
         reasons[target.slot] = 'AVAILABLE_PLACE'
       else:
-        farthest = max(chosen, key=lambda t: t.distance)
+        replaceable = [t for t in chosen if observation_key(snapshot, t) != self.recent_emphasis]
+        if not replaceable:
+          continue
+        farthest = max(replaceable, key=lambda t: t.distance)
         if target.distance+GENERAL_REORDER_MARGIN_M < farthest.distance:
           chosen[chosen.index(farthest)] = target
           reasons[farthest.slot] = 'REPLACED_BY_CLEARLY_NEARER_SLOT'
           reasons[target.slot] = 'CLEAR_DISTANCE_ADVANTAGE'
+    if preferred:
+      reasons[by_key[self.recent_emphasis].slot] = 'CURRENT_RECENT_EMPHASIS'
     self.reasons = reasons
     # Unprojectable members do not consume a place: remaining slots can fill it.
     return (*chosen, *(t for t in available if t not in chosen))
@@ -125,9 +138,15 @@ class EmphasisTracker:
     current = (publication.start_ns, publication.counter, publication.closed_ns)
     same = key == self.key and current == self.publication
     if evidence is not None:
+      # Selection details are recorded separately; do not multiply their IPC/
+      # JSON size by embedding the full accepted decision in every transition.
+      evidence = {k: v for k, v in evidence.items() if k not in ('selection_decision', 'selection_validation', 'alternatives')} if isinstance(evidence, dict) else evidence
       # A coalesced UI snapshot is not a missing CAN scan. Only the independent
       # ordered receiver may attest qualification across unobserved UI frames.
-      matches = (isinstance(evidence, dict) and evidence.get('revision') == REVISION and evidence.get('source') == 'normal_accepted_receiver_scans' and
+      matches = (isinstance(evidence, dict) and
+                 ((evidence.get('revision') == REVISION and evidence.get('source') == 'normal_accepted_receiver_scans') or
+                  (evidence.get('revision') == 3 and evidence.get('source') == 'normal_accepted_ranked_candidates' and
+                   evidence.get('qualification_basis') == 'consecutive_accepted_candidate_membership')) and
                  evidence.get('key') == key and evidence.get('publication') == current and
                  evidence.get('candidate_slot') == target.slot and type(evidence.get('count')) is int and
                  1 <= evidence['count'] <= self.required_scans and
@@ -173,7 +192,8 @@ class EmphasisTracker:
                    'counted_new_publication': not same,
                    'semantics': 'distinct normal accepted scans; not repeated draws or physical target identity'}
     if evidence is not None:
-      self.report.update(evidence_source='normal_accepted_receiver_scans', accepted_evidence=evidence,
+      self.report.update(evidence_source=evidence.get('source'), accepted_evidence=evidence,
+                         qualification_basis=evidence.get('qualification_basis', 'consecutive_accepted_single_candidate'),
                          counted_new_publication=False)
     self._record(now_ns)
     return target if ready else None
@@ -188,3 +208,66 @@ class EmphasisTracker:
       self.signature = signature
     self.report.update(transition_sequence=self.sequence_number, history=self.history, history_evictions=self.evictions,
                        history_columns=('sequence', 'ns', 'state', 'reason', 'observation_key', 'candidate_slot', 'highlighted_slot', 'count'))
+
+
+def accepted_candidate(snapshot, motion, now_ns, *, decision):
+  """Resolve only the receiver-owned current choice; never carry old coordinates."""
+  from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_AGE_NS
+  from openpilot.selfdrive.ui.onroad.defender_radar import target_is_current
+  proof = snapshot[10]
+  accepted = proof.get('selection_decision') or {}
+  validation = proof.get('selection_validation') or {}
+  decision.update(accepted, selection_authority='accepted_publication_receiver',
+                  accepted_decision_ns=accepted.get('decision_ns'), accepted_selected_slot=accepted.get('selected_slot'),
+                  accepted_selection_reason=accepted.get('selection_reason'), decision_ns=now_ns, draw_validation_ns=now_ns,
+                  receiver_validation=validation)
+  reason = validation.get('reason')
+  if not accepted:
+    reason = 'NO_ACCEPTED_SELECTION'
+  if validation.get('current_selection_status') == 'trial':
+    decision['selection_status'] = 'trial'
+  target = next((t for t in snapshot[0] if t.slot == accepted.get('selected_slot')), None)
+  publication = snapshot[3]
+  current = (publication.start_ns, publication.counter, publication.closed_ns) if publication is not None else None
+  if reason is None:
+    if (proof.get('source') not in ('normal_accepted_receiver_scans', 'normal_accepted_ranked_candidates') or proof.get('publication') != current
+        or proof.get('key') != observation_key(snapshot, target)):
+      reason = 'ACCEPTED_SELECTION_IDENTITY_MISMATCH'
+    elif target is None or not target_is_current(target, now_ns):
+      reason = 'EXPIRED_OR_FUTURE'
+    elif (type(validation.get('validated_ns')) is not int or
+          not 0 <= now_ns-validation['validated_ns'] <= MOTION_AGE_NS or
+          not 0 <= now_ns-motion.time_ns <= MOTION_AGE_NS or not 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS):
+      reason = 'STALE_SELECTION_VALIDATION'
+    elif motion.reason not in (None, 'STOPPED_WITHOUT_RECENT_HEADING'):
+      reason = motion.reason
+    elif validation.get('selected_slot') != target.slot:
+      reason = 'CURRENT_SELECTION_REVOKED'
+  decision['current_selection_veto'] = reason
+  if reason is not None:
+    decision.update(selected_slot=None, selection_reason=reason, selection_status='unconfirmed')
+    return None
+  return target
+
+
+def accepted_alternatives(snapshot, motion, now_ns):
+  """Only current members of the receiver's accepted pair, never a UI rerank."""
+  if snapshot is None or len(snapshot) <= 10:
+    return ()
+  outer = snapshot[10]
+  if outer.get('selection_revision') != 2 or outer.get('selection_validation', {}).get('reason') is not None:
+    return ()
+  valid = outer.get('selection_validation', {}).get('valid_slots', ())
+  result = []
+  for proof in outer.get('alternatives', ())[:1]:
+    slot = proof.get('candidate_slot')
+    if slot not in valid:
+      continue
+    alternate = {**outer, **proof,
+      'selection_decision': {**outer['selection_decision'], 'selected_slot': slot},
+      'selection_validation': {**outer['selection_validation'], 'selected_slot': slot}}
+    view = (*snapshot[:10], alternate)
+    target = accepted_candidate(view, motion, now_ns, decision={})
+    if target is not None and snapshot[2][slot] == ('occupied', None):
+      result.append((target, proof))
+  return tuple(result)

@@ -10,10 +10,10 @@ import raylib_nb as rl
 from openpilot.common.realtime import drop_realtime
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
-from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, Connector, Element, Item, RenderDiagnostics, render_payload, source_for
+from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, PROJECTION_READOUT_REVISION, Connector, Element, Item, RenderDiagnostics, render_payload, source_for
 from openpilot.selfdrive.ui.landrover.marker_journal import MarkerJournal
 from openpilot.selfdrive.ui.landrover.marker_pending import reject_pending_selection
-from openpilot.selfdrive.ui.landrover.marker_stability import DisplayMemory, EmphasisTracker, REVISION as DISPLAY_STABILITY_REVISION, observation_key
+from openpilot.selfdrive.ui.landrover.marker_stability import DisplayMemory, EmphasisTracker, accepted_candidate, accepted_alternatives, REVISION as DISPLAY_STABILITY_REVISION, observation_key
 from openpilot.selfdrive.ui.landrover.lead_distance import LEAD_SOURCE_REVISION, LeadObservation, read_lead_one
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
 from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_text
@@ -37,6 +37,7 @@ MAX_SURROUNDING_MARKERS = 4
 LEAD_MARKER_SIZE = (56., 44.)
 SURROUNDING_LABEL_BOUNDS = (112., 64.)
 GENERAL_MARKER_SIZE = (30., 24.)
+AMBIGUOUS_PRIMARY_SIZE = (44., 34.)
 LEAD_SLOT_SIZE = 48.
 SURROUNDING_SLOT_SIZE = 42.
 MARKER_OUTLINE = 5.
@@ -94,12 +95,14 @@ class DefenderLeadMarkers:
     self._readout_backgrounds = ()
     self._readout_cells = ()
     self._readout_layout_reason = None
+    self._display_layout = None
     self.camera_context = None
     self.viewport_context = None
     self.model_clock_context = None
     self._motion = Motion()
     self._stationary = StationaryTrack()
     self._last_motion = None
+    self._last_accepted_proof = None
     self.projection_gate_reason = None
     self._effective_projection_gate = None
     self.started_frame = None
@@ -110,6 +113,9 @@ class DefenderLeadMarkers:
     self._layout_key, self._layout_plan = None, ()
     self._layout_hits = self._layout_misses = 0
     self._emphasis = EmphasisTracker()
+    self._alternative_emphasis = EmphasisTracker()
+    self._secondary_candidate = None
+    self._ambiguous_pair = False
     self._calculated_candidate = None
     self._highlighted = None
     self._display_memory = DisplayMemory()
@@ -127,6 +133,7 @@ class DefenderLeadMarkers:
     self.distance_comparison = False
     self._motion = Motion()
     self._last_motion = None
+    self._last_accepted_proof = None
     self.suppress(reason)
     self._enabled = False
     self._stop.set()
@@ -202,7 +209,7 @@ class DefenderLeadMarkers:
                    receipt_time_semantics='Event.logMonoTime',
                    decision=decision, sampled_audit=sampled, trace=trace, display_transitions=events,
                    transition_history_gap=gap, transition_history_gap_total=display_gap_total,
-                   sample_matches_current_decision=sample is not None and sample['audit_ns'] == decision.get('decision_ns'),
+                   sample_matches_current_decision=sample is not None and sample.get('authoritative_selection', True) and sample['audit_ns'] == decision.get('decision_ns'),
                    sample_age_ms=(now - sample['audit_ns']) / 1e6 if sample is not None else None,
                    coalesced_changes=self._coalesced_changes,
                    last_scan_result=result._asdict() if result is not None else None, decode_counts=dict(snapshot[5]),
@@ -270,6 +277,7 @@ class DefenderLeadMarkers:
     self._motion = Motion()
     self._motion_poll_report = {}
     self._last_motion = None
+    self._last_accepted_proof = None
     self._last_model_current = False
     self._snapshot = None
     self._pending_audit = None
@@ -318,12 +326,23 @@ class DefenderLeadMarkers:
                                 (self._motion_poll_report, self._receiver_process_report))
       context = {'display_cache': {**self._projection_cache.report(), 'layout_hits': self._layout_hits, 'layout_misses': self._layout_misses}, 'receiver_process': draw_report,
                  'marker_draw_cost': {**self._draw_cost, 'semantics': 'completed draws before this handoff; thread CPU and wall cumulative'},
-                 'receiver_process_revision': 3,
+                 'receiver_process_revision': 5,
                  'source_stream_epochs': tuple(source_epochs),
                  'distance_comparison_enabled': self.distance_comparison,
                  'general_slot_evaluation': self._general_preview,
                  'display_stability_revision': DISPLAY_STABILITY_REVISION,
+                 'projection_readout_revision': PROJECTION_READOUT_REVISION,
+                 'emphasis_semantics': 'accepted_scan_qualification; projection visibility is separate',
+                 'display_layout': self._display_layout,
                  'emphasis': dict(self._emphasis.report),
+                 'alternative_emphasis': {k: v for k, v in self._alternative_emphasis.report.items()
+                   if k not in ('history', 'history_columns', 'accepted_evidence')},
+                 'ranked_candidate_display': {'revision': 1, 'ambiguous_pair': self._ambiguous_pair,
+                   'primary_slot': self._calculated_candidate.slot if self._calculated_candidate is not None else None,
+                   'alternative_slot': self._secondary_candidate.slot if self._secondary_candidate is not None else None,
+                   'numbers_source': 'primary candidate only; alternative never replaces leadOne',
+                   'primary_color': 'radar cyan', 'alternative_color': 'surrounding orange',
+                   'semantics': 'debug hypotheses only; no model, radarState, ACC or control input'},
                  'motion_selection_revision': MOTION_SELECTION_REVISION, 'projection_gate': self._effective_projection_gate,
                  'projection_semantics': 'observed model ground only; never used to select radar candidates',
                  'lead_source_revision': LEAD_SOURCE_REVISION,
@@ -337,11 +356,16 @@ class DefenderLeadMarkers:
                  'readout_cells_draw_sequence': self._render_diagnostics.draw_sequence, 'readout_cells_draw_ns': now_ns,
                  'numbers_semantics': 'distance cell; actual speed strings and coordinates are in readout_cells',
                  'colors_rgba': {role: (color.r, color.g, color.b, color.a) for role, color in
-                                 (('model', COMMA_COLOR), ('radar', RADAR_COLOR), ('surrounding', SURROUNDING_COLOR), ('trial', TRIAL_COLOR))},
+                                 (('model', COMMA_COLOR), ('radar', RADAR_COLOR), ('radar_alternative', SURROUNDING_COLOR),
+                                 ('surrounding', SURROUNDING_COLOR), ('trial', TRIAL_COLOR))},
                  'lifecycle_columns': ['slot', 'host_generation', 'boundary_reason', 'index_raw', 'classification_raw',
                                        'reinitialized', 'consecutive_publication', 'publication_counter_u8'],
                  'draw_time_semantics': 'CLOCK_MONOTONIC sampled at marker draw entry, before drawing commands'}
       received = snapshot
+      accepted_proof = received[10] if received is not None and len(received) > 10 else None
+      if isinstance(accepted_proof, dict) and accepted_proof.get('selection_revision') in (1, 2):
+        accepted_proof = {k: v for k, v in accepted_proof.items() if k != 'selection_decision'}
+        accepted_proof['selection_decision_location'] = 'selection.decision: accepted_* and motion; current veto is separate'
       context['receiver_observation'] = ({
         'publication': received[3]._asdict() if received[3] is not None else None,
         'last_scan_result': received[4]._asdict() if received[4] is not None else None,
@@ -351,7 +375,7 @@ class DefenderLeadMarkers:
         'motion_poll': draw_poll,
         'process': draw_report,
         'observation_matches_draw': drawn_receiver is not None,
-        'accepted_candidate': received[10] if len(received) > 10 else None,
+        'accepted_candidate': accepted_proof,
         'source_stream_epoch': received[9] if len(received) > 9 else None,
         'semantics': 'snapshot captured at draw entry; cached draw item provenance remains recorded separately',
       } if received is not None else None)
@@ -364,6 +388,9 @@ class DefenderLeadMarkers:
   def suppress(self, reason):
     self._display_memory.clear()
     self._emphasis.clear(reason)
+    self._alternative_emphasis.clear(reason)
+    self._secondary_candidate = None
+    self._ambiguous_pair = False
     self._highlighted = None
     self._last_targets = None
     self._calculated_candidate = None
@@ -373,11 +400,14 @@ class DefenderLeadMarkers:
     self._readout_cells = ()
     self._readout_layout_reason = reason
     self._general_preview = {'time_ns': time.monotonic_ns(), 'gate': reason, 'slots': {}}
+    self._display_layout = None
     self._record_render(time.monotonic_ns(), None, None, None, False, None, (), gate=reason)
 
   def draw(self, rect, renderer, sm, show_surrounding=False, *, metric=True, bottom_debug=False, right_debug=False, alert_height=0, all_slots=False):
     cpu_start, wall_start = time.thread_time_ns(), time.perf_counter_ns()
     self._start()
+    self._display_layout = {'bottom_debug': bool(bottom_debug), 'right_debug': bool(right_debug),
+                            'alert_height_px': alert_height, 'surrounding_enabled': bool(show_surrounding or all_slots)}
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN' if self.distance_comparison else 'OPTION_OFF'}
     self._readout_backgrounds = ()
     self._readout_cells = ()
@@ -405,6 +435,7 @@ class DefenderLeadMarkers:
       self._stationary.clear()
       self._display_memory.clear()
       self._emphasis.clear('SOURCE_EPOCH_CHANGED')
+      self._alternative_emphasis.clear('SOURCE_EPOCH_CHANGED')
       self._last_targets = None
       self._last_receiver_epoch = epoch
     renderer = self._projection_cache.bind(renderer)
@@ -422,7 +453,8 @@ class DefenderLeadMarkers:
     targets = snapshot[0] if snapshot is not None else self._targets if self._observer is None else ()
     expired = len(self._markers) >= 2 and self._markers[1] is not None and not target_is_current(self._markers[1], now_ns)
     motion_expired = not 0 <= now_ns-min(motion.time_ns, motion.car_ns) <= MOTION_AGE_NS
-    refresh = (targets is not self._last_targets or model_time != self._last_model_time or expired
+    accepted_proof = snapshot[10] if snapshot is not None and len(snapshot) > 10 else None
+    refresh = (accepted_proof is not self._last_accepted_proof or targets is not self._last_targets or model_time != self._last_model_time or expired
                or motion is not self._last_motion or model_current != self._last_model_current
                or (motion_expired and len(self._markers) >= 2 and self._markers[1] is not None))
     if refresh:
@@ -430,10 +462,22 @@ class DefenderLeadMarkers:
       decision = {'decision_ns': now_ns, 'model_ns': model_time, 'publication': publication}
       audit = {'audit_ns': now_ns, 'model_ns': model_time, 'selection_audit_publication': publication} if self._diagnostics.audit_due(now_ns) else None
       lifecycles = snapshot[7] if snapshot is not None and len(snapshot) > 7 else ()
-      radar, paired = select_motion_target(targets, motion, now_ns, audit=audit, decision=decision,
-                                          stationary=self._stationary, lifecycles=lifecycles,
-                                          receipts=snapshot[1] if snapshot is not None else None,
-                                          continuity=snapshot[8].get('continuity', ()) if snapshot is not None and len(snapshot) > 8 else ())
+      proof = snapshot[10] if snapshot is not None and len(snapshot) > 10 else None
+      authoritative = isinstance(proof, dict) and proof.get('selection_revision') in (1, 2)
+      if not authoritative or audit is not None:
+        # Sampled current geometry is diagnostic only when the receiver owns
+        # this publication. It must not select a different slot in the UI.
+        radar, paired = select_motion_target(targets, motion, now_ns, audit=audit,
+                                            decision=None if authoritative else decision,
+                                            stationary=None if authoritative else self._stationary, lifecycles=lifecycles,
+                                            receipts=snapshot[1] if snapshot is not None else None,
+                                            continuity=snapshot[8].get('continuity', ()) if snapshot is not None and len(snapshot) > 8 else ())
+      if authoritative:
+        radar, paired = accepted_candidate(snapshot, motion, now_ns, decision=decision), False
+        if audit is not None:
+          audit['selection_semantics'] = 'current diagnostic geometry; accepted receiver decision is authoritative'
+          audit['accepted_selected_slot'] = decision.get('selected_slot')
+          audit['authoritative_selection'] = False
       radar = reject_pending_selection(radar, snapshot, decision, audit, self._stationary)
       if audit is not None:
         self._diagnostics.record_sample(audit)
@@ -445,47 +489,66 @@ class DefenderLeadMarkers:
       self._last_model_time = model_time
       self._last_model_current = model_current
       self._last_motion = motion
+      self._last_accepted_proof = accepted_proof
 
     candidate = self._calculated_candidate
+    evidence = snapshot[10] if snapshot is not None and len(snapshot) > 10 else None
+    self._ambiguous_pair = bool(isinstance(evidence, dict) and evidence.get('selection_validation', {}).get('ambiguous_pair'))
+    radar_size = AMBIGUOUS_PRIMARY_SIZE if self._ambiguous_pair else LEAD_MARKER_SIZE
     candidate_projection = {}
     emphasis_gate = projection_gate
     if candidate is not None and emphasis_gate is None:
-      if self._project(candidate, now_ns, rect, renderer, audit=candidate_projection) is None:
+      if self._project(candidate, now_ns, rect, renderer, radar_size, audit=candidate_projection) is None:
         emphasis_gate = candidate_projection.get('reason') or 'PROJECTION_UNAVAILABLE'
     evidence = snapshot[10] if snapshot is not None and len(snapshot) > 10 else None
-    highlighted = self._emphasis.update(candidate, snapshot, now_ns, emphasis_gate, evidence=evidence)
+    # Qualification belongs to current accepted observations. Ground projection
+    # can hide a marker without discarding that observation or its readout.
+    qualified = self._emphasis.update(candidate, snapshot, now_ns, evidence=evidence)
+    alternatives = accepted_alternatives(snapshot, motion, now_ns) if candidate is not None else ()
+    if alternatives:
+      alternative, alternative_proof = alternatives[0]
+      secondary = self._alternative_emphasis.update(alternative, snapshot, now_ns, evidence=alternative_proof)
+    else:
+      self._alternative_emphasis.clear('NO_CURRENT_ALTERNATIVE')
+      secondary = None
+    self._secondary_candidate = secondary
+    self._ambiguous_pair = bool(isinstance(evidence, dict) and
+      evidence.get('selection_validation', {}).get('ambiguous_pair'))
+    highlighted = qualified if emphasis_gate is None else None
+    self._emphasis.report.update(projection_reason=emphasis_gate, marker_allowed=highlighted is not None)
     self._highlighted = highlighted
     previous_lead = self._lead_one
     self._lead_one = read_lead_one(sm, now_ns, self.started_frame)
-    vision, radar, paired = self._lead_one.target, highlighted, False
+    vision, radar, paired = self._lead_one.target, qualified, False
     self._markers = (vision, candidate, paired)
     projections = [{}, {}]
     if projection_gate is None:
       vision_point = self._project(vision, now_ns, rect, renderer, audit=projections[0])
-      radar_point = self._project(radar, now_ns, rect, renderer, audit=projections[1])
+      radar_point = self._project(radar, now_ns, rect, renderer, radar_size, audit=projections[1])
       if vision is None:
         projections[0]['reason'] = self._lead_one.projection_reason
     else:
       vision_point = radar_point = None
       for projection in projections:
         projection['reason'] = projection_gate
-    if radar is None and candidate is not None and projection_gate is None:
+    if highlighted is None and candidate is not None and projection_gate is None:
       projections[1]['reason'] = emphasis_gate or 'EMPHASIS_'+self._emphasis.report['reason']
       projections[1]['candidate_projection'] = candidate_projection
     projections[0]['data_source'] = 'radarState.leadOne'
     projections[0]['event_ns'] = self._lead_one.event_ns
     state = ('NO_RADAR_CANDIDATE' if candidate is None else
              'RADAR_NOT_PROJECTED' if projection_gate is not None else
-             'EMPHASIS_WAITING' if radar is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE')
+             'EMPHASIS_WAITING' if qualified is None else 'RADAR_NOT_PROJECTED' if radar_point is None else 'RADAR_VISIBLE')
     # Legacy v2 means projected lead state, not final text/panel success.
     self._diagnostics.record_display(state, candidate.slot if candidate is not None else None, now_ns)
     triangles, labels, readouts, surrounding, connections = {}, [], [], [], []
     slot_projections = {}
-    occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles)
+    occupied = self._draw_leads(rect, vision_point, radar_point, paired, audit=triangles, radar_size=radar_size)
+    self._lead_marker_bounds = tuple(occupied)
     readout_bounds = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug,
                                          alert_height=alert_height) if vision is not None or radar is not None or self._lead_one.distance_m is not None else None
     readout_layout = (self._readout_layout(readout_bounds, vision, radar, metric=metric, comparison=self.distance_comparison,
-                                            lead_one=self._lead_one)
+                                            lead_one=self._lead_one, radar_label=(f'?{radar.slot:02d}' if self._ambiguous_pair and radar is not None else None))
                       if readout_bounds is not None else None)
     self._readout_layout_reason = (readout_layout['reason'] if readout_layout is not None else
                                    'NO_TARGET' if vision is None and radar is None else 'NO_READOUT_SPACE')
@@ -494,23 +557,40 @@ class DefenderLeadMarkers:
     if self.distance_comparison:
       self._candidate_display['reason'] = ('NO_RADAR_CANDIDATE' if radar is None else
                                             self._readout_layout_reason if readout_bounds is None else 'NOT_DRAWN')
+    secondary_projection = {'reason': projection_gate or 'NO_QUALIFIED_ALTERNATIVE',
+                            'candidate_role': 'ambiguous_alternative', 'primary_slot': radar.slot if radar is not None else None}
+    secondary_triangle = Element(reason=secondary_projection['reason'])
+    secondary_label = Element(reason='NO_ALTERNATIVE_MARKER')
+    secondary_point = None
+    if secondary is not None and projection_gate is None:
+      secondary_point = self._project(secondary, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=secondary_projection)
+      if secondary_point is not None:
+        protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
+        geometry = self._general_marker_geometry(secondary_point, rect, occupied+reserved_readouts+protected, secondary)
+        if geometry is None:
+          secondary_projection['reason'], secondary_point = 'ALTERNATIVE_LAYOUT_OVERLAP', None
+        else:
+          bounds, offset = geometry
+          self._draw_marker(secondary_point, SURROUNDING_COLOR, SURROUNDING_COLOR, GENERAL_MARKER_SIZE, top_offset=offset)
+          secondary_triangle = Element(True, None, None, tuple(secondary_point), (bounds.x, bounds.y, bounds.width, bounds.height))
+          secondary_projection.update(reason=None, marker_top_offset_px=offset, source_pairing=False,
+                                      marker_layout_reason='SEPARATE_UPPER_BODY' if offset else 'ORIGINAL_ANCHOR_BODY')
+          body_key = observation_key(snapshot, secondary)
+          if body_key is not None and offset:
+            self._display_memory.body_sides[body_key] = -1 if offset < 0 else 1
+          occupied.append(bounds)
+          self._lead_marker_bounds = tuple(occupied)
+    excluded_candidates = {t.slot for t in (radar, secondary) if t is not None}
     live_general = (tuple(o.target for o in snapshot[6] if o.state == 'occupied' and o.reason in (None, 'RANGE_FILTER')
                           and o.target is not None and target_is_current(o.target, now_ns))
                     if snapshot is not None and len(snapshot) > 6 and snapshot[6] else
                     tuple(t for t in targets if target_is_current(t, now_ns)))
     self._display_memory.prune(snapshot, live_general)
-    if occupied and radar_point is not None:
-      anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
-      reserved = occupied + reserved_readouts
-      owner = triangles.get('radar')
-      label_bounds = self._stable_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels,
-                                           connections=connections, owner=owner.bounds if owner is not None else None,
-                                           placement_audit=projections[1], trial=bool(self._diagnostics.decision and self._diagnostics.decision.get('selection_status') == 'trial'))
-      if label_bounds is not None:
-        occupied.append(label_bounds)
-
+    if radar is not None and show_surrounding and not all_slots:
+      self._display_memory.recent_emphasis = observation_key(snapshot, radar)
     general_triangles = {}
-    if (show_surrounding or all_slots) and projection_gate is None:
+    surrounding_enabled = (show_surrounding or all_slots) and projection_gate is None
+    if surrounding_enabled:
       mode_changed = all_slots != getattr(self, '_surrounding_all_slots', False)
       all_source_changed = (all_slots and snapshot is not None and len(snapshot) > 6
                             and (self._surrounding_origin is None or len(self._surrounding_origin) <= 6
@@ -520,17 +600,58 @@ class DefenderLeadMarkers:
           self._surrounding = tuple(s.target for s in snapshot[6]
                                     if s.state == 'occupied' and s.reason in (None, 'RANGE_FILTER') and s.target is not None and s.target.distance > 0
                                     and all(math.isfinite(v) for v in (s.target.distance, s.target.lateral, s.target.speed))
-                                    and (radar is None or s.slot != radar.slot))
+                                    and s.slot not in excluded_candidates)
         else:
           general = (tuple(s.target for s in snapshot[6] if s.state == 'occupied' and s.reason in (None, 'RANGE_FILTER')
                            and s.target is not None) if snapshot is not None and len(snapshot) > 6 and snapshot[6] else targets)
           preview = {'time_ns': now_ns, 'mode': 'normal_max4', 'slots': {}, 'gate': None,
                      'semantics': 'layout preselection, not actual drawing; see render items'}
-          reserved_general = occupied + reserved_readouts + self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
-          self._surrounding = self._visible_surrounding(general, radar, reserved_general, now_ns, rect, renderer, audit=preview['slots'])
+          protected_regions = self._full_mode_reservations(rect, bottom_debug, right_debug, alert_height)
+          reserved_general = occupied + reserved_readouts + [r for _, r in protected_regions]
+          reservation_kinds = (['lead_marker']*len(occupied)+['numeric_readout']*len(reserved_readouts)
+                               +[k for k, _ in protected_regions])
+          self._surrounding = self._visible_surrounding(general, radar, reserved_general, now_ns, rect, renderer,
+                                                       audit=preview['slots'], reservation_kinds=reservation_kinds, excluded_slots=excluded_candidates)
           self._general_preview = preview
         self._surrounding_origin = snapshot
         self._surrounding_all_slots = all_slots
+    else:
+      if projection_gate is not None:
+        self._display_memory.clear()
+      else:
+        self._display_memory.members = ()
+        self._display_memory.recent_emphasis = None
+      self._surrounding = ()
+      self._surrounding_origin = None
+      self._surrounding_all_slots = False
+      self._general_preview = {'time_ns': now_ns, 'gate': projection_gate or 'OPTION_OFF', 'slots': {}}
+
+    if occupied and radar_point is not None:
+      anchor = vision_point if paired and vision_point is not None and math.dist(vision_point, radar_point) < 40. else radar_point
+      reserved = occupied + reserved_readouts
+      # Place the lead's number around valid ordinary marker bodies, rather
+      # than making an already placed number hide those bodies on this draw.
+      for target in self._surrounding if not all_slots else ():
+        point = self._project(target, now_ns, rect, renderer, GENERAL_MARKER_SIZE)
+        if point is not None:
+          reserved.append(self._marker_bounds(point, GENERAL_MARKER_SIZE))
+      owner = triangles.get('radar')
+      label_bounds = self._stable_slot_label(radar, anchor, rect, reserved, RADAR_COLOR, LEAD_SLOT_SIZE, lead=True, audit=labels,
+                                           connections=connections, owner=owner.bounds if owner is not None else None,
+                                           placement_audit=projections[1], trial_prefix=self._ambiguous_pair, trial=bool(self._diagnostics.decision and self._diagnostics.decision.get('selection_status') == 'trial'))
+      if label_bounds is not None:
+        occupied.append(label_bounds)
+
+    if secondary_point is not None:
+      alt_labels = []
+      reserved = occupied+reserved_readouts+self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
+      bounds = self._stable_slot_label(secondary, secondary_point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE,
+                                      alternates=True, trial=True, trial_prefix=True, audit=alt_labels,
+                                      connections=connections, owner=secondary_triangle.bounds, placement_audit=secondary_projection)
+      secondary_label = alt_labels[0]
+      if bounds is not None:
+        occupied.append(bounds)
+    if surrounding_enabled:
       protected = self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
       self._draw_surrounding(now_ns, rect, renderer, occupied, readout_bounds, audit=surrounding,
                              all_slots=all_slots, protected=protected,
@@ -538,15 +659,6 @@ class DefenderLeadMarkers:
       if all_slots:
         self._general_preview = {'time_ns': now_ns, 'mode': 'all_occupied_slots', 'slots': slot_projections,
                                  'gate': None, 'semantics': 'projection attempts; actual draw calls are in render items'}
-    else:
-      if projection_gate is not None:
-        self._display_memory.clear()
-      else:
-        self._display_memory.members = ()
-      self._surrounding = ()
-      self._surrounding_origin = None
-      self._surrounding_all_slots = False
-      self._general_preview = {'time_ns': now_ns, 'gate': projection_gate or 'OPTION_OFF', 'slots': {}}
 
     if not all_slots and (show_surrounding and projection_gate is None):
       # A formerly highlighted, still-valid slot gets its ordinary place first.
@@ -578,7 +690,7 @@ class DefenderLeadMarkers:
       for i, (role, target) in enumerate((('model', vision), ('radar', radar))):
         # Forty general slots plus empty lead placeholders must not overflow
         # the 41-item journal bound. Real observations always take precedence.
-        if target is None and len(surrounding) == RADAR_SLOT_COUNT and not (role == 'model' and self._lead_one.distance_m is not None):
+        if target is None and len(surrounding)+(secondary is not None) == RADAR_SLOT_COUNT and not (role == 'model' and self._lead_one.distance_m is not None):
           continue
         reason = projections[i].get('reason') or 'DRAW_NOT_OBSERVED'
         triangle = triangles.get(role, Element(reason=reason))
@@ -586,6 +698,11 @@ class DefenderLeadMarkers:
         numbers = readouts[i] if len(readouts) == 2 else Element(reason='NO_READOUT_SPACE' if occupied else reason)
         items.append(Item(role, target, source_for(target, self._marker_origin), triangle, label, numbers, projections[i].get('anchor'),
                           line_results.get(target.slot, Connector(reason='ADJACENT' if label.drawn else 'NO_LABEL')) if target is not None and i else Connector(reason='NOT_APPLICABLE'), dict(projections[i])))
+      if secondary is not None:
+        items.append(Item('radar_alternative', secondary, source_for(secondary, self._marker_origin),
+                          secondary_triangle, secondary_label, Element(reason='PRIMARY_READOUT_ONLY'),
+                          secondary_projection.get('anchor'), line_results.get(secondary.slot, Connector(reason='NO_LABEL')),
+                          dict(secondary_projection)))
       for target, element in surrounding:
         items.append(Item('surrounding', target, source_for(target, self._surrounding_origin),
                           general_triangles.get(target.slot, Element(reason='NOT_ATTEMPTED')), element, Element(reason='NOT_APPLICABLE'), element.anchor,
@@ -635,7 +752,7 @@ class DefenderLeadMarkers:
       return point
     return None
 
-  def _draw_leads(self, rect, vision_point, radar_point, paired, *, audit=None):
+  def _draw_leads(self, rect, vision_point, radar_point, paired, *, audit=None, radar_size=LEAD_MARKER_SIZE):
     if paired and vision_point is not None and radar_point is not None and math.dist(vision_point, radar_point) < 40.:
       self._draw_marker(vision_point, COMMA_COLOR, RADAR_COLOR)
       bounds = self._marker_bounds(vision_point, LEAD_MARKER_SIZE)
@@ -644,34 +761,71 @@ class DefenderLeadMarkers:
                       for role in ('model', 'radar'))
       return [bounds]
 
-    leads = [(point, color) for point, color in ((vision_point, COMMA_COLOR), (radar_point, RADAR_COLOR)) if point is not None]
+    leads = [(point, color, size) for point, color, size in
+             ((vision_point, COMMA_COLOR, LEAD_MARKER_SIZE), (radar_point, RADAR_COLOR, radar_size)) if point is not None]
     offsets = [0.] * len(leads)
-    if len(leads) == 2 and rl.check_collision_recs(*(self._marker_bounds(point, LEAD_MARKER_SIZE) for point, _ in leads)):
+    if len(leads) == 2 and rl.check_collision_recs(*(self._marker_bounds(point, size) for point, _, size in leads)):
       leads.sort(key=lambda lead: lead[0][0])
-      half_width = LEAD_MARKER_SIZE[0] / 2
+      half_width = leads[0][2][0] / 2
+      right_half = leads[1][2][0] / 2
+      separation = half_width+right_half+4.
       # Place the two triangle bodies next to each other without moving either tip.
       left_limit = rect.x + half_width + 2.
-      right_limit = rect.x + rect.width - half_width - 2.
+      right_limit = rect.x + rect.width - right_half - 2.
       left_x, right_x = leads[0][0][0], leads[1][0][0]
       center = (left_x + right_x) / 2
-      left_center = max(left_limit, min(center - half_width - 2., right_limit - LEAD_MARKER_SIZE[0] - 4.))
-      right_center = left_center + LEAD_MARKER_SIZE[0] + 4.
+      left_center = max(left_limit, min(center - separation/2, right_limit - separation))
+      right_center = left_center + separation
       offsets = [left_center - left_x, right_center - right_x]
 
     occupied = []
-    for (point, color), offset in zip(leads, offsets, strict=True):
-      self._draw_marker(point, color, color, top_offset=offset)
-      bounds = self._marker_bounds(point, LEAD_MARKER_SIZE, offset)
+    for (point, color, size), offset in zip(leads, offsets, strict=True):
+      if size == LEAD_MARKER_SIZE:
+        self._draw_marker(point, color, color, top_offset=offset)
+      else:
+        self._draw_marker(point, color, color, size, top_offset=offset)
+      bounds = self._marker_bounds(point, size, offset)
       occupied.append(bounds)
       if audit is not None:
         audit['model' if color == COMMA_COLOR else 'radar'] = Element(True, None, None, tuple(point),
                                                                                     (bounds.x, bounds.y, bounds.width, bounds.height))
     return occupied
 
-  def _visible_surrounding(self, targets, radar, occupied, now_ns, rect, renderer, *, audit=None):
-    available = tuple(t for t in targets if (radar is None or t.slot != radar.slot)
+  def _general_marker_geometry(self, point, rect, reserved, target=None):
+    """Keep the projected tip fixed; separate only the triangle's upper body.
+
+    Like the existing two-lead drawing, shared/nearby tips can overlap. This
+    never pairs sources or says that they refer to the same physical vehicle.
+    """
+    plain = self._marker_bounds(point, GENERAL_MARKER_SIZE)
+    leads = getattr(self, '_lead_marker_bounds', ())
+    overlaps = [r for r in reserved if rl.check_collision_recs(plain, r)]
+    if not overlaps:
+      return plain, 0.
+    if any(r not in leads for r in overlaps):
+      return None
+    half = GENERAL_MARKER_SIZE[0]/2
+    offsets = tuple(center-point[0] for center in
+                    (min(r.x for r in overlaps)-half-4., max(r.x+r.width for r in overlaps)+half+4.))
+    key = observation_key(self._display_snapshot, target)
+    preferred = self._display_memory.body_sides.get(key)
+    for offset in sorted(offsets, key=lambda value: ((-1 if value < 0 else 1) != preferred, abs(value))):
+      if abs(offset) > LEAD_MARKER_SIZE[0]+GENERAL_MARKER_SIZE[0]+4.:
+        continue
+      bounds = self._marker_bounds(point, GENERAL_MARKER_SIZE, offset)
+      body = rl.Rectangle(point[0]+offset-half, bounds.y, GENERAL_MARKER_SIZE[0], bounds.height)
+      if (bounds.x < rect.x+2. or bounds.x+bounds.width > rect.x+rect.width-2. or
+          any(rl.check_collision_recs(body, r) for r in leads) or
+          any(rl.check_collision_recs(bounds, r) for r in reserved if r not in leads)):
+        continue
+      return bounds, offset
+    return None
+
+  def _visible_surrounding(self, targets, radar, occupied, now_ns, rect, renderer, *, audit=None, reservation_kinds=(), excluded_slots=()):
+    available = tuple(t for t in targets if t.slot not in excluded_slots and (radar is None or t.slot != radar.slot)
                       and t.distance > 0 and all(math.isfinite(v) for v in (t.distance, t.lateral, t.speed)))
     visible, reserved = [], list(occupied)
+    kinds = list(reservation_kinds) if len(reservation_kinds) == len(reserved) else ['reserved']*len(reserved)
     for target in self._display_memory.order(self._display_snapshot, available, MAX_SURROUNDING_MARKERS):
       projection = {'membership_reason': self._display_memory.reasons.get(target.slot, 'NORMAL_SLOT_LIMIT')}
       if audit is not None:
@@ -683,26 +837,38 @@ class DefenderLeadMarkers:
       if point is None:
         continue
       bounds = self._marker_bounds(point, GENERAL_MARKER_SIZE)
-      if not any(rl.check_collision_recs(bounds, other) for other in reserved):
+      geometry = self._general_marker_geometry(point, rect, reserved, target)
+      if geometry is not None:
+        bounds, offset = geometry
+        projection.update(marker_top_offset_px=offset, marker_layout_reason='SEPARATE_UPPER_BODY' if offset else 'ORIGINAL_ANCHOR_BODY',
+                          source_pairing=False)
         visible.append(target)
         reserved.append(bounds)
+        kinds.append('ordinary_marker')
       else:
         projection['reason'] = 'NORMAL_LAYOUT_OVERLAP'
+        projection['blocked_by'] = [(kind, (other.x, other.y, other.width, other.height))
+                                    for kind, other in zip(kinds, reserved, strict=True)
+                                    if rl.check_collision_recs(bounds, other)][:4]
     return tuple(visible)
 
   @staticmethod
   def _full_mode_reserved(rect, bottom_debug, right_debug, alert_height):
+    return [r for _, r in DefenderLeadMarkers._full_mode_reservations(rect, bottom_debug, right_debug, alert_height)]
+
+  @staticmethod
+  def _full_mode_reservations(rect, bottom_debug, right_debug, alert_height):
     scale = .5 if rect.height < 700 else 1.
     reserved = []
     gear = gear_readout_rect(rect, 440. * scale, bottom_debug=bottom_debug, right_debug=right_debug, alert_height=alert_height)
     if gear is not None:
       # Reserve the gear, receive status and driver-icon stack as one area.
-      reserved.append(rl.Rectangle(rect.x, gear.y, gear.x - rect.x + gear.width, rect.y + rect.height - gear.y))
+      reserved.append(('gear_status_icons', rl.Rectangle(rect.x, gear.y, gear.x - rect.x + gear.width, rect.y + rect.height - gear.y)))
     bottom = max(alert_height, 61. if bottom_debug else 0.)
     if bottom:
-      reserved.append(rl.Rectangle(rect.x, rect.y + rect.height - bottom, rect.width, bottom))
+      reserved.append(('alert_or_bottom_debug', rl.Rectangle(rect.x, rect.y + rect.height - bottom, rect.width, bottom)))
     if right_debug:
-      reserved.append(rl.Rectangle(rect.x + rect.width - 224., rect.y, 224., rect.height))
+      reserved.append(('right_debug', rl.Rectangle(rect.x + rect.width - 224., rect.y, 224., rect.height)))
     return reserved
 
   def _draw_surrounding(self, now_ns, rect, renderer, occupied, readout_bounds, *, audit=None, all_slots=False,
@@ -720,7 +886,8 @@ class DefenderLeadMarkers:
       self._layout_hits += 1
       for target, (projection, element, requests, triangle) in zip(self._surrounding, self._layout_plan, strict=True):
         if triangle.drawn:
-          self._draw_marker(triangle.anchor, SURROUNDING_COLOR, SURROUNDING_COLOR, GENERAL_MARKER_SIZE)
+          self._draw_marker(triangle.anchor, SURROUNDING_COLOR, SURROUNDING_COLOR, GENERAL_MARKER_SIZE,
+                            top_offset=projection.get('marker_top_offset_px', 0.))
         if element.drawn:
           bounds = rl.Rectangle(*element.bounds)
           rl.draw_rectangle_rounded(bounds, .12, 8, rl.Color(0, 0, 0, 230))
@@ -749,12 +916,18 @@ class DefenderLeadMarkers:
       point = self._project(target, now_ns, rect, renderer, GENERAL_MARKER_SIZE, audit=projection)
       triangle = Element(reason=projection['reason'], anchor=projection.get('anchor'))
       if point is not None:
-        marker_bounds = self._marker_bounds(point, GENERAL_MARKER_SIZE)
-        if any(rl.check_collision_recs(marker_bounds, r) for r in reserved):
+        geometry = self._general_marker_geometry(point, rect, reserved, target)
+        if geometry is None:
           projection['reason'], point = 'GENERAL_MARKER_OVERLAP', None
           triangle = Element(reason=projection['reason'], anchor=projection.get('anchor'))
         else:
-          self._draw_marker(point, SURROUNDING_COLOR, SURROUNDING_COLOR, GENERAL_MARKER_SIZE)
+          marker_bounds, offset = geometry
+          body_key = observation_key(self._display_snapshot, target)
+          if body_key is not None and offset:
+            self._display_memory.body_sides[body_key] = -1 if offset < 0 else 1
+          projection.update(marker_top_offset_px=offset, marker_layout_reason='SEPARATE_UPPER_BODY' if offset else 'ORIGINAL_ANCHOR_BODY',
+                            source_pairing=False)
+          self._draw_marker(point, SURROUNDING_COLOR, SURROUNDING_COLOR, GENERAL_MARKER_SIZE, top_offset=offset)
           triangle = Element(True, None, None, tuple(point),
                              (marker_bounds.x, marker_bounds.y, marker_bounds.width, marker_bounds.height))
           reserved.append(marker_bounds)
@@ -793,10 +966,10 @@ class DefenderLeadMarkers:
     return result
 
   @classmethod
-  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False, preferred_placement=None, placement_audit=None):
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False, trial_prefix=False, preferred_placement=None, placement_audit=None):
     label = cls._slot_label(target)
     if label and trial:
-      label += '?'
+      label = '?'+label if trial_prefix else label+'?'
     if not label:
       if audit is not None:
         audit.append(Element(reason='INVALID_SLOT'))
@@ -968,7 +1141,7 @@ class DefenderLeadMarkers:
     return bounds if bounds.y >= rect.y + 24. * scale else None
 
   @classmethod
-  def _readout_layout(cls, bounds, vision, radar, *, metric=True, comparison=False, lead_one=None):
+  def _readout_layout(cls, bounds, vision, radar, *, metric=True, comparison=False, lead_one=None, radar_label=None):
     """Bounded two-row layout. The trial has no separate relative speed."""
     if not all(math.isfinite(v) and v > 0 for v in (bounds.width, bounds.height)):
       return {'bounds': None, 'reason': 'INVALID_READOUT_BOUNDS', 'cells': (), 'font': None, 'scale': 1.}
@@ -992,6 +1165,8 @@ class DefenderLeadMarkers:
       display_distance = distance_value if metric or distance_value is None else distance_value / .3048
       distance = format(display_distance, '.1f' if role == 'model' else '.0f') if display_distance is not None else '-'
       speed = f'{speed_value if metric else speed_value * CV.MS_TO_MPH:+.1f}' if speed_value is not None else '-'
+      if role == 'radar' and radar_label is not None and distance_value is not None:
+        distance = f'{radar_label} {distance}'
       columns.append((role, distance, speed, color, (distance_reason, speed_reason)))
     widths = [max(measure_text_cached(font, text, base_size).x for text in (column[1], column[2]) if text is not None)
               for column in columns]
