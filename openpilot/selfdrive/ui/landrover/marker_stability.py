@@ -1,9 +1,10 @@
 """Bounded display continuity. Never retain old coordinates or receive lifetimes."""
 
 from opendbc.car.landrover.radar_dbc import RADAR_SLOT_COUNT
+from openpilot.selfdrive.ui.landrover.distance_comparison import forward_distance
 
 REVISION = 2  # Legacy receive-proof version; independent of display styling.
-UNCONFIRMED_DISPLAY_REVISION = 3
+UNCONFIRMED_DISPLAY_REVISION = 4
 GENERAL_REORDER_MARGIN_M = 2.
 
 
@@ -50,6 +51,7 @@ def unconfirmed_current_slot(snapshot, motion, now_ns, recent_key, initial_key=N
       or not 0 <= now_ns-motion.time_ns <= MOTION_AGE_NS or not 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS):
     return None
   valid = tuple(target for target in snapshot[0] if target.stable and target_is_current(target, now_ns)
+    and forward_distance(target.distance) is not None
     and target.slot in proof.get('normal_display_slots', ()) and snapshot[2][target.slot] == ('occupied', None)
     and (life := accepted_lifecycle(snapshot, target)) is not None and life.consecutive_publication
     and life.boundary_reason is None and not life.reinitialized)

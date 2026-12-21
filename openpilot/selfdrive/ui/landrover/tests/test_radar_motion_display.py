@@ -30,7 +30,7 @@ def test_model_changes_cannot_reselect_radar_and_model_expiry_only_hides_project
   assert not decision['paired']
   radar = next(i for i in record['render']['latest']['items'] if i['role'] == 'radar')
   if case == 'expired_model':
-    assert radar['target']['distance'] == original.distance and radar['numbers'][2] == '30'
+    assert radar['target']['distance'] == original.distance and radar['numbers'][2] == '25.2'
     assert record['context']['emphasis']['state'] == 'emphasized'
     assert record['context']['emphasis']['projection_reason'] == 'MODEL_GROUND_UNAVAILABLE'
     assert not radar['triangle'][0]
@@ -38,7 +38,7 @@ def test_model_changes_cannot_reselect_radar_and_model_expiry_only_hides_project
     assert record['context']['projection_gate'] == 'MODEL_GROUND_UNAVAILABLE'
   else:
     assert radar['target']['distance'] == original.distance and radar['source'][1][0] == original.time_ns
-    assert radar['numbers'][0] and radar['numbers'][2] == '30'
+    assert radar['numbers'][0] and radar['numbers'][2] == '25.2'
     assert radar['triangle'][0]
 
 
@@ -47,7 +47,7 @@ def test_calibration_failure_keeps_numeric_evidence_but_cannot_call_projection(s
   scene.renderer.project_defender_lead = lambda *a, **kw: pytest.fail('Invalid calibration must not project')
   record = draw(scene, all_slots=True)
   radar = next(i for i in record['render']['latest']['items'] if i['role'] == 'radar')
-  assert radar['numbers'][2] == '30' and not radar['triangle'][0]
+  assert radar['numbers'][2] == '25.2' and not radar['triangle'][0]
   assert scene.widget._calculated_candidate is scene.target
   assert radar['projection']['reason'] == 'CALIBRATION_UNAVAILABLE'
   assert record['render']['latest']['gate'] is None

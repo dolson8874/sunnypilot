@@ -42,7 +42,7 @@ PUBLISH_NS = 50_000_000
 MOTION_POLL_S = 0.02
 MAX_PACKET = 128 << 10
 MAX_DRAIN = 16
-IPC_VERSION = 16  # Bounded observer audit; UI selection is never rerun for logging.
+IPC_VERSION = 17  # Fixed-offset analysis geometry; reject mixed raw-distance peers.
 
 
 def consume_can(decoder, msg, stopped=lambda: False, after_step=None, before_step=None):

@@ -1,9 +1,17 @@
-"""A separate numeric experiment after selection; never constructs a Target."""
+"""Shared fixed-offset radar analysis distance; received Targets stay raw."""
 import math
 
 REVISION = 1
 OFFSET_M = 4.82
 EXPERIMENT_ID = '009-last-tape-display-4.82m-v1'
+
+
+def distance_basis():
+  return {'revision': 1, 'id': 'radar-raw-minus-4.82m', 'offset_m': OFFSET_M,
+          'algorithm': 'raw_radar_distance_minus_offset_once', 'unit': 'm',
+          'scope': 'analysis_selection_projection_and_readout',
+          'nonpositive': 'retained_in_audit_but_not_a_forward_candidate',
+          'physical_calibration_verified': False, 'raw_target_values_changed': False}
 
 
 def experiment_metadata():
@@ -14,6 +22,11 @@ def experiment_metadata():
 
 def candidate_distance(distance):
   return distance - OFFSET_M if distance is not None and math.isfinite(distance) and distance > 0 else None
+
+
+def forward_distance(distance):
+  value = candidate_distance(distance)
+  return value if value is not None and value > 0 else None
 
 
 def candidate_text(distance, metric):
@@ -37,7 +50,8 @@ def comparison_record(rendered, selection, lifecycles, context):
             'paired': (selection.get('decision') or {}).get('paired') if selection else None,
             'same_physical_vehicle': None, 'time_extrapolation': 'none',
             'clock_semantics': 'timestamps as reported; common origin not asserted', 'canonical_distance_unit': 'm',
-            'display': display, 'semantics': 'separate diagnostic scalar; marker position uses original distance'}
+            'display': display, 'semantics': ('raw and corrected numeric comparison; marker geometry uses the shared fixed-offset distance'
+              if context.get('radar_distance_basis') or context.get('radar_distance_correction_active') else 'separate diagnostic scalar; marker position uses original distance')}
   if not enabled or latest is None or latest['gate']:
     return result
   items = {i['role']: i for i in latest['items'] if i['role'] in ('model', 'radar')}

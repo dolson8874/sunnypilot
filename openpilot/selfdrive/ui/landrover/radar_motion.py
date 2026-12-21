@@ -12,9 +12,10 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 from openpilot.selfdrive.ui.onroad.defender_radar import CONTINUITY_COLUMNS, MAX_RECEIVE_GAP_NS, target_is_current
 from openpilot.selfdrive.ui.landrover.stationary_geometry import StationaryApproach, StoppedApproach, usable_approach, seed_diagnostics
+from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_distance, distance_basis
 
 
-MOTION_SELECTION_REVISION = 12
+MOTION_SELECTION_REVISION = 13
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
@@ -255,7 +256,7 @@ class StationaryTrack:
       self.clear('STOP_HOLD_EXPIRED')
       return None
     if (not all(math.isfinite(v) for v in (current.distance, current.lateral, current.speed)) or
-        not 0 < current.distance or abs(current.speed) > 1.):
+        candidate_distance(current.distance) is None or candidate_distance(current.distance) <= 0 or abs(current.speed) > 1.):
       self.clear('INVALID_STOP_TRACK_POSITION_OR_SPEED')
       return None
     # Assembly's 200ms deadline is not the lifetime of an accepted target.
@@ -274,7 +275,8 @@ class StationaryTrack:
     # Without a new heading, a closer/nearby observation in this narrow region
     # is ambiguous. Do not silently promote it or hide it behind the old track.
     if any(t is not current and target_is_current(t, now_ns) and
-           0 < t.distance <= current.distance+3. and abs(t.lateral-current.lateral) <= CORRIDOR_HALF_WIDTH_M
+           candidate_distance(t.distance) is not None and 0 < candidate_distance(t.distance) <= candidate_distance(current.distance)+3.
+           and abs(t.lateral-current.lateral) <= CORRIDOR_HALF_WIDTH_M
            for t in targets):
       self.clear('STOP_TRACK_AMBIGUOUS')
       return None
@@ -519,6 +521,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     if stationary is not None:
       stationary.observe(target, motion, now_ns, lifecycles)
     data = {'selected_slot': target.slot if target is not None else None, 'selection_reason': reason,
+            'radar_distance_basis': distance_basis(),
             'pairing_reason': 'INDEPENDENT_SELECTION_NO_MODEL_PAIRING', 'paired': False,
             'selection_source': 'vehicle_motion_corridor', 'motion': motion.record(),
             'motion_input_reason': motion_reason,
@@ -534,7 +537,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
                          'host_distance_cut_applied': False,
                          'uncertainty_motion_age_s': motion_age, 'effective_curvature_error': curvature_error,
                          'uncertainty_components': uncertainty_components,
-                         'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
+                         'radar_origin': 'fixed offset on DBC distance; physical origin remains provisional'}}
     data['eligible_observation_slots'] = tuple(r['slot'] for r in rows if r['stable'] and r['reason'] in (
       'ELIGIBLE', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'TRIAL_STATIONARY_APPROACH', 'STATIONARY_CONTINUITY'))
     if ranking is not None:
@@ -579,7 +582,8 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     return target, False
 
   for target in targets:
-    x, y = target.distance, target.lateral
+    corrected = candidate_distance(target.distance)
+    x, y = corrected if corrected is not None else float('nan'), target.lateral
     lifecycle = lifecycle_by_slot.get(target.slot)
     receipt = (receipts or {}).get(target.slot)
     if receipt is not None and receipt.member2_ns != target.time_ns:
@@ -675,7 +679,9 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
           reason = 'MOTION_UNCERTAIN'
     if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'TRIAL_STATIONARY_APPROACH'):
       candidates.append(target)
-    rows.append({'slot': target.slot, 'receipt_ns': target.time_ns, 'distance_m': x if math.isfinite(x) else None, 'stable': target.stable,
+    rows.append({'slot': target.slot, 'receipt_ns': target.time_ns,
+                 'distance_m': target.distance if math.isfinite(target.distance) else None,
+                 'corrected_distance_m': corrected, 'stable': target.stable,
                  'lateral_m': y if math.isfinite(y) else None,
                  'relative_speed_mps': target.speed if math.isfinite(target.speed) else None,
                  'host_generation': lifecycle.generation if lifecycle is not None else None,

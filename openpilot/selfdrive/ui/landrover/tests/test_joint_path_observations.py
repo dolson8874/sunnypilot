@@ -2,7 +2,14 @@
 import pytest
 
 from openpilot.selfdrive.ui.landrover.radar_motion import CorridorHistory, Motion, select_motion_target
-from openpilot.selfdrive.ui.landrover.tests.test_marker_stability import NOW, PERIOD, observation
+from openpilot.selfdrive.ui.landrover.tests.test_marker_stability import NOW, PERIOD, observation as raw_observation
+
+
+def observation(*args, **kwargs):
+  # This module's trajectories are expressed in analysis coordinates. Construct
+  # a raw sensor observation so the unchanged geometry tests retain that scene.
+  kwargs['distance'] = kwargs.get('distance',30.)+4.82
+  return raw_observation(*args, **kwargs)
 
 
 def choose(history, i, *, generation=1, distance=50., lateral=.95, other_lateral=3., curvature=0., accept=True, stale=False, other_stable=True):

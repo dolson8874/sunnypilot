@@ -183,7 +183,7 @@ def test_projection_diagnostics_are_separate_from_selection_exclusion(scene):
   item = next(i for i in detailed(scene.widget)['latest']['items'] if i['role']=='radar')
   assert item['projection']['reason'] == 'NO_CONFIDENT_GROUND_SUPPORT' and not item['triangle'][0]
   assert scene.widget._calculated_candidate is target
-  assert item['numbers'][:3] == [True, None, '8']  # Qualified current radar values do not require ground projection.
+  assert item['numbers'][:3] == [True, None, '3.2']  # Qualified current radar values do not require ground projection.
 
 
 def test_real_projection_details_fit_the_existing_40_slot_journal_budget(scene):

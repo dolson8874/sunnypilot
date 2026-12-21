@@ -126,8 +126,8 @@ def test_near_but_separable_in_path_targets_are_not_rejected_only_because_of_thr
 def test_curve_corridor_uses_turn_path_and_leaves_ambiguous_adjacent_slots_unconfirmed():
   k = .008
   x = 40.;y = k*x*x/(1+(1-(k*x)**2)**.5)
-  curved = Target(NOW, x, y, 0., slot=1)
-  straight = Target(NOW, 20., 0., 0., slot=2)
+  curved = Target(NOW, x+4.82, y, 0., slot=1)
+  straight = Target(NOW, 24.82, 0., 0., slot=2)
   assert select_motion_target((curved, straight), motion(curvature=k, yaw=k*20), NOW)[0] is curved
   near = Target(NOW, 28., 1.3, 0., slot=3)
   far = Target(NOW, 30., 0., 0., slot=4)
@@ -179,7 +179,7 @@ def test_transient_other_candidate_releases_old_emphasis_but_does_not_inherit_it
   first, snap = observation(counter=7)
   k = .008
   y = k*40**2/(1+(1-(k*40)**2)**.5)
-  second = first._replace(slot=5, distance=40., lateral=y)
+  second = first._replace(slot=5, distance=44.82, lateral=y)
   other_life = snap[7][0]._replace(slot=5, index_raw=6)
   states = tuple(('occupied', None) if i in (4, 5) else ('observed-empty', None) for i in range(40))
   slots = tuple(SlotObservation(i, *states[i], first if i == 4 else second if i == 5 else None, None) for i in range(40))

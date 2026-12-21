@@ -2,6 +2,15 @@
 
 CPU_MAX_AGE_NS = 2_000_000_000
 MAX_CPU_CORES = 64
+CPU_FONT_SIZE = 44
+CPU_TOP_OFFSET = 180
+CPU_MAX_TEXT_WIDTH = 320
+
+
+def cpu_summary_reservation(rect):
+  """Above the right debug Rel Dist label; includes text and background padding."""
+  width = min(CPU_MAX_TEXT_WIDTH + 32, rect.width)
+  return (rect.x + rect.width - width, rect.y + CPU_TOP_OFFSET - 4, width, CPU_FONT_SIZE + 16)
 
 
 class CpuUsageSummary:

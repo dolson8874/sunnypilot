@@ -867,7 +867,7 @@ timing record includes bounded per-slot continuity reasons, original member
 times, measured deltas and a separate signed speed prediction. These diagnostics
 belong to the last accepted publication, which may differ from cached draw
 inputs. They neither add a validity gate nor retrospectively reject an earlier
-observation because of a later jump. Distance offsets remain separate trials.
+observation because of a later jump. Radar analysis uses the user-selected fixed distance offset described below.
 
 Turn indicators, including both indicators together, are recorded as display
 metadata and do not by themselves suppress radar candidates. Motion revision 11
@@ -902,15 +902,23 @@ Normal eligible-observation evidence is tracked separately from rank membership,
 so entering the displayed pair need not repeat already valid normal scan history.
 Motion polls never count as new scans or promote another lead.
 
-The numeric panel uses fixed columns: optional yellow distance trial, green
-processed `radarState.leadOne`, then cyan radar candidate. Distances are on the
-first row and relative speeds on the second; the distance-only trial has no
-invented speed. Missing values use `-` in their existing cells without moving
-other columns or changing the font. Black backgrounds cover only actual strings.
-Fresh qualified numbers remain available even when projection/placement fails;
-expired or revoked candidates do not retain their previous values. JSON records
-actual strings, bounds, proxy/connector calls and reasons; these are draw-call
-observations, not proof of final physical screen presentation.
+The numeric panel has two fixed rows: green model distance and relative speed
+above cyan radar candidate distance and relative speed. The radar analysis
+uses **raw distance minus 4.82 m**, exactly once, for candidate geometry,
+marker projection and distance readout, independent of the comparison-log
+setting. Raw radar observations and relative speed stay unchanged. Nonpositive
+corrected ranges remain in the audit but are not forward candidates or markers.
+The fixed offset was selected by the user from the earlier one-point experiment;
+it is not independently verified physical calibration or a full sensor transform.
+
+There is no separate yellow corrected-distance cell. Missing values use `-`
+without moving the columns. Backgrounds cover only the actual strings. JSON
+records the raw Target, corrected distance, policy and receive/generation keys;
+model distance and vehicle control are unchanged. Projection/calibration,
+expiry, pending conflicts and warning priority continue to gate draw calls.
+CPU average/MAX is enlarged above REL DIST in right-debug mode; it still uses
+the existing deviceState samples, not a new polling or logging process.
+
 
 
 ### PC UI startup checks
@@ -937,26 +945,19 @@ moving/creep seeds. These are diagnostic fields, not new candidate permission,
 physical target identities or changes to raw radar values. Existing worker,
 sampling, expiry and source-generation rules remain in force.
 
-### CCM primary marker comparison (C3 FlexRay WIP)
+### CCM analysis record (C3 FlexRay WIP)
 
-In Vehicle → Land Rover, **CCM marker comparison (test)** defaults to **Off**.
-H+ / H- adds a white upward triangle for a horizontal-rotation experiment on
-exactly the current radar primary hypothesis. The existing cyan downward
-triangle and its numeric readout remain unchanged. These are two presentations
-of one hypothesis, not two detected vehicles or a confirmed OEM correction.
-
-The optional `ccm_primary_comparison` marker-JSON object records both rotation
-signs even when the extra triangle is off, provided a qualified primary and an
-applicable accepted-header profile are available. The frozen header-affine
-example is numerically supported over its recorded raw-code domain only;
-physical applicability, radar-internal compensation and the correct sign are
-unknown. Outside that domain, absent/stale input, invalid projection or warning
-priority hides the comparison with an explicit reason. No old point is retained.
-Pitch and velocity-vector corrections are unavailable. The existing yellow
-radar-minus-4.82 m display is a separate experiment.
+Vehicle → Land Rover → **CCM analysis (test)** retains the Off/H+/H- setting
+for the optional source-angle and horizontal/ground-pitch JSON trials. No extra
+white comparison triangle, label, connector or layout reservation is drawn.
+The original angle, raw observation and both mathematical signs remain available
+when their receipt, profile, calibration and ground checks pass. The physical
+sign, origin and reflector height remain unverified. These CCM trials do not
+select the radar candidate or replace the fixed 4.82 m analysis range correction.
 
 This uses the existing sampled JSON worker and does not enable screen recording,
-transmit diagnostic CAN, change candidate selection, alter `radarTracks` or
+transmit diagnostic CAN, alter `radarTracks` or
 `radarState.leadOne`, or affect vehicle control. After updating the application
-and its pinned submodules, remove `prebuilt` if present and restart for the new
-parameter registration. Hardware/physical correction validation is outstanding.
+and its pinned submodules, remove `prebuilt` if present and restart all services
+so UI and observer use the same fixed-distance basis (private IPC 17).
+Hardware/physical correction validation is outstanding.

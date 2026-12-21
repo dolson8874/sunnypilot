@@ -2483,8 +2483,8 @@
         {
           "key": "DefenderDistanceComparison",
           "widget": "toggle",
-          "title": "Radar distance comparison (test)",
-          "description": "Display the existing test distance separately. Original radar values and marker coordinates are unchanged.",
+          "title": "Radar distance comparison log (test)",
+          "description": "Record raw and corrected radar distances in JSON. Radar display and candidate selection always use raw distance - 4.82 m.",
           "visibility": [
             {
               "type": "capability",

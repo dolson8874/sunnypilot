@@ -153,7 +153,7 @@ class CandidateRanker:
     report = {'revision': RANKING_REVISION, 'state': 'ambiguous_pair' if ambiguous else 'dominant',
               'slots': (primary[2].slot, *(item[2].slot for item in group if item is not primary)),
               'primary_slot': primary[2].slot, 'primary_reason': primary_reason,
-              'distance_order_basis': 'current aligned longitudinal geometry; readout preserves original radar values',
+              'distance_order_basis': 'current aligned longitudinal geometry; raw received Target retained separately',
               'score_gap': gap, 'dominance_margin': DOMINANCE_MARGIN, 'weights': SCORE_WEIGHTS,
               'previous_bonus': PREVIOUS_BONUS, 'previous_key': self.selection_prior,
               'accepted_primary_revalidated': primary_reason == 'ACCEPTED_PRIMARY_WITHIN_CURRENT_AMBIGUITY',

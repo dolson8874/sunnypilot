@@ -30,7 +30,7 @@ def compact_audit_values(selection):
       or audit.get('audit_source') != 'observer_accepted_publication' or 'value_references' in audit):
     return selection
   fields = ('motion','corridor','boundary_policy','candidate_ranking','shared_path_evidence',
-            'assignment_geometry','stationary_tracking')
+            'assignment_geometry','stationary_tracking','radar_distance_basis')
   references = {name: 'selection.decision.'+name for name in fields
                 if name in audit and name in decision and audit[name] == decision[name]}
   if not references:

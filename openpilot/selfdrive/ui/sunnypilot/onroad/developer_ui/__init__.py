@@ -10,7 +10,9 @@ import time
 import raylib_nb as rl
 from openpilot.cereal import log
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui.cpu_usage import CpuUsageSummary, CPU_MAX_AGE_NS
+from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui.cpu_usage import (
+  CpuUsageSummary, CPU_MAX_AGE_NS, CPU_FONT_SIZE, CPU_TOP_OFFSET, CPU_MAX_TEXT_WIDTH,
+)
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui.elements import (
   UiElement, RelDistElement, RelSpeedElement, SteeringAngleElement,
   DesiredLateralAccelElement, ActualLateralAccelElement, DesiredSteeringAngleElement,
@@ -107,22 +109,23 @@ class DeveloperUiRenderer(Widget):
       self._draw_bottom_dev_ui(rect)
 
   def _draw_cpu_summary(self, rect: rl.Rectangle) -> None:
+    if rect.width < 224 or rect.height < CPU_TOP_OFFSET + CPU_FONT_SIZE + 16:
+      return
     sm = ui_state.sm
     stamp = sm.logMonoTime.get('deviceState', 0)
     fresh = (sm.valid.get('deviceState', False) and ui_state.received_since_started('deviceState') and
              0 < stamp <= time.monotonic_ns() < stamp + CPU_MAX_AGE_NS)
     text = self.cpu_usage.update(sm['deviceState'].cpuUsagePercent, stamp) if fresh else self.cpu_usage.reset()
-    # Fit the longest text in the existing 224px reserved right-debug column.
-    size = 32
+    # Larger text immediately above Rel Dist, with a bounded marker reservation.
+    size = CPU_FONT_SIZE
     width = measure_text_cached(self._font_bold, text, size).x
-    if width > 212:
-      size *= 212 / width
+    available = min(CPU_MAX_TEXT_WIDTH, rect.width - 32)
+    if width > available:
+      size *= available / width
       width = measure_text_cached(self._font_bold, text, size).x
-    if rect.width < 224 or rect.height < 100:
-      return
-    x = rect.x + rect.width - 112 - width / 2
-    y = rect.y + 30
-    rl.draw_rectangle(int(x - 6), int(y - 4), int(width + 12), 52, rl.Color(0, 0, 0, 120))
+    x = min(rect.x + rect.width - 132 - width / 2, rect.x + rect.width - 16 - width)
+    y = rect.y + CPU_TOP_OFFSET
+    rl.draw_rectangle(int(x - 6), int(y - 4), int(width + 12), CPU_FONT_SIZE + 16, rl.Color(0, 0, 0, 120))
     color = rl.WHITE if fresh and self.cpu_usage.stamp is not None else rl.GRAY
     rl.draw_text_ex(self._font_bold, text, rl.Vector2(x, y), size, 0, color)
 

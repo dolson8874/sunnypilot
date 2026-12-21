@@ -162,15 +162,15 @@ def test_readout_prioritizes_large_numeric_values(monkeypatch):
   bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
   widget._draw_readout(bounds, Target(START, 100., 0., -8.4), Target(START, 19., 0., 1.2))
 
-  model_distance, radar_distance, model_speed, radar_speed = [call.args for call in draw_text.call_args_list]
-  assert [c[1] for c in (model_distance,radar_distance,model_speed,radar_speed)] == ['100.0','19','-8.4','+1.2']
+  model_distance, model_speed, radar_distance, radar_speed = [call.args for call in draw_text.call_args_list]
+  assert [c[1] for c in (model_distance,radar_distance,model_speed,radar_speed)] == ['100.0','14.2','-8.4','+1.2']
   assert all(c[3] == markers.READOUT_VALUE_SIZE for c in (model_distance,radar_distance,model_speed,radar_speed))
   assert model_distance[5] == model_speed[5] == markers.COMMA_COLOR
   assert radar_distance[5] == radar_speed[5] == markers.RADAR_COLOR
   assert markers.READOUT_VALUE_SIZE == 56.
-  assert model_distance[2].x == model_speed[2].x == bounds.x+14.
-  assert radar_distance[2].x == radar_speed[2].x > model_distance[2].x
-  assert model_speed[2].y > model_distance[2].y
+  assert model_distance[2].x == radar_distance[2].x == bounds.x+14.
+  assert model_speed[2].x == radar_speed[2].x > model_distance[2].x
+  assert radar_distance[2].y > model_distance[2].y
 
 
 def test_selection_audit_never_uses_model_or_a_new_200ms_gate_to_promote_farther_target():
@@ -303,7 +303,7 @@ def test_imperial_readout_shows_numbers_only_and_surrounding_keeps_slot(monkeypa
   monkeypatch.setattr(widget, '_draw_marker', Mock())
   bounds = widget._readout_bounds(rl.Rectangle(0., 0., 2100., 1040.))
   widget._draw_readout(bounds, target, target, metric=False)
-  assert [call.args[1] for call in draw_text.call_args_list] == ['100.0', '100', '-10.0', '-10.0']
+  assert [call.args[1] for call in draw_text.call_args_list] == ['100.0', '-10.0', '84.2', '-10.0']
   draw_text.reset_mock()
   widget._surrounding = (target,)
   renderer = SimpleNamespace(project_defender_lead=lambda *args, **kwargs: (200., 200.))
@@ -377,9 +377,10 @@ def test_surrounding_labels_yield_to_reserved_overlays_and_hide_stale_targets(mo
                                        (None,''), (-1,''), (40,''), (True,''), ('7','')])
 def test_slot_number_preserves_zero_and_rejects_missing_or_invalid_indexes(slot, label):
   target = Target(START, 0., 0., 0., slot=slot)
-  expected = f'{label} 0  +0.0' if label else '0  +0.0'
+  assert markers.DefenderLeadMarkers._slot_label(target) == label
+  expected = '0  +0.0' if slot is None else '-'
   assert markers.DefenderLeadMarkers._format_target(target) == expected
-  assert markers.DefenderLeadMarkers._format_target(target, include_slot=False) == '0  +0.0'
+  assert markers.DefenderLeadMarkers._format_target(target, include_slot=False) == expected
 
 
 def test_slot_number_is_attached_to_original_target_after_distance_sorting():

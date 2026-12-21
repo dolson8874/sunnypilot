@@ -26,7 +26,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, PROJECTION_READOUT_REVISION, render_payload
 from openpilot.selfdrive.ui.landrover.camera_metadata import CAMERA_METADATA_REVISION
 from openpilot.selfdrive.ui.landrover.marker_projection import GROUND_PROJECTION_REVISION
-from openpilot.selfdrive.ui.landrover.distance_comparison import comparison_record, experiment_metadata
+from openpilot.selfdrive.ui.landrover.distance_comparison import comparison_record, experiment_metadata, candidate_distance, distance_basis, OFFSET_M
 from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_SELECTION_REVISION
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import LEAD_SOURCE_REVISION
 from opendbc.car.landrover.radar_ccm_comparison import profile_metadata as ccm_profile_metadata
@@ -122,7 +122,7 @@ def source_metadata():
   except OSError:
     boot_id = None
   return {'app_commit': head(root), 'opendbc_commit': head(dbc.parent), 'dbc_name': name, 'radar_bus': RADAR_BUS, 'boot_id': boot_id,
-          'receiver_process_revision': 12,
+          'receiver_process_revision': 13,
           'existing_model_distance_offset_m': -RADAR_TO_CAMERA,
           'green_display_source': 'radarState.leadOne', 'green_numeric_distance_transform': 'none',
           'dbc_sha256': fingerprint(dbc), 'runtime_file_sha256': {name: fingerprint(root / name) for name in files},
@@ -134,7 +134,10 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
   instance, snapshot, context, selection, lifecycles = pending
   selection = compact_audit_values(selection)
   ccm = context.get('ccm_primary_comparison')
-  context = {k: v for k, v in context.items() if k != 'ccm_primary_comparison'}
+  basis = context.get('radar_distance_basis')
+  context = {k: v for k, v in context.items() if k not in ('ccm_primary_comparison','radar_distance_basis')}
+  if basis:
+    context.update(radar_distance_basis_location='radar_distance_basis',radar_distance_correction_active=True)
   # Reserve 4 KiB for ranked-candidate evidence. Latest draw provenance has
   # priority; omitted transition rows remain explicitly counted.
   ranked = (context.get('receiver_observation') or {}).get('accepted_candidate') or {}
@@ -159,12 +162,19 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
                 'time_difference_ms': (model['time_ns'] - radar['time_ns']) / 1e6,
                 'same_physical_vehicle': None, 'additional_distance_correction_m': 0,
                 'green_source': lead_source, 'model_fields_semantics': 'refer to green_source; field names retained for compatibility'}
+    if basis:
+      corrected = candidate_distance(radar['distance'])
+      residual.update(radar_corrected_distance_m=corrected,
+                      model_minus_corrected_radar_m=model['distance']-corrected if corrected is not None else None,
+                      displayed_radar_distance_offset_m=-OFFSET_M,
+                      legacy_distance_fields='raw observations; corrected display fields are separate')
   # Selection audit is independently sampled; explicitly retain its timestamp.
   audit = selection.get('sample') if selection else None
   record = {'kind': 'sample', 'clock': 'CLOCK_MONOTONIC', 'render': rendered, 'context': context,
             'selection': selection, 'selection_audit_matches_decision': bool(audit and selection.get('decision') and
               audit.get('authoritative_selection', True) and audit['audit_ns'] == selection['decision'].get('decision_ns')),
             'source_lifecycles': lifecycles, 'lead_distance_comparison': residual,
+            'radar_distance_basis': basis,
             'semantics': 'computed_candidates_and_draw_calls_not_final_screen_present',
             'motion_selection_revision': MOTION_SELECTION_REVISION,
             'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': context.get('lead_source_revision', 1),
@@ -324,7 +334,8 @@ class MarkerJournal:
                                   'columns': ('kind', 'event_ns', 'age_ns', 'speed_mps', 'curvature', 'curvature_error', 'state'),
                                   'semantics': 'observed seed comparison; no path substitution or uncertainty reduction'},
                                 'motion_selection_revision': MOTION_SELECTION_REVISION,
-                                'receiver_process_revision': 12,
+                                'receiver_process_revision': 13,
+                                'radar_distance_basis': distance_basis(),
                                 'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': LEAD_SOURCE_REVISION,
                                 'projection_readout_revision': PROJECTION_READOUT_REVISION,
                                 'distance_candidate_experiment': experiment_metadata(),

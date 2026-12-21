@@ -188,11 +188,11 @@ def test_green_offscreen_is_hidden_without_discarding_numeric_observation(scene)
   assert result['render']['latest']['items'][0]['projection']['reason'] == 'OUTSIDE_VIEW'
 
 
-def test_trial_yellow_and_other_colors_are_unchanged(scene):
+def test_removed_yellow_trial_does_not_change_model_and_radar_colors(scene):
   scene.widget.distance_comparison = True
   result = record(scene)
   cells = result['context']['readout_cells']
-  assert next(c['color_rgba'] for c in cells if c['role'] == 'trial') == (255, 235, 65, 255)
+  assert not any(c['role']=='trial' for c in cells)
   assert next(c['color_rgba'] for c in cells if c['role'] == 'model') == (45, 255, 85, 255)
   assert next(c['color_rgba'] for c in cells if c['role'] == 'radar') == (0, 220, 255, 255)
 

@@ -74,8 +74,8 @@ class LandRoverLayout(Widget):
         initial_state=self._params.get_bool("DefenderLeadMarkers"), callback=self._on_lead_markers,
       )
       self._distance_comparison_toggle = toggle_item(
-        lambda: tr("Radar distance comparison (test)"),
-        description=lambda: tr("Show test, model and radar distances on one row, with relative speeds below. Yellow test distance = radar - 4.82 m; marker positions stay unchanged."),
+        lambda: tr("Radar distance comparison log (test)"),
+        description=lambda: tr("Record raw and corrected radar distances in JSON. Radar display and candidate selection always use raw distance - 4.82 m."),
         initial_state=self._params.get_bool("DefenderDistanceComparison"),
         callback=lambda enabled: self._params.put_bool("DefenderDistanceComparison", enabled, block=True),
         enabled=self._lead_markers_toggle.action_item.get_state,
@@ -83,8 +83,8 @@ class LandRoverLayout(Widget):
       self._distance_comparison_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self._bindings.append(("DefenderDistanceComparison", self._distance_comparison_toggle))
       self._ccm_comparison_mode = multiple_button_item(
-        lambda: tr("CCM marker comparison (test)"),
-        lambda: tr("White upward triangle: H+ or H- horizontal and vertical trial. Vertical needs observed ground; otherwise horizontal only. Cyan marker and numbers stay unchanged. Correct sign is unknown."),
+        lambda: tr("CCM analysis (test)"),
+        lambda: tr("Record horizontal and vertical CCM trials in marker JSON without an extra comparison marker. Correct sign remains unknown."),
         buttons=[lambda: tr("Off"), lambda: "H+", lambda: "H-"],
         selected_index=display_mode(self._params.get("DefenderCcmComparison")),
         callback=lambda index: self._params.put("DefenderCcmComparison", display_mode(index), block=True), inline=True,

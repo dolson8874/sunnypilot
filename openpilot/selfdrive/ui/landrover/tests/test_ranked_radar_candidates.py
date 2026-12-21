@@ -327,7 +327,7 @@ def test_dual_readout_imperial_conversion_does_not_change_original_radar_values(
   draw(scene, metric=False)
   record = bounded_record(w._journal_pending)
   primary = next(i for i in record['render']['latest']['items'] if i['role'] == 'radar')
-  assert primary['numbers'][2] == '?04 98'
+  assert primary['numbers'][2] == '?04 82.6'
   assert primary['target']['distance'] == 30.0
   assert record['lead_distance_comparison']['radar_distance_m'] == 30.0
   assert record['render']['latest']['distance_unit'] == 'ft'

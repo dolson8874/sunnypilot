@@ -87,7 +87,7 @@ def test_report_is_final_draw_result_with_original_receipts_and_exact_strings(sc
   assert p['version'] == 1 and p['semantics'] == 'draw_calls_not_present'
   assert p['latest']['model_ns'] == NOW and p['latest']['model_event_ns'] == NOW - 100
   assert radar['label'][:3] == [True, None, '04']
-  assert radar['numbers'][:3] == [True, None, '30']
+  assert radar['numbers'][:3] == [True, None, '25.2']
   assert radar['triangle'][0] and model['triangle'][0] and not p['latest']['merged']
   assert radar['target']['slot'] == 4 and radar['target']['distance'] == 30.
   assert radar['source'][1][0] == scene.target.time_ns
@@ -177,7 +177,7 @@ def test_panel_absence_and_placeholder_are_distinct(scene, monkeypatch):
 
 def test_imperial_numbers_log_the_actual_string_and_keep_si(scene):
   radar = draw(scene, metric=False)['latest']['items'][1]
-  assert radar['numbers'][2] == '98'
+  assert radar['numbers'][2] == '82.6'
   assert radar['target']['distance'] == 30. and radar['target']['speed'] == -1.
   assert payload(scene.widget)['latest']['distance_unit'] == 'ft'
 

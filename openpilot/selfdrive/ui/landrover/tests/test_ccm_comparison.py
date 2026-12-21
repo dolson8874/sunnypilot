@@ -42,31 +42,27 @@ def test_off_still_logs_both_trials_without_extra_draw_or_target_change(scene):
   assert c['rotated_velocity_mps'] is None and c['vertical_transform'] is None
   assert c['raw']['relative_speed_mps'] == scene.target.speed
   assert not c['physical_correction_confirmed']
-  assert c['raw_triangle']['drawn']
+  assert not c['raw_triangle']['drawn']
+  assert c['corrected_primary_triangle']['drawn']
   assert 'ccm_primary_comparison' not in r['context']  # Not duplicated in JSON.
 
 
 @pytest.mark.parametrize('mode,sign,key', [(1,1,'h_plus'), (2,-1,'h_minus')])
-def test_selected_white_up_marker_has_same_frame_tip_and_does_not_replace_raw(scene, mode, sign, key):
+def test_selected_ccm_mode_logs_trials_without_an_extra_triangle(scene, mode, sign, key):
   attach_angle(scene)
   before = draw(scene)
   scene.widget.ccm_comparison_mode = mode
   scene.calls['draw_triangle_fan'].reset_mock()
   after = draw(scene)
-  c = after['ccm_primary_comparison']
-  q = horizontal_trial(scene.target.distance, scene.target.lateral, c['angle']['horizontal_deg'], sign)
-  assert c[key] == q and c['display']['drawn']
-  assert c['display']['anchor'] == pytest.approx((1000+q['trial_left_m']*150,600-(q['trial_forward_m']+RADAR_TO_CAMERA)*2))
-  assert c['display']['bounds'][1] == pytest.approx(c['display']['anchor'][1], abs=.0001)
-  assert c['draw_ns'] == after['draw_ns'] and c['model_ns'] == after['render']['latest']['model_ns']
-  assert after['selection'] == before['selection']
-  assert after['context']['readout_cells'] == before['context']['readout_cells']
+  c=after['ccm_primary_comparison'];q=c[key]
+  assert q==horizontal_trial(scene.target.distance,scene.target.lateral,c['angle']['horizontal_deg'],sign)
+  assert not c['display']['drawn'] and c['display']['reason']=='COMPARISON_MARKER_REMOVED'
+  assert c['draw_ns']==after['draw_ns'] and c['model_ns']==after['render']['latest']['model_ns']
+  assert after['selection']==before['selection'] and after['context']['readout_cells']==before['context']['readout_cells']
   for field in ('target','source','triangle','projected_anchor','numbers'):
-    assert after['render']['latest']['items'][1][field] == before['render']['latest']['items'][1][field]
-  white = [call for call in scene.calls['draw_triangle_fan'].call_args_list if call.args[-1] == rl.WHITE]
-  assert len(white) == 1
-  assert all(v.y >= c['display']['anchor'][1] for v in white[0].args[0])
-  assert len(after['render']['latest']['items']) == 2  # No extra top-level Item.
+    assert after['render']['latest']['items'][1][field]==before['render']['latest']['items'][1][field]
+  assert not [c for c in scene.calls['draw_triangle_fan'].call_args_list if c.args[-1]==rl.WHITE]
+  assert len(after['render']['latest']['items'])==2
 
 
 @pytest.mark.parametrize('case,reason', [('absent','NO_ANGLE'),('mismatch','ANGLE_PUBLICATION_MISMATCH'),
@@ -74,7 +70,7 @@ def test_selected_white_up_marker_has_same_frame_tip_and_does_not_replace_raw(sc
 def test_unknown_or_old_input_never_reuses_comparison(scene,case,reason):
   attach_angle(scene)
   scene.widget.ccm_comparison_mode = 1
-  assert draw(scene)['ccm_primary_comparison']['display']['drawn']
+  assert draw(scene)['ccm_primary_comparison']['reason'] is None
   snap = scene.widget._snapshot
   if case == 'absent':
     snap[8].pop('ccm_alignment')
@@ -89,16 +85,14 @@ def test_unknown_or_old_input_never_reuses_comparison(scene,case,reason):
   assert c['reason'] == reason and c['h_plus'] is None and not c['display']['drawn']
 
 
-def test_zero_angle_never_invents_pixel_separation_and_winding_matches_original(scene):
+def test_zero_angle_records_identity_without_white_triangle_or_projection(scene):
   attach_angle(scene,0.)
-  scene.widget.ccm_comparison_mode = 1
-  r = draw(scene)['ccm_primary_comparison']
-  assert r['display']['anchor'] == r['raw_triangle']['anchor']
-  assert r['display']['drawn']
-  def area(v):
-    return (v[1].x-v[0].x)*(v[2].y-v[0].y)-(v[1].y-v[0].y)*(v[2].x-v[0].x)
-  calls = scene.calls['draw_triangle_fan'].call_args_list
-  assert area(calls[0].args[0])*area(calls[-1].args[0]) > 0
+  scene.widget.ccm_comparison_mode=1
+  r=draw(scene)['ccm_primary_comparison']
+  assert r['h_plus']['trial_forward_m']==scene.target.distance
+  assert r['h_plus']['trial_left_m']==scene.target.lateral
+  assert not r['display']['drawn'] and 'anchor' not in r['display']
+  assert not [c for c in scene.calls['draw_triangle_fan'].call_args_list if c.args[-1]==rl.WHITE]
 
 
 def test_suppression_clears_pair_and_keeps_original_reason(scene):
@@ -168,7 +162,7 @@ def test_record_is_bounded_and_json_finite_with_no_video(scene):
   scene.widget.ccm_comparison_mode = 2
   r = draw(scene,all_slots=True)
   assert len(json.dumps(r,allow_nan=False).encode()) < 131072
-  assert r['ccm_primary_comparison']['display']['drawn']
+  assert not r['ccm_primary_comparison']['display']['drawn']
   assert scene.widget._journal is None  # Fixture observes draw; no encoder/journal thread started.
 
 
@@ -186,7 +180,7 @@ def test_trial_projection_failure_does_not_change_selection_or_numbers(scene,cau
   scene.renderer.project_defender_lead = reject_trial
   scene.widget.ccm_comparison_mode = 1
   r = draw(scene)
-  assert r['ccm_primary_comparison']['display']['reason'] == cause
+  assert r['ccm_primary_comparison']['display']['reason'] == 'COMPARISON_MARKER_REMOVED'
   assert not r['ccm_primary_comparison']['display']['drawn']
   assert r['selection'] == original['selection']
   assert r['context']['readout_cells'] == original['context']['readout_cells']
@@ -204,20 +198,16 @@ def test_forty_slots_remain_41_render_items_with_one_separate_comparison(scene):
   assert len(json.dumps(r,allow_nan=False).encode()) < 131072
 
 
-def test_trial_bottom_proxy_reports_true_and_layout_anchors_separately(scene):
+def test_removed_ccm_marker_has_no_bottom_proxy(scene):
   attach_angle(scene)
-  scene.widget.ccm_comparison_mode = 1
+  scene.widget.ccm_comparison_mode=1
   def below(x,y,*,audit=None):
-    if audit is not None:
-      audit.update(reason='OUTSIDE_VIEW',unclipped_anchor=(1400.+y,1300.))
+    if audit is not None:audit.update(reason='OUTSIDE_VIEW',unclipped_anchor=(1400.+y,1300.))
     return None
-  scene.renderer.project_defender_lead = below
-  r = draw(scene)['ccm_primary_comparison']
-  assert r['display']['drawn']
-  edge = r['display']['projection']['edge_proxy']
-  assert edge['original_anchor'][1] == 1300. and edge['display_anchor'][1] < 1080.
-  assert edge['display_anchor'] == r['display']['anchor']
-  assert r['display']['bounds'][1] == pytest.approx(edge['display_anchor'][1],abs=.0001)
+  scene.renderer.project_defender_lead=below
+  r=draw(scene)['ccm_primary_comparison']
+  assert not r['display']['drawn'] and r['display']['reason']=='COMPARISON_MARKER_REMOVED'
+  assert 'projection' not in r['display'] and 'layout' not in r['display']
 
 
 def test_comparison_transition_is_sampled_without_changing_render_item_cap(scene):
@@ -249,29 +239,17 @@ def test_source_identity_and_angle_time_cannot_be_borrowed_from_another_observat
   assert r['reason'] == reason and not r['display']['drawn'] and r['h_plus'] is None
 
 
-def test_comparison_can_avoid_green_body_without_changing_the_trial_projection(scene):
+def test_removed_ccm_marker_never_projects_or_reserves_green_space(scene):
   attach_angle(scene,0.)
-  scene.widget.ccm_comparison_mode=1
-  point=(1000.,600.)
-  target=scene.target
-  scene.renderer.project_defender_lead=lambda *a,**k: point
-  w=scene.widget
-  w._ccm_comparison=primary_comparison(target,w._snapshot,NOW,1)
-  w._marker_origin=w._snapshot
-  # A separate green body's rectangle crosses the natural UP triangle.
-  green=rl.Rectangle(980.,590.,56.,44.)
-  w._draw_ccm_comparison(target,NOW,scene.rect,scene.renderer,None,[green],[],False,False,0)
+  w=scene.widget;w._ccm_comparison=primary_comparison(scene.target,w._snapshot,NOW,1)
+  def forbidden(*args,**kwargs):raise AssertionError('Removed comparison projection')
+  scene.renderer.project_defender_lead=forbidden
+  occupied=[rl.Rectangle(980.,590.,56.,44.)];before=tuple((r.x,r.y,r.width,r.height) for r in occupied)
+  w._draw_ccm_comparison(scene.target,NOW,scene.rect,scene.renderer,None,occupied,[],False,False,0)
+  assert tuple((r.x,r.y,r.width,r.height) for r in occupied)==before
   c=w._ccm_comparison
-  assert c['display']['drawn'] and c['display']['layout']['connector_drawn']
-  assert c['display']['projection']['anchor']==point
-  assert c['display']['anchor']!=point
-  assert c['raw']['forward_m']==target.distance
-  assert c['display']['layout']['offset_px']!=(0.,0.)
-  first=c['display']['layout']['choice']
-  w._ccm_comparison=primary_comparison(target,w._snapshot,NOW,1)
-  w._draw_ccm_comparison(target,NOW,scene.rect,scene.renderer,None,[green],[],False,False,0)
-  assert w._ccm_comparison['display']['layout']['choice']==first
-  assert w._ccm_comparison['display']['layout']['reason']=='KEPT_RELATIVE_PLACEMENT'
+  assert not c['display']['drawn'] and 'layout' not in c['display']
+  assert c['raw']['forward_m']==scene.target.distance
 
 
 @pytest.mark.parametrize('occupied', (False, True))
@@ -288,8 +266,8 @@ def test_comparison_has_no_offset_when_a_protected_region_blocks_the_connector(s
   green = [rl.Rectangle(970.,570.,70.,70.)] if occupied else []
   w._draw_ccm_comparison(scene.target,NOW,scene.rect,scene.renderer,None,green,[protected],False,False,0)
   assert not w._ccm_comparison['display']['drawn']
-  assert w._ccm_comparison['display']['reason']=='TRIAL_LAYOUT_OVERLAP'
-  assert w._ccm_comparison['display']['layout']['reason']=='SOURCE_ANCHOR_PROTECTED'
+  assert w._ccm_comparison['display']['reason']=='COMPARISON_MARKER_REMOVED'
+  assert 'layout' not in w._ccm_comparison['display']
 
 
 @pytest.mark.parametrize('sign', [1,-1])
@@ -337,22 +315,15 @@ def test_zero_pitch_and_missing_ground_do_not_invent_height():
   assert q['plus']['trial_forward_m']==20. and q['plus']['trial_left_m']==.3
 
 
-def test_ground_pitch_draw_uses_explicit_height_and_keeps_original_primary(scene):
-  attach_angle(scene)
-  scene.widget.ccm_comparison_mode=1
-  before=draw(scene)
+def test_ground_pitch_analysis_does_not_issue_an_explicit_marker_projection(scene):
+  attach_angle(scene);scene.widget.ccm_comparison_mode=1;before=draw(scene)
   scene.renderer.defender_ccm_ground_inputs=lambda *a:{'target_ground_model_z_m':1.6,'sensor_ground_model_z_m':1.6}
-  calls=[]
-  def point(x,y,z,*,audit=None):
-    calls.append((x,y,z))
-    return (1000+y*150,600-x*2+z)
-  scene.renderer.project_defender_point=point
-  after=draw(scene)
-  c=after['ccm_primary_comparison']
-  q=c['vertical_ground_trial']['plus']
-  assert c['display']['applied_axes']=='horizontal_and_ground_pitch_trial'
-  assert calls==[(q['trial_forward_m']+RADAR_TO_CAMERA,q['trial_left_m'],q['trial_model_z_m'])]
-  assert c['display']['drawn'] and after['selection']==before['selection']
+  def forbidden(*args,**kwargs):raise AssertionError('Removed explicit comparison projection')
+  scene.renderer.project_defender_point=forbidden
+  after=draw(scene);c=after['ccm_primary_comparison'];q=c['vertical_ground_trial']['plus']
+  assert q is not None and c['vertical_ground_trial']['reason'] is None
+  assert c['display']['applied_axes']=='analysis_only' and not c['display']['drawn']
+  assert after['selection']==before['selection']
   for field in ('target','source','triangle','numbers'):
     assert after['render']['latest']['items'][1][field]==before['render']['latest']['items'][1][field]
 
