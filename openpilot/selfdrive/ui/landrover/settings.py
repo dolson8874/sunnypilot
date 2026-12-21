@@ -84,7 +84,7 @@ class LandRoverLayout(Widget):
       self._bindings.append(("DefenderDistanceComparison", self._distance_comparison_toggle))
       self._ccm_comparison_mode = multiple_button_item(
         lambda: tr("CCM marker comparison (test)"),
-        lambda: tr("White upward triangle: H+ or H- rotation of the same radar candidate. Cyan marker and numbers stay unchanged. Experimental angle; correct sign is unknown."),
+        lambda: tr("White upward triangle: H+ or H- horizontal and vertical trial. Vertical needs observed ground; otherwise horizontal only. Cyan marker and numbers stay unchanged. Correct sign is unknown."),
         buttons=[lambda: tr("Off"), lambda: "H+", lambda: "H-"],
         selected_index=display_mode(self._params.get("DefenderCcmComparison")),
         callback=lambda index: self._params.put("DefenderCcmComparison", display_mode(index), block=True), inline=True,

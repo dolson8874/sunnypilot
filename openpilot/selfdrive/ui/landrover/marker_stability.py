@@ -2,7 +2,8 @@
 
 from opendbc.car.landrover.radar_dbc import RADAR_SLOT_COUNT
 
-REVISION = 2
+REVISION = 2  # Legacy receive-proof version; independent of display styling.
+UNCONFIRMED_DISPLAY_REVISION = 3
 GENERAL_REORDER_MARGIN_M = 2.
 
 
@@ -25,33 +26,100 @@ def observation_key(snapshot, target):
   return (snapshot[9], target.slot, lifecycle.generation)
 
 
+def unconfirmed_current_slot(snapshot, motion, now_ns, recent_key, initial_key=None):
+  """Current normal receive evidence for an ordinary display, never a selection.
+
+  Keep uncertainty visible with a distinct role. A different current winner,
+  receive conflict, stale input or a new lifecycle cannot inherit this style.
+  """
+  from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_AGE_NS
+  from openpilot.selfdrive.ui.onroad.defender_radar import target_is_current
+
+  if snapshot is None or len(snapshot) <= 10:
+    return None
+  proof, publication = snapshot[10], snapshot[3]
+  validation = proof.get('selection_validation') or {}
+  reason = validation.get('reason')
+  if (proof.get('source') != 'normal_accepted_observations_current_path' or proof.get('revision') != 5
+      or reason not in ('UNCERTAINTY_OVERLAP_AMBIGUITY', 'ORDER_INTERVAL_AMBIGUITY',
+                        'NO_MOTION_CORRIDOR_CANDIDATE', 'STOPPED_WITHOUT_RECENT_HEADING', 'CURRENT_CANDIDATE_CONFLICT')
+      or publication is None or publication.state != 'complete' or publication.closed_ns > now_ns
+      or proof.get('normal_display_publication') != (publication.start_ns, publication.counter, publication.closed_ns)
+      or proof.get('normal_display_epoch') != snapshot[9]
+      or motion.reason not in (None, 'STOPPED_WITHOUT_RECENT_HEADING')
+      or not 0 <= now_ns-motion.time_ns <= MOTION_AGE_NS or not 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS):
+    return None
+  valid = tuple(target for target in snapshot[0] if target.stable and target_is_current(target, now_ns)
+    and target.slot in proof.get('normal_display_slots', ()) and snapshot[2][target.slot] == ('occupied', None)
+    and (life := accepted_lifecycle(snapshot, target)) is not None and life.consecutive_publication
+    and life.boundary_reason is None and not life.reinitialized)
+  if reason == 'CURRENT_CANDIDATE_CONFLICT':
+    checked = validation.get('validated_ns')
+    if (type(checked) is not int or not publication.closed_ns <= checked <= now_ns
+        or now_ns-checked > MOTION_AGE_NS or motion.reason is not None
+        or validation.get('motion_ns') != motion.time_ns or validation.get('car_ns') != motion.car_ns):
+      return None
+    # Display a current nominal hypothesis with exact receive provenance, not
+    # the old winner or a new accepted selection manufactured by motion polls.
+    for slot, key, member2, member3, count in validation.get('motion_display_evidence', ())[:2]:
+      target = next((t for t in valid if t.slot == slot), None)
+      receipt = snapshot[1].get(slot)
+      if (target is not None and receipt is not None and key == observation_key(snapshot, target)
+          and type(count) is int and count == 2 and member2 == receipt.member2_ns == target.time_ns
+          and member3 == receipt.member3_ns and receipt.closed_ns == publication.closed_ns
+          and publication.start_ns <= min(member2, member3) <= max(member2, member3) <= publication.completed_ns):
+        return target
+    return None
+  # A previous highlighted slot may remain an ordinary current observation.
+  # A never-highlighted slot instead needs current nominal-path membership
+  # attested by the receiver at a real acceptance and rechecked on motion polls.
+  if recent_key is not None:
+    for target in valid:
+      if observation_key(snapshot, target) == recent_key:
+        return target
+  initial = proof.get('unconfirmed_candidate_slots', ())
+  preferred = next((t.slot for t in valid if t.slot in initial and observation_key(snapshot, t) == initial_key), None)
+  for slot in dict.fromkeys((preferred, *initial)):
+    if slot in initial and (target := next((t for t in valid if t.slot == slot), None)) is not None:
+      return target
+  return None
+
+
 class DisplayMemory:
   def __init__(self):
     self.positions = {}
     self.body_sides = {}
+    self.proxy_sides = {}
     self.members = ()
     self.recent_emphasis = None
+    self.recent_unconfirmed = None
     self.reasons = {}
 
   def clear(self):
     self.positions.clear()
     self.body_sides.clear()
+    self.proxy_sides.clear()
     self.members = ()
     self.recent_emphasis = None
+    self.recent_unconfirmed = None
     self.reasons = {}
 
   def prune(self, snapshot, targets):
     live = {key for target in targets if (key := observation_key(snapshot, target)) is not None}
     self.positions = {k: v for k, v in self.positions.items() if k in live}
     self.body_sides = {k: v for k, v in self.body_sides.items() if k in live}
+    self.proxy_sides = {k: v for k, v in self.proxy_sides.items() if k in live}
     self.members = tuple(k for k in self.members if k in live)
+    if self.recent_unconfirmed not in live:
+      self.recent_unconfirmed = None
     if self.recent_emphasis not in live:
       self.recent_emphasis = None
 
-  def order(self, snapshot, targets, limit):
+  def order(self, snapshot, targets, limit, waiting=None):
     available = sorted(targets, key=lambda t: (t.distance, t.slot))
     by_key = {key: t for t in available if (key := observation_key(snapshot, t)) is not None}
-    preferred = (self.recent_emphasis,) if self.recent_emphasis in by_key else ()
+    waiting_key = observation_key(snapshot, waiting)
+    preferred = tuple(k for k in (waiting_key, self.recent_emphasis) if k in by_key)
     chosen = [by_key[k] for k in dict.fromkeys((*preferred, *self.members)) if k in by_key][:limit]
     reasons = {t.slot: 'RETAINED_VALID_MEMBERSHIP' for t in chosen}
     for target in available:
@@ -61,7 +129,7 @@ class DisplayMemory:
         chosen.append(target)
         reasons[target.slot] = 'AVAILABLE_PLACE'
       else:
-        replaceable = [t for t in chosen if observation_key(snapshot, t) != self.recent_emphasis]
+        replaceable = [t for t in chosen if observation_key(snapshot, t) not in preferred]
         if not replaceable:
           continue
         farthest = max(replaceable, key=lambda t: t.distance)
@@ -69,8 +137,9 @@ class DisplayMemory:
           chosen[chosen.index(farthest)] = target
           reasons[farthest.slot] = 'REPLACED_BY_CLEARLY_NEARER_SLOT'
           reasons[target.slot] = 'CLEAR_DISTANCE_ADVANTAGE'
-    if preferred:
-      reasons[by_key[self.recent_emphasis].slot] = 'CURRENT_RECENT_EMPHASIS'
+    for key in preferred:
+      reasons[by_key[key].slot] = ('CURRENT_SELECTED_WAITING_NORMAL_CONFIRMATION' if key == waiting_key
+                                  else 'CURRENT_RECENT_EMPHASIS')
     self.reasons = reasons
     # Unprojectable members do not consume a place: remaining slots can fill it.
     return (*chosen, *(t for t in available if t not in chosen))
@@ -138,10 +207,18 @@ class EmphasisTracker:
     current = (publication.start_ns, publication.counter, publication.closed_ns)
     same = key == self.key and current == self.publication
     observation_event = 'REPEATED_PUBLICATION'
+    normal_support = False
     if evidence is not None:
       # Selection details are recorded separately; do not multiply their IPC/
       # JSON size by embedding the full accepted decision in every transition.
-      evidence = {k: v for k, v in evidence.items() if k not in ('selection_decision', 'selection_validation', 'alternatives')} if isinstance(evidence, dict) else evidence
+      evidence = {k: v for k, v in evidence.items() if k not in ('selection_decision', 'selection_validation', 'selection_audit', 'alternatives')} if isinstance(evidence, dict) else evidence
+      normal_support = (isinstance(evidence, dict) and evidence.get('revision') == 5 and
+                        evidence.get('source') == 'normal_accepted_observations_current_path' and
+                        evidence.get('qualification_basis') == 'consecutive_accepted_normal_observations' and
+                        evidence.get('current_path_eligible') is True)
+      timing = ({'first_eligible_ns': evidence.get('first_observed_ns'),
+                 'first_eligible_closed_ns': evidence.get('first_observed_closed_ns'),
+                 'first_emphasized_ns': evidence.get('observation_confirmed_ns')} if normal_support else evidence)
       # A coalesced UI snapshot is not a missing CAN scan. Only the independent
       # ordered receiver may attest qualification across unobserved UI frames.
       matches = (isinstance(evidence, dict) and
@@ -149,14 +226,14 @@ class EmphasisTracker:
                   (evidence.get('revision') == 3 and evidence.get('source') == 'normal_accepted_ranked_candidates' and
                    evidence.get('qualification_basis') == 'consecutive_accepted_candidate_membership') or
                   (evidence.get('revision') == 4 and evidence.get('source') == 'normal_accepted_eligible_observations' and
-                   evidence.get('qualification_basis') == 'consecutive_accepted_eligible_observations')) and
+                   evidence.get('qualification_basis') == 'consecutive_accepted_eligible_observations') or normal_support) and
                  evidence.get('key') == key and evidence.get('publication') == current and
                  evidence.get('candidate_slot') == target.slot and type(evidence.get('count')) is int and
                  1 <= evidence['count'] <= self.required_scans and
-                 type(evidence.get('first_eligible_ns')) is int and 0 < evidence['first_eligible_ns'] <= now_ns and
+                 type(timing.get('first_eligible_ns')) is int and 0 < timing['first_eligible_ns'] <= now_ns and
                  (evidence['count'] < self.required_scans or
-                  (type(evidence.get('first_emphasized_ns')) is int and
-                   evidence['first_eligible_ns'] <= evidence['first_emphasized_ns'] <= now_ns)))
+                  (type(timing.get('first_emphasized_ns')) is int and
+                   timing['first_eligible_ns'] <= timing['first_emphasized_ns'] <= now_ns)))
       if not matches:
         self.clear('ACCEPTED_CANDIDATE_MISMATCH')
         self.report.update(evaluated_ns=now_ns, candidate_slot=target.slot,
@@ -165,9 +242,9 @@ class EmphasisTracker:
         return None
       self.key, self.publication, self.sequence = key, current, lifecycle.publication_counter_u8
       self.count = evidence['count']
-      self.first_ns = evidence['first_eligible_ns']
-      self.first_closed_ns = evidence.get('first_eligible_closed_ns')
-      self.confirmed_ns = evidence.get('first_emphasized_ns') if self.count >= self.required_scans else None
+      self.first_ns = timing['first_eligible_ns']
+      self.first_closed_ns = timing.get('first_eligible_closed_ns')
+      self.confirmed_ns = timing.get('first_emphasized_ns') if self.count >= self.required_scans else None
       observation_event = evidence.get('observation_event')
     elif not same:
       consecutive = (key == self.key and self.publication is not None and
@@ -208,6 +285,16 @@ class EmphasisTracker:
                          eligibility_restart=evidence.get('eligibility_restart'),
                          qualification_basis=evidence.get('qualification_basis', 'consecutive_accepted_single_candidate'),
                          counted_new_publication=False)
+    if normal_support:
+      # These receive timestamps must not masquerade as first path eligibility
+      # or actual highlight/draw times in the existing JSON fields.
+      self.report.update(first_observed_ns=self.first_ns, first_observed_closed_ns=self.first_closed_ns,
+                         observation_confirmed_ns=self.confirmed_ns,
+                         observation_confirmation_delay_ns=self.report['confirmation_delay_ns'],
+                         observation_restart=evidence.get('observation_restart'),
+                         first_eligible_ns=None, first_eligible_closed_ns=None,
+                         first_emphasized_ns=None, confirmation_delay_ns=None, eligibility_restart=None,
+                         qualification_time_basis='normal_receive_support_current_path_checked_separately')
     self._record(now_ns)
     return target if ready else None
 
@@ -244,9 +331,12 @@ def accepted_candidate(snapshot, motion, now_ns, *, decision):
   current = (publication.start_ns, publication.counter, publication.closed_ns) if publication is not None else None
   if reason is None:
     if (proof.get('source') not in ('normal_accepted_receiver_scans', 'normal_accepted_ranked_candidates',
-                                  'normal_accepted_eligible_observations') or proof.get('publication') != current
+                                  'normal_accepted_eligible_observations', 'normal_accepted_observations_current_path') or proof.get('publication') != current
         or proof.get('key') != observation_key(snapshot, target)):
       reason = 'ACCEPTED_SELECTION_IDENTITY_MISMATCH'
+    elif (proof.get('source') == 'normal_accepted_observations_current_path' and
+          (proof.get('revision') != 5 or proof.get('current_path_eligible') is not True)):
+      reason = 'ACCEPTED_PATH_EVIDENCE_INVALID'
     elif target is None or not target_is_current(target, now_ns):
       reason = 'EXPIRED_OR_FUTURE'
     elif (type(validation.get('validated_ns')) is not int or

@@ -27,15 +27,35 @@ def test_current_height_agreement_can_project_without_claiming_a_painted_lane():
   assert audit['support_range_m'] == (0., 30.)
 
 
-@pytest.mark.parametrize('options', [{'height_error': .151}, {'edge_std': 4.}, {'lane_std': .61},
+@pytest.mark.parametrize('lateral_std', [.61, 1., 1.49])
+def test_lateral_std_is_an_enclosure_bound_not_a_height_sigma(lateral_std):
+  point, audit = project(consensus(lane_std=lateral_std), distance=6.32)
+  assert point is not None and audit['source'] == 'road_ground_consensus'
+  assert audit['display_trial'] and audit['ground_height_m'] == pytest.approx(1.41264)
+  assert audit['lateral_enclosure_stds'][:2] == (lateral_std, lateral_std)
+  assert audit['vertical_uncertainty'] == 'NOT_PUBLISHED_FOR_LANE_OR_EDGE_CURVES'
+  # The road's observed height can support an uncertain lane membership;
+  # lateral uncertainty still cannot justify extrapolation or bad z evidence.
+  assert project(consensus(lane_std=lateral_std), distance=31.)[0] is None
+  extra, road = project(consensus(lane_std=lateral_std), lateral=1.49)
+  assert extra is not None and road['lane_membership'] == 'UNCERTAIN'
+  assert road['ground_support_policy'].endswith('and_road_enclosure')
+  assert project(consensus(lane_std=lateral_std), lateral=4.01)[0] is None
+  assert project(consensus(lane_std=lateral_std, height_error=.151))[0] is None
+  missing = consensus(lane_std=lateral_std)
+  missing.edges = ()
+  assert project(missing)[0] is None
+
+
+@pytest.mark.parametrize('options', [{'height_error': .151}, {'edge_std': 5.01}, {'lane_std': -1.},
                                      {'edge_std': float('nan')}, {'prob': float('nan')}])
 def test_consensus_rejects_bad_height_enclosure_and_invalid_inputs(options):
   assert project(consensus(**options))[0] is None
 
 
-def test_consensus_never_extends_observed_range_or_crosses_lane_enclosure():
+def test_consensus_never_extends_observed_range_or_crosses_road_enclosure():
   assert project(consensus(), distance=31.)[0] is None
-  assert project(consensus(), lateral=1.3)[0] is None
+  assert project(consensus(), lateral=4.01)[0] is None
   assert project(consensus(), height=float('nan'))[0] is None
   s = consensus()
   s.edges = ()
@@ -43,6 +63,44 @@ def test_consensus_never_extends_observed_range_or_crosses_lane_enclosure():
   s = consensus()
   s.edges[0][0][:, 2] += .4
   assert project(s)[0] is None
+
+
+def test_observed_road_height_is_separate_from_painted_lane_membership():
+  point, audit = project(consensus(lane_std=1.6, edge_std=4.), distance=6.32)
+  assert point is not None and audit['lane_membership'] == 'UNCERTAIN'
+  assert audit['road_encloses_lane_uncertainty'] is False
+  assert audit['ground_height_m'] == pytest.approx(1.41264)
+  assert audit['display_trial']
+  assert project(consensus(lane_std=1.6, edge_std=4.), lateral=1.01)[0] is None
+
+
+def test_road_height_interpolates_inside_current_edges_without_extrapolating_inner_lanes():
+  s = consensus()
+  # Adjacent observed road point: interpolate the two enclosing road edges,
+  # after checking the inner curves agree with that same local surface.
+  for line, _ in s.height_lanes.values():
+    line[:, 2] += .02*line[:, 1]
+  for line, _ in s.edges:
+    line[:, 2] += .02*line[:, 1]
+  point, audit = project(s, lateral=3., distance=10.)
+  assert point is not None and audit['ground_height_m'] == pytest.approx(1.36)
+  assert audit['ground_support_policy'].endswith('and_road_enclosure')
+  s.edges[0][0][:, 1] = 0.  # Crossing/reversed geometry is never road evidence.
+  assert project(s, lateral=0.)[0] is None
+
+
+@pytest.mark.parametrize('fault', ['grade', 'cross_slope', 'height', 'range'])
+def test_road_only_support_preserves_all_vertical_and_range_vetoes(fault):
+  s = consensus(lane_std=1.6)
+  if fault == 'grade':
+    s.edges[0][0][:, 2] += .3*s.edges[0][0][:, 0]
+  elif fault == 'cross_slope':
+    s.edges[0][0][:, 2] -= 2.
+  elif fault == 'height':
+    s.edges[0][0][:, 2] += .4
+  else:
+    s.edges[0] = (s.edges[0][0][:2], s.edges[0][1])
+  assert project(s, distance=20.)[0] is None
 
 
 def test_path_segment_must_be_unique_observed_and_have_valid_grade():

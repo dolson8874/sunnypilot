@@ -175,3 +175,28 @@ def test_real_private_visionipc_reports_false_flag_and_detects_shared_slot_reuse
   second = metadata.context(frame,client,0)
   assert second['frame_id'] == 8 and second['timestamp_sof_ns'] == stamp
   assert first['frame_id'] == 7 and not second['reused_buffer']
+
+
+def test_camera_costs_distinguish_thread_cpu_from_wall_without_extra_draws(monkeypatch):
+  from openpilot.selfdrive.ui.landrover import camera_metadata as metadata
+  view, frame, calls = make_view(monkeypatch)
+  cpu, wall = iter((100,130,200,240)), iter((1000,1600,2000,2900))
+  monkeypatch.setattr(metadata.time, 'thread_time_ns', lambda: next(cpu))
+  monkeypatch.setattr(metadata.time, 'perf_counter_ns', lambda: next(wall))
+  view._render(rl.Rectangle(0,0,100,100))
+  view._render(rl.Rectangle(0,0,100,100))
+  assert len(calls)==2
+  assert view._camera_metadata.costs.snapshot()==(('native_camera_call',2,70,1500),)
+  view._camera_metadata.reset()
+  assert view._camera_metadata._cost_start is None
+  assert view._camera_metadata.costs.snapshot()==(('native_camera_call',2,70,1500),)
+
+
+def test_incomplete_native_call_is_not_counted_as_completed(monkeypatch):
+  view, frame, calls = make_view(monkeypatch)
+  monkeypatch.setattr(rl.cpu, 'nv12', Mock(side_effect=RuntimeError('injected projection failure')))
+  with pytest.raises(RuntimeError):
+    view._render(rl.Rectangle(0,0,100,100))
+  assert view._camera_metadata.costs.snapshot()==(('native_camera_call',0,0,0),)
+  view._camera_metadata.observe('render')
+  assert view._camera_metadata._cost_start is None

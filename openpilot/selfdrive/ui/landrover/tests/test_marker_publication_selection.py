@@ -216,7 +216,8 @@ def test_authoritative_decision_and_independent_audit_are_distinct_in_json(scene
   record = bounded_record(w._journal_pending)
   assert record['selection']['decision']['accepted_decision_ns'] == NOW-1
   assert record['selection']['decision']['decision_ns'] == record['draw_ns'] == NOW
-  assert record['selection']['sample']['authoritative_selection'] is False
+  assert record['selection']['sample'] is None
+  assert record['selection']['decision']['observer_audit_reason']=='NO_OBSERVER_AUDIT'
   assert record['selection_audit_matches_decision'] is False
   assert record['selection_decision_matches_draw'] is True
   trace = record['context']['receiver_observation']['accepted_candidate']

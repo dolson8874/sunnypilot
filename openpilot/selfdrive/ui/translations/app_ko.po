@@ -2178,11 +2178,11 @@ msgstr "FPGA 보조 프로그램 확인"
 
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Writing firmware"
-msgstr "펌웨어 기록"
+msgstr "펌웨어 기록 중"
 
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Verifying written data"
-msgstr "기록 검증"
+msgstr "기록 데이터 검증 중"
 
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Comparing full readback"
@@ -2343,3 +2343,90 @@ msgstr "CCM 마커 시험"
 
 msgid "White upward triangle: H+ or H- rotation of the same radar candidate. Cyan marker and numbers stay unchanged. Experimental angle; correct sign is unknown."
 msgstr "하양 위쪽 마커: 동일 레이더 후보에 H+ / H- 회전 적용. 기존 마커와 값 유지. 시험 각도이며 올바른 방향은 미확정입니다."
+
+msgid "Checking files and USB"
+msgstr "파일·USB 확인 중"
+
+msgid "Preparing FPGA programming"
+msgstr "FPGA 기록 준비 중"
+
+msgid "Erasing existing data"
+msgstr "기존 데이터 지우는 중"
+
+msgid "Comparing all recorded data"
+msgstr "전체 데이터 대조 중"
+
+msgid "Restarting FPGA"
+msgstr "FPGA 재부팅 중"
+
+msgid "Saving update result"
+msgstr "결과 저장 중"
+
+msgid "Overall {percent:.0f}% | {stage}"
+msgstr "전체 {percent:.0f}% · {stage}"
+
+msgid "With the vehicle connected, select Settings > Device > Exit Always Offroad. The running version is checked automatically while parked."
+msgstr "차량 연결 후 설정 → 기기 → 항상 오프로드 종료를 선택하세요. 정차 상태에서 실행 버전을 자동 확인합니다."
+
+msgid "Check the board power and vehicle CAN connection."
+msgstr "보드 전원·차량 CAN 연결을 확인하세요."
+
+msgid "Update and running firmware confirmed"
+msgstr "업데이트·실행 확인 완료"
+
+msgid "Written and verified"
+msgstr "기록·검증 완료"
+
+msgid "Verification complete"
+msgstr "검증 완료"
+
+msgid "Restart command sent"
+msgstr "재부팅 명령 전송 완료"
+
+msgid "Received firmware matches the file"
+msgstr "현재 수신 버전 일치"
+
+msgid "Received firmware differs from the file"
+msgstr "실행 버전 불일치"
+
+msgid "FPGA firmware not received"
+msgstr "FPGA 버전 수신 안 됨"
+
+msgid "Previous record; current board unconfirmed"
+msgstr "이전 기록 · 현재 보드 미확인"
+
+msgid "This saved result does not verify the currently connected board."
+msgstr "현재 연결된 보드의 완료 상태는 확인되지 않았습니다."
+
+msgid "Update connection interrupted"
+msgstr "업데이트 중 연결 끊김"
+
+msgid "Check the received and file versions; retry the update while offroad."
+msgstr "수신 버전과 파일 버전을 확인한 뒤 오프로드에서 다시 시도하세요."
+
+msgid "Check the received and file versions."
+msgstr "수신 버전과 파일 버전을 확인하세요."
+
+msgid "FPGA USB not connected"
+msgstr "FPGA USB 연결 안 됨"
+
+msgid "Searching for FPGA USB"
+msgstr "FPGA USB 검색 중"
+
+msgid "Connect the data cable shown above, then select Start update."
+msgstr "위 연결 안내에 따라 데이터 케이블을 연결한 뒤 업데이트 시작을 누르세요."
+
+msgid "Select Start update to begin."
+msgstr "업데이트 시작을 누르세요."
+
+msgid "Exit Always Offroad"
+msgstr "항상 오프로드 종료"
+
+msgid "Checking the reported running firmware version."
+msgstr "수신되는 실행 버전을 자동 확인하고 있습니다."
+
+msgid "Running firmware version confirmed"
+msgstr "실행 버전 확인 완료"
+
+msgid "White upward triangle: H+ or H- horizontal and vertical trial. Vertical needs observed ground; otherwise horizontal only. Cyan marker and numbers stay unchanged. Correct sign is unknown."
+msgstr "하양 위쪽 마커: 동일 레이더 후보에 H+ / H- 좌우·상하 시험 회전 적용. 지면 정보가 없으면 좌우만 적용. 기존 마커와 값 유지. 올바른 방향은 미확정입니다."

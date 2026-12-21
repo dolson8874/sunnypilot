@@ -1,4 +1,6 @@
 """One already-qualified primary's optional experiment, never target selection."""
+import math
+
 from opendbc.car.landrover.radar_ccm_comparison import horizontal_trial, PROFILE
 from openpilot.selfdrive.ui.onroad.defender_radar import target_is_current
 
@@ -59,4 +61,51 @@ def primary_comparison(target, snapshot, now_ns, mode=0):
   result['reason'] = reason
   if mode:
     result['display']['reason'] = reason or 'NOT_DRAWN'
+  return result
+
+
+# User's approximate route107 mount report (2026-11-16), and later confirmed
+# left-of-centre mount (2026-12-18). Neither defines the OEM CAN origin or the
+# height of a radar reflector. These constants are ONLY a ground-marker trial.
+SENSOR_HEIGHT_M = .95
+SENSOR_LEFT_M = .275
+
+
+def ground_vertical_comparison(comparison, renderer, radar_to_camera):
+  angle = comparison.get('angle') or {}
+  result = {'revision': 1, 'reason': 'NO_OBSERVED_GROUND_SUPPORT', 'plus': None, 'minus': None,
+            'height_basis': 'observed_model_ground_marker_not_reflector',
+            'sensor_height_m': SENSOR_HEIGHT_M, 'sensor_height_source': 'route107_user_approx_0.95m',
+            'mount_scope': 'assumed same mount for this display trial; CAN origin and reflector unknown',
+            'sensor_left_for_ground_m': SENSOR_LEFT_M, 'raw_lateral_translation_m': 0.,
+            'reflector_height_m': None, 'physical_correction_confirmed': False,
+            'rotation_order': 'yaw then pitch in provisional x-forward/y-left/z-up',
+            'positive_pitch': 'forward axis toward negative z-up; physical correction sign UNKNOWN'}
+  comparison['vertical_ground_trial'] = result
+  vertical = angle.get('vertical_deg')
+  if angle.get('vertical_reason') or type(vertical) not in (int, float) or not math.isfinite(vertical):
+    result['reason'] = angle.get('vertical_reason') or 'NO_VERTICAL_ANGLE'
+    return result
+  raw = comparison.get('raw')
+  method = getattr(renderer, 'defender_ccm_ground_inputs', None)
+  if raw is None or comparison.get('reason') or method is None:
+    return result
+  inputs = method(raw['forward_m']+radar_to_camera, raw['left_m'], radar_to_camera, SENSOR_LEFT_M)
+  if inputs is None:
+    return result
+  sensor_z = inputs['sensor_ground_model_z_m']-SENSOR_HEIGHT_M
+  ground_z = inputs['target_ground_model_z_m']
+  if not all(math.isfinite(v) for v in (sensor_z, ground_z)):
+    return result
+  z_up = sensor_z-ground_z
+  result.update(reason=None, ground=inputs, sensor_model_z_m=sensor_z, raw_trial_z_up_m=z_up)
+  for sign, name, horizontal in ((1, 'plus', comparison['h_plus']), (-1, 'minus', comparison['h_minus'])):
+    a = math.radians(sign*vertical)
+    x = horizontal['trial_forward_m']*math.cos(a)+z_up*math.sin(a)
+    z = -horizontal['trial_forward_m']*math.sin(a)+z_up*math.cos(a)
+    y = horizontal['trial_left_m']
+    result[name] = {'trial_forward_m': x, 'trial_left_m': y, 'trial_model_z_m': sensor_z-z,
+                    'trial_z_up_m': z, 'pitch_rotation_deg': sign*vertical,
+                    'raw_ground_model_z_m': ground_z, 'delta_model_z_m': sensor_z-z-ground_z,
+                    'norm3d_m': math.sqrt(x*x+y*y+z*z)}
   return result

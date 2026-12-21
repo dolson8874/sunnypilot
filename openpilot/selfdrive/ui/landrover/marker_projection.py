@@ -4,7 +4,7 @@ import math
 import numpy as np
 
 
-GROUND_PROJECTION_REVISION = 3
+GROUND_PROJECTION_REVISION = 5
 MIN_LANE_PROBABILITY = .5
 MAX_LANE_STD = .6
 MAX_GROUND_GRADE = .25
@@ -36,6 +36,7 @@ def monotonic_segments(points):
 
 class GroundSurface:
   def __init__(self, path, lanes, probabilities, stds, camera_offset, *, edges=(), edge_stds=()):
+    self._transform_key = self._transform_valid = None
     self.path = curve(path)
     self.path_segments = monotonic_segments(path) if self.path is None else ()
     self.lanes = []
@@ -51,7 +52,10 @@ class GroundSurface:
         issues.add('LOW_PROBABILITY')
       if not 0 <= std <= MAX_LANE_STD:
         issues.add('INVALID_OR_HIGH_STD')
-      if line is not None and 0 <= probability <= 1. and 0 <= std <= MAX_LANE_STD:
+      # Published lane std is lateral y at the first distance point, not a z
+      # uncertainty. A larger lateral std can still leave a valid enclosure;
+      # height-only support must pass the full four-curve consensus below.
+      if line is not None and 0 <= probability <= 1. and math.isfinite(std) and std >= 0:
         self.height_lanes[i] = (line, std)
       if line is not None and MIN_LANE_PROBABILITY <= probability <= 1. and 0 <= std <= MAX_LANE_STD:
         self.lanes.append((i, line))
@@ -106,10 +110,20 @@ class GroundSurface:
       return fail('INVALID_INNER_WIDTH')
     if road_width < width:
       return fail('ROAD_EDGES_NARROWER_THAN_LANES')
-    if not left[0]+left[2] <= y <= right[0]-right[2]:
-      return fail('POINT_OUTSIDE_UNCERTAINTY_ENCLOSURE')
-    if not edge_left[0]+edge_left[2] <= left[0] or not right[0] <= edge_right[0]-edge_right[2]:
-      return fail('ROAD_EDGE_ENCLOSURE_FAILED')
+    lane_enclosed = left[0]+left[2] <= y <= right[0]-right[2]
+    edges_enclose_lanes = edge_left[0]+edge_left[2] <= left[0] and right[0] <= edge_right[0]-edge_right[2]
+    audit['lane_membership'] = 'WITHIN_LATERAL_ENCLOSURE' if lane_enclosed else 'UNCERTAIN'
+    audit['road_encloses_lane_uncertainty'] = bool(edges_enclose_lanes)
+    # Lateral uncertainty about a painted lane is not a vertical height sigma.
+    # A display-only road surface can also support points outside the inner
+    # lane, but only inside the CURRENT road-edge uncertainty enclosure, with
+    # ordered observed curves and the same z/grade checks. Never extrapolate.
+    road_only = not (lane_enclosed and edges_enclose_lanes)
+    if road_only:
+      if not edge_left[0] <= left[0] < right[0] <= edge_right[0]:
+        return fail('UNORDERED_LANE_ROAD_CURVES')
+      if not edge_left[0]+edge_left[2] <= y <= edge_right[0]-edge_right[2]:
+        return fail('POINT_OUTSIDE_ROAD_UNCERTAINTY_ENCLOSURE')
     if abs(right[1]-left[1])/width > MAX_CROSS_SLOPE or abs(edge_right[1]-edge_left[1])/road_width > MAX_CROSS_SLOPE:
       return fail('EXCESSIVE_CROSS_SLOPE')
     def edge_z(at_y):
@@ -119,9 +133,13 @@ class GroundSurface:
       return fail('LANE_EDGE_HEIGHT_DISAGREEMENT')
     checks['consensus'] = 'ACCEPTED'
     audit.update(source='road_ground_consensus', display_trial=True, height_disagreement_m=disagreement,
+                 ground_support_policy=('four_current_curves_height_agreement_and_road_enclosure' if road_only
+                                        else 'four_current_curves_height_agreement_and_lateral_enclosure'),
+                 lateral_enclosure_stds=tuple(value[2] for value in samples),
+                 vertical_uncertainty='NOT_PUBLISHED_FOR_LANE_OR_EDGE_CURVES',
                  support_range_m=(float(max(line[0, 0] for line, _ in lines)),
                                   float(min(line[-1, 0] for line, _ in lines))))
-    return left[1]+(right[1]-left[1])*(y-left[0])/width
+    return edge_z(y) if road_only else left[1]+(right[1]-left[1])*(y-left[0])/width
 
   def height(self, distance, lateral, calibration_height, audit):
     checks = audit['ground_checks'] = {'revision': 1, 'path': 'NOT_EVALUATED',
@@ -181,21 +199,20 @@ class GroundSurface:
       audit['reason'] = 'NO_CONFIDENT_GROUND_SUPPORT'
     return height
 
-  def project(self, distance, lateral, calibration_height, transform, clip, *, audit=None):
-    audit = audit if audit is not None else {}
-    audit.update(reason=None, source=None)
-    if not (math.isfinite(distance) and math.isfinite(lateral) and distance > 0):
-      audit['reason'] = 'INVALID_PROJECTION_POSITION'
-      return None
+  def _matrix(self, transform, clip, audit):
     matrix = np.asarray(transform)
-    if (matrix.shape != (3, 3) or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-6
-        or clip is None):
+    key = (matrix.shape, matrix.dtype.str, matrix.tobytes())
+    if key != self._transform_key:
+      self._transform_key = key
+      self._transform_valid = (matrix.shape == (3, 3) and np.isfinite(matrix).all()
+                               and abs(np.linalg.det(matrix)) >= 1e-6)
+    if not self._transform_valid or clip is None:
       audit['reason'] = 'INVALID_PROJECTION_TRANSFORM'
       return None
-    height = self.height(distance, lateral, calibration_height, audit)
-    if height is None or not math.isfinite(height):
-      return None
-    audit['ground_height_m'] = height
+    return matrix
+
+  @staticmethod
+  def _point(distance, lateral, height, matrix, clip, audit):
     point = matrix @ np.array([distance, -lateral, height])
     if not np.isfinite(point).all() or point[2] <= 1e-6:
       audit['reason'] = 'BEHIND_CAMERA'
@@ -205,3 +222,32 @@ class GroundSurface:
       audit.update(reason='OUTSIDE_PROJECTION_CLIP', unclipped_anchor=(x, y))
       return None
     return x, y
+
+  def project(self, distance, lateral, calibration_height, transform, clip, *, audit=None):
+    audit = audit if audit is not None else {}
+    audit.update(reason=None, source=None)
+    if not (math.isfinite(distance) and math.isfinite(lateral) and distance > 0):
+      audit['reason'] = 'INVALID_PROJECTION_POSITION'
+      return None
+    matrix = self._matrix(transform, clip, audit)
+    if matrix is None:
+      return None
+    height = self.height(distance, lateral, calibration_height, audit)
+    if height is None or not math.isfinite(height):
+      return None
+    audit['ground_height_m'] = height
+    return self._point(distance, lateral, height, matrix, clip, audit)
+
+  def project_point(self, distance, lateral, height, transform, clip, *, audit=None):
+    # A separately qualified display-only transformed ground point. Replacing
+    # its z with a new ground lookup here would erase the pitch trial.
+    audit = audit if audit is not None else {}
+    audit.update(reason=None, source='explicit_display_trial_point')
+    if not all(math.isfinite(v) for v in (distance, lateral, height)) or distance <= 0:
+      audit['reason'] = 'INVALID_PROJECTION_POSITION'
+      return None
+    matrix = self._matrix(transform, clip, audit)
+    if matrix is None:
+      return None
+    audit['trial_model_z_m'] = height
+    return self._point(distance, lateral, height, matrix, clip, audit)

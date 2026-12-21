@@ -127,7 +127,7 @@ def receiver_scene(monkeypatch):
 def test_real_accepted_pair_has_distinct_membership_proofs_and_current_validity(monkeypatch):
   core = receiver_scene(monkeypatch)
   proof = core.qualification()
-  assert proof['revision'] == 4 and proof['qualification_basis'] == 'consecutive_accepted_eligible_observations'
+  assert proof['revision'] == 5 and proof['qualification_basis'] == 'consecutive_accepted_normal_observations'
   assert proof['count'] == 2 and len(proof['alternatives']) == 1 and proof['alternatives'][0]['count'] == 2
   snap = (*core.snapshot(NOW), (*core.epoch, 0), proof)
   assert accepted_candidate(snap, core.motion, NOW, decision={}).slot == 4
@@ -224,9 +224,9 @@ def test_alternative_reuse_requires_new_normal_membership_not_old_slot_number(mo
       observation_counts.append(core.observation_qualifiers[5].count)
     if i > 9 and proof['alternatives']:
       new_count.append(proof['alternatives'][0]['count'])
-  # Fresh generation starts with one normal eligible observation; selection
-  # may only publish it later, after a second such scan already arrived.
-  assert saw_vacant and observation_counts[0] == 1 and observation_counts[-1] == 2
+  # The new generation reuses its own first normal accepted scan, never the
+  # pre-vacancy tracker. Native continuity proves the second normal receipt.
+  assert saw_vacant and observation_counts[0] == observation_counts[-1] == 2
   assert new_count and new_count[0] == new_count[-1] == 2
 
 
@@ -331,3 +331,57 @@ def test_dual_readout_imperial_conversion_does_not_change_original_radar_values(
   assert primary['target']['distance'] == 30.0
   assert record['lead_distance_comparison']['radar_distance_m'] == 30.0
   assert record['render']['latest']['distance_unit'] == 'ft'
+
+
+def ranking_rows(stamp, residuals=(0.,.1,.2), *, generation=1):
+  targets = tuple(observation(stamp, 6, slot=4+i, distance=30.+i*.2, generation=generation)[0] for i in range(3))
+  rows = [dict(slot=t.slot,stable=True,consecutive_publication=True,reinitialized=False,lifecycle_boundary=None,
+               host_generation=generation,motion_residual_m=residuals[i],order_error_m=.5,
+               uncertainty_envelope_m=1.,aligned_x_m=t.distance,reason='ELIGIBLE') for i,t in enumerate(targets)]
+  return targets,rows
+
+
+def supported_ranker():
+  ranker = CandidateRanker()
+  for i in range(3):
+    stamp = NOW+i*PERIOD
+    targets,rows = ranking_rows(stamp)
+    pub = NS(start_ns=stamp-90_000_000,counter=i,closed_ns=stamp)
+    target, report = ranker.evaluate(targets,rows,pub,stamp,accept=True,half_width=1.15,allowance=.25,
+                                      legacy_target=targets[0],legacy_reason='NEAREST_STABLE_MOTION_CANDIDATE')
+    assert target.slot == 4
+  return ranker,targets,rows,pub
+
+
+def test_same_publication_close_third_score_keeps_current_accepted_primary():
+  ranker,targets,rows,pub = supported_ranker()
+  rows[0]['motion_residual_m']=.2
+  rows[1]['motion_residual_m']=0.
+  rows[2]['motion_residual_m']=.01
+  old = dict(ranker.tracks)
+  selected,report=ranker.evaluate(targets,rows,pub,pub.closed_ns+1,accept=False,half_width=1.15,allowance=.25,
+                                legacy_target=targets[1],legacy_reason='NEAREST_STABLE_MOTION_CANDIDATE')
+  assert selected.slot == 4 and report['accepted_primary_revalidated']
+  assert report['primary_reason']=='ACCEPTED_PRIMARY_WITHIN_CURRENT_AMBIGUITY'
+  assert report['state']=='ambiguous_pair' and 4 in report['slots']
+  assert ranker.tracks == old  # A motion poll never becomes an accepted scan.
+
+
+@pytest.mark.parametrize('change', ('outside','generation','closer','score'))
+def test_current_accepted_preference_does_not_cover_a_real_veto(change):
+  ranker,targets,rows,pub = supported_ranker()
+  rows[0]['motion_residual_m']=.2
+  rows[1]['motion_residual_m']=0.
+  rows[2]['motion_residual_m']=.01
+  if change=='outside':
+    rows[0].update(reason='OUTSIDE_MOTION_CORRIDOR',motion_residual_m=1.5)
+  elif change=='generation':
+    rows[0]['host_generation']=2
+  elif change=='closer':
+    rows[1]['aligned_x_m']=20.
+  else:
+    rows[0]['motion_residual_m']=1.
+  selected,report=ranker.evaluate(targets,rows,pub,pub.closed_ns+1,accept=False,half_width=1.15,allowance=.25,
+                                legacy_target=targets[1],legacy_reason='NEAREST_STABLE_MOTION_CANDIDATE')
+  assert selected is None or selected.slot != 4
+  assert not report.get('accepted_primary_revalidated',False)

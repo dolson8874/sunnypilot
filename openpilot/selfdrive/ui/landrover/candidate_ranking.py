@@ -4,7 +4,7 @@ import math
 from opendbc.car.landrover.radar_interface import SCAN_TIMEOUT_NS
 from openpilot.selfdrive.ui.onroad.defender_radar import MAX_RECEIVE_GAP_NS
 
-RANKING_REVISION = 1
+RANKING_REVISION = 2
 DOMINANCE_MARGIN = .12
 SCORE_WEIGHTS = (.50, .25, .15, .10)
 PREVIOUS_BONUS = .04
@@ -129,18 +129,38 @@ class CandidateRanker:
           primary_reason = 'PREVIOUS_SUPPORTED_NEAR_ORDER_OVERLAP'
         else:
           primary_reason = 'NEAREST_WITH_ACCEPTED_HISTORY' if supported else 'NEAREST_PROVISIONAL_CANDIDATE'
+    # Motion polls may veto an accepted choice, but small score permutations
+    # inside this same publication must not manufacture a new observation.
+    # Include the still-nominal accepted primary in a close pair, even if a
+    # third near-equal score just pushed it out of the first two. A clearly
+    # closer nominal object, changed generation or non-nominal geometry wins.
+    accepted_primary = next((item for item in nominal if item[1] == self.previous_primary), None)
+    if (not accept and token == self.publication and accepted_primary is not None and accepted_primary[4] >= 2
+        and not order_priority and top[0]-accepted_primary[0] < DOMINANCE_MARGIN
+        and accepted_primary[3]['aligned_x_m']-nearest_nominal[3]['aligned_x_m'] <=
+            accepted_primary[3]['order_error_m']+nearest_nominal[3]['order_error_m']):
+      if primary is not accepted_primary:
+        primary = accepted_primary
+        other = next((item for item in ranked if item is not primary), None)
+        group = [primary, other] if other is not None else [primary]
+        ambiguous = other is not None
+        primary_reason = 'ACCEPTED_PRIMARY_WITHIN_CURRENT_AMBIGUITY'
     if accept:
       self.previous_primary = primary[1]
+    scored = ranked[:4]
+    if primary not in scored:
+      scored = [*scored[:3], primary]
     report = {'revision': RANKING_REVISION, 'state': 'ambiguous_pair' if ambiguous else 'dominant',
               'slots': (primary[2].slot, *(item[2].slot for item in group if item is not primary)),
               'primary_slot': primary[2].slot, 'primary_reason': primary_reason,
               'distance_order_basis': 'current aligned longitudinal geometry; readout preserves original radar values',
               'score_gap': gap, 'dominance_margin': DOMINANCE_MARGIN, 'weights': SCORE_WEIGHTS,
               'previous_bonus': PREVIOUS_BONUS, 'previous_key': self.selection_prior,
+              'accepted_primary_revalidated': primary_reason == 'ACCEPTED_PRIMARY_WITHIN_CURRENT_AMBIGUITY',
               'pool_size': len(ranked), 'score_rows_omitted': max(0, len(ranked)-4),
               'score_columns': ('slot', 'score', 'generation', 'normal_scan_count', 'aligned_x_m',
                                 'path_trajectory_proximity_uncertainty', 'position_velocity_innovation_m', 'previous_preference'),
               'scores': tuple((t.slot, score, key[1], count, row['aligned_x_m'], parts, innovation, past)
-                              for score, key, t, row, count, parts, innovation, past in ranked[:4]),
+                              for score, key, t, row, count, parts, innovation, past in scored),
               'semantics': 'heuristic relative evidence; not calibrated probability, physical identity or OEM ACC selection'}
     return primary[2], report

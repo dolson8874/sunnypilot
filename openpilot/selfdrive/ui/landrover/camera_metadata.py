@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 import time
 
 from openpilot.cereal.visionipc import VisionStreamType
+from openpilot.selfdrive.ui.landrover.marker_costs import MarkerCosts
 
 CAMERA_METADATA_REVISION = 2
 STREAM_NAMES = {int(VisionStreamType.VISION_STREAM_NARROW_ROAD): 'narrowRoad',
@@ -49,6 +50,8 @@ class CameraFrameMetadata:
   """Retain scalar copies only, never camera/client objects or pixel buffers."""
   def __init__(self, clock=time.monotonic_ns):
     self.clock = clock
+    self.costs = MarkerCosts(('native_camera_call',))
+    self._cost_start = None
     self.receipt = None
     self.draw = None
     self._token = None
@@ -60,6 +63,7 @@ class CameraFrameMetadata:
 
   def reset(self, reason='STOPPED'):
     self.receipt = self.draw = None
+    self._cost_start = None
     self._token = None
     self._last_draw_sequence = None
     self.reason = reason
@@ -69,14 +73,20 @@ class CameraFrameMetadata:
     try:
       if event == 'render':
         self.draw = None
+        self._cost_start = None
       elif event in ('DISCONNECTED', 'ONROAD_RECONNECT', 'CLOSED'):
         self.reset(event)
       elif event == 'received':
         self._receive(frame, client, stream)
       elif event == 'draw_begin':
+        self._cost_start = (time.thread_time_ns(), time.perf_counter_ns())
         self.draw = Draw(self.receipt, id(client), _number(int(stream)), _number(frame.idx), _number(frame.frame_id),
                          None, _number(self.clock()), bool(self.receipt and self.receipt.sequence == self._last_draw_sequence))
       elif event == 'draw_end':
+        if self._cost_start is not None:
+          cpu, wall = self._cost_start
+          self.costs.record('native_camera_call',time.thread_time_ns()-cpu,time.perf_counter_ns()-wall)
+          self._cost_start = None
         if self.draw is None:
           raise ValueError('Camera draw has no beginning')
         if self.draw.client != id(client) or self.draw.stream != int(stream) or self.draw.index != frame.idx:

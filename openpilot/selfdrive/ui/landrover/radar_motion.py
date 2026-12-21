@@ -14,7 +14,7 @@ from openpilot.selfdrive.ui.onroad.defender_radar import CONTINUITY_COLUMNS, MAX
 from openpilot.selfdrive.ui.landrover.stationary_geometry import StationaryApproach, StoppedApproach, usable_approach, seed_diagnostics
 
 
-MOTION_SELECTION_REVISION = 11
+MOTION_SELECTION_REVISION = 12
 MOTION_AGE_NS = 150_000_000
 CALIBRATION_AGE_NS = 30_000_000_000
 CORRIDOR_HALF_WIDTH_M = 1.15
@@ -301,6 +301,8 @@ class CorridorHistory:
 
   def clear(self):
     self.rows, self.publication = {}, None
+    self.observations = {}
+    self.innovations = {}
 
   @staticmethod
   def category(row):
@@ -314,27 +316,71 @@ class CorridorHistory:
       return 'left' if residual > 0 else 'right'
     return None
 
-  def observe(self, rows, publication):
+  def observe(self, rows, publication, *, motion=None, now_ns=None):
+    if publication.state != 'complete':
+      self.clear()
+      return
     token = (publication.start_ns, publication.counter, publication.closed_ns)
     if token == self.publication:
       return
     consecutive = (self.publication is not None and publication.state == 'complete' and
                    0 < token[0]-self.publication[0] <= MAX_RECEIVE_GAP_NS and
                    ((token[1]-self.publication[1]) & 15) == 1)
-    current = {}
+    current, observations, innovations = {}, {}, {}
+    moving = (motion is not None and motion.reason is None and now_ns is not None
+              and 0 <= now_ns-(motion.sensor_ns or motion.time_ns) <= MOTION_AGE_NS
+              and all(math.isfinite(v) for v in (motion.speed, motion.yaw)) and motion.speed >= 0)
     for row in rows:
+      # Keep normal receive geometry separate from the nominal path category:
+      # the same measured ego yaw moves every slot's residual together. Three
+      # independently accepted pairs must still pass the joint geometry test.
+      key = (row['slot'], row['host_generation'])
+      if (row['stable'] and row['host_generation'] is not None and row['lifecycle_boundary'] is None
+          and not row['reinitialized'] and row['consecutive_publication']
+          and moving and row['reason'] in ('ELIGIBLE', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'OUTSIDE_MOTION_CORRIDOR')
+          and all(row.get(k) is not None and math.isfinite(row[k]) for k in
+                  ('aligned_x_m', 'aligned_y_m', 'lateral_m', 'relative_speed_mps', 'distance_m'))):
+        previous_rows = self.observations.get(key, ()) if consecutive else ()
+        witness = (None, None, None, 'NEW_OBSERVATION_HISTORY')
+        if previous_rows:
+          last = previous_rows[-1]
+          receipt_dt = (row['receipt_ns']-last['receipt_ns'])/1e9
+          dt = (now_ns-last['geometry_ns'])/1e9
+          witness = (row['lateral_m']-last['lateral_m'], None, None, 'INVALID_TRANSPORT_INTERVAL')
+          if 0 < receipt_dt <= SCAN_TIMEOUT_NS/1e9 and 0 < dt <= MAX_RECEIVE_GAP_NS/1e9:
+            # Both points have already been aligned from their own member2
+            # timestamps to their respective decision frames. Move the older
+            # decision frame to THIS frame with a short mean-twist hypothesis.
+            # Relative longitudinal speed includes ego translation already.
+            speed, yaw = .5*(motion.speed+last['ego_speed']), .5*(motion.yaw+last['ego_yaw'])
+            theta, travel = yaw*dt, speed*dt
+            dx = travel if abs(theta) < 1e-8 else travel*math.sin(theta)/theta
+            dy = 0. if abs(theta) < 1e-8 else travel*(1-math.cos(theta))/theta
+            xp = last['aligned_x_m']+.5*(row['relative_speed_mps']+last['relative_speed_mps'])*dt+travel-dx
+            yp = last['aligned_y_m']-dy
+            predicted_x = math.cos(theta)*xp+math.sin(theta)*yp
+            predicted_y = -math.sin(theta)*xp+math.cos(theta)*yp
+            ix, iy = row['aligned_x_m']-predicted_x, row['aligned_y_m']-predicted_y
+            continuous = max(abs(ix), abs(iy)) <= BASE_POSITION_UNCERTAINTY_M
+            witness = (witness[0], ix, iy, 'EGO_ALIGNED_CONTINUITY' if continuous else 'EGO_ALIGNED_INNOVATION')
+          if witness[3] != 'EGO_ALIGNED_CONTINUITY':
+            previous_rows = ()
+        fields = ('receipt_ns', 'aligned_x_m', 'aligned_y_m', 'm2_age_ns', 'distance_m',
+                  'lateral_m', 'relative_speed_mps')
+        observations[key] = (*previous_rows[-(self.required-1):], {**{k: row[k] for k in fields},
+          'geometry_ns': now_ns, 'ego_speed': motion.speed, 'ego_yaw': motion.yaw})
+        innovations[key] = witness
       category = self.category(row)
       if (category is None or row['reinitialized'] or not row['consecutive_publication'] or
           row['reason'] not in ('ELIGIBLE', 'TRIAL_UNCERTAIN_MOTION', 'OUTSIDE_MOTION_CORRIDOR')):
         continue
-      key = (row['slot'], row['host_generation'])
       previous = self.rows.get(key) if consecutive else None
       continuous = (previous is not None and previous[0] == category and
                     0 < row['receipt_ns']-previous[1] <= SCAN_TIMEOUT_NS and
                     abs(row['motion_residual_m']-previous[2]) <= BASE_POSITION_UNCERTAINTY_M)
       current[key] = (category, row['receipt_ns'], row['motion_residual_m'],
                       min(self.required, previous[3]+1) if continuous else 1)
-    self.rows, self.publication = current, token
+    self.rows, self.observations, self.innovations, self.publication = current, observations, innovations, token
 
   def count(self, row):
     previous = self.rows.get((row['slot'], row['host_generation']))
@@ -348,7 +394,7 @@ class CorridorHistory:
     result = {'required_scans': self.required, 'counts': counts,
               'semantics': 'conditional shared ego curvature hypothesis; neither covariance reduction nor physical lead truth'}
     if (min(counts) < self.required or self.category(chosen) != 'core' or self.category(other) not in ('left', 'right')):
-      return False, {**result, 'reason': 'INSUFFICIENT_CONTINUOUS_PATH_EVIDENCE'}
+      return self._joint_observations(chosen, other, result)
     intervals = []
     for row, inner in ((chosen, True), (other, False)):
       x, y = row['aligned_x_m'], row['aligned_y_m']
@@ -364,16 +410,78 @@ class CorridorHistory:
     return separate, {**result, 'curvature_intervals': intervals,
                       'reason': 'CONDITIONAL_PATHS_DISJOINT' if separate else 'COMMON_PATH_INTERVAL_OVERLAP'}
 
+  def _joint_observations(self, chosen, other, result):
+    if any(not row['stable'] or row['reinitialized'] or not row['consecutive_publication']
+           or row['lifecycle_boundary'] is not None or row['host_generation'] is None
+           or row['reason'] not in ('ELIGIBLE', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'OUTSIDE_MOTION_CORRIDOR')
+           for row in (chosen, other)):
+      return False, {**result, 'reason': 'CURRENT_OBSERVATION_NOT_ELIGIBLE_FOR_JOINT_EVIDENCE'}
+    histories = [self.observations.get((row['slot'], row['host_generation']), ()) for row in (chosen, other)]
+    counts = tuple(len(values) for values in histories)
+    result = {**result, 'joint_observation_counts': counts, 'joint_evidence_revision': 2,
+              'innovation_columns': ('raw_lateral_delta_m', 'aligned_x_innovation_m', 'aligned_y_innovation_m', 'reason'),
+              'innovation_witnesses': tuple(self.innovations.get((row['slot'], row['host_generation'])) for row in (chosen, other)),
+              'transport_semantics': 'short mean ego twist between decision frames; raw values and uncertainty unchanged'}
+    if min(counts) < self.required or any(values[-1]['receipt_ns'] != row['receipt_ns']
+                                         for values, row in zip(histories, (chosen, other), strict=True)):
+      return False, {**result, 'reason': 'INSUFFICIENT_CONTINUOUS_PATH_EVIDENCE'}
+    # Recompute CURRENT geometry, including on motion polls. Old disjoint
+    # intervals never authorize a currently overlapping or expired candidate.
+    pairs = [*zip(*histories, strict=True), (chosen, other)]
+    intervals = []
+    sides = []
+    for pair in pairs:
+      current = []
+      for row, inner in zip(pair, (True, False), strict=True):
+        x, y = row['aligned_x_m'], row['aligned_y_m']
+        allowance = BASE_POSITION_UNCERTAINTY_M+.5*row['m2_age_ns']/1e9
+        half = CORRIDOR_HALF_WIDTH_M-allowance if inner else CORRIDOR_HALF_WIDTH_M+allowance
+        low, high = y-half, y+half
+        if x <= 0 or half <= 0 or max(abs(low), abs(high)) >= x:
+          return False, {**result, 'reason': 'CURVATURE_INTERVAL_UNSUPPORTED'}
+        current.append((2*low/(x*x+low*low), 2*high/(x*x+high*high)))
+      side = -1 if current[0][1] < current[1][0] else 1 if current[1][1] < current[0][0] else 0
+      if not side or (sides and side != sides[-1]):
+        return False, {**result, 'reason': 'JOINT_OBSERVATION_INTERVAL_OVERLAP'}
+      sides.append(side)
+      intervals.append(current)
+    return True, {**result, 'reason': 'CONTINUOUS_JOINT_CURVATURE_SEPARATION',
+                  'curvature_intervals': intervals[-1], 'accepted_pair_count': self.required,
+                  'current_geometry_rechecked': True,
+                  'semantics': 'three fresh accepted geometric pairs under a shared curvature hypothesis; trial only, not road truth'}
+
+
+class SelectionInputs:
+  """One immutable decoder view; never cache ages, geometry or eligibility."""
+  def __init__(self):
+    self.lifecycles = self.continuity = object()
+    self.maps = ({}, {})
+    self.hits = self.misses = 0
+
+  def get(self, lifecycles, continuity):
+    if lifecycles is self.lifecycles and continuity is self.continuity:
+      self.hits += 1
+    else:
+      maps = ({item.slot: item for item in lifecycles},
+              {row[0]: dict(zip(CONTINUITY_COLUMNS, row)) for row in continuity if len(row) == len(CONTINUITY_COLUMNS)})
+      self.maps = maps
+      self.lifecycles, self.continuity = lifecycles, continuity
+      self.misses += 1
+    return self.maps
+
 
 def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, stationary=None, lifecycles=(), receipts=None,
-                         continuity=(), history=None, publication=None, accept_history=False, ranker=None):
+                         continuity=(), history=None, publication=None, accept_history=False, ranker=None, input_cache=None):
   """Choose a *candidate* in an uncertain motion corridor, never an OEM target."""
   rows, candidates, ambiguity_checks = [], [], []
   separated_assignments, separated_assignment_count = [], 0
   evaluations = {}
   common_path_trials, common_path_checks = [], []
-  lifecycle_by_slot = {item.slot: item for item in lifecycles}
-  continuity_by_slot = {row[0]: dict(zip(CONTINUITY_COLUMNS, row)) for row in continuity if len(row) == len(CONTINUITY_COLUMNS)}
+  if input_cache is None:
+    lifecycle_by_slot = {item.slot: item for item in lifecycles}
+    continuity_by_slot = {row[0]: dict(zip(CONTINUITY_COLUMNS, row)) for row in continuity if len(row) == len(CONTINUITY_COLUMNS)}
+  else:
+    lifecycle_by_slot, continuity_by_slot = input_cache.get(lifecycles, continuity)
   motion_reason = motion.reason
   approach = motion.stopped_approach
   stationary_geometry = (motion_reason == 'STOPPED_WITHOUT_RECENT_HEADING' and motion.standstill
@@ -387,10 +495,15 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
                                     and 0 <= now_ns-motion.car_ns <= MOTION_AGE_NS):
     motion_reason = 'STALE_MOTION'
   held = stationary.prepare(targets, motion, now_ns, lifecycles) if stationary is not None else None
-  motion_age = curvature_error = None
+  motion_age = curvature_error = uncertainty_components = None
   if motion_reason is None:
     motion_age = max(0., (now_ns-(motion.sensor_ns or motion.time_ns))/1e9)
     curvature_error = motion.curvature_error+motion.curvature_rate*motion_age
+    if motion.speed > 0:
+      uncertainty_components = {'curvature_floor': .0001, 'fused_yaw_std_over_speed': 2*motion.yaw_std/motion.speed,
+        'yaw_disagreement_over_speed': abs(motion.yaw-motion.vehicle_yaw)/motion.speed,
+        'latency_addition': motion.curvature_rate*motion_age,
+        'future_road': 'NOT_OBSERVED; current twist is a display hypothesis, not future-road covariance'}
 
   def finish(target, reason):
     legacy_slot, legacy_reason = (target.slot if target else None), reason
@@ -420,6 +533,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
             'corridor': {'half_width_m': CORRIDOR_HALF_WIDTH_M, 'distance_limit_m': None,
                          'host_distance_cut_applied': False,
                          'uncertainty_motion_age_s': motion_age, 'effective_curvature_error': curvature_error,
+                         'uncertainty_components': uncertainty_components,
                          'radar_origin': 'DBC coordinates; physical origin remains provisional'}}
     data['eligible_observation_slots'] = tuple(r['slot'] for r in rows if r['stable'] and r['reason'] in (
       'ELIGIBLE', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'TRIAL_STATIONARY_APPROACH', 'STATIONARY_CONTINUITY'))
@@ -438,7 +552,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
       data['stationary_tracking']['last_failure'] = stationary.last_failure
     blocking = next((row for row in ambiguity_checks if row['reason'] not in
                      ('OBSERVED_ORDER_SEPARATED', 'TRIAL_COMMON_CURVATURE_SEPARATED')), None)
-    data['shared_path_evidence'] = {'revision': 1, 'trial': bool(common_path_trials), 'alternatives': [row['slot'] for row in common_path_trials],
+    data['shared_path_evidence'] = {'revision': 3, 'trial': bool(common_path_trials), 'alternatives': [row['slot'] for row in common_path_trials],
       'checks': common_path_checks[:4], 'checks_omitted': max(0, len(common_path_checks)-4),
       'required_accepted_scans': CorridorHistory.required, 'uncertainty_values_changed': False,
       'semantics': 'conditional nominal path after continuous core/outside observations; real future road remains unknown'}
@@ -562,6 +676,8 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
     if reason in ('ELIGIBLE', 'STATIONARY_CONTINUITY', 'TRIAL_UNCERTAIN_MOTION', 'TRIAL_BOUNDARY_CONTINUITY', 'TRIAL_STATIONARY_APPROACH'):
       candidates.append(target)
     rows.append({'slot': target.slot, 'receipt_ns': target.time_ns, 'distance_m': x if math.isfinite(x) else None, 'stable': target.stable,
+                 'lateral_m': y if math.isfinite(y) else None,
+                 'relative_speed_mps': target.speed if math.isfinite(target.speed) else None,
                  'host_generation': lifecycle.generation if lifecycle is not None else None,
                  'lifecycle_boundary': lifecycle.boundary_reason if lifecycle is not None else None,
                  'reinitialized': lifecycle.reinitialized if lifecycle is not None else None,
@@ -577,7 +693,7 @@ def select_motion_target(targets, motion, now_ns, *, audit=None, decision=None, 
                      boundary_continuity=boundary_evidence if reason == 'TRIAL_BOUNDARY_CONTINUITY' else None)
     evaluations[id(target)] = rows[-1]
   if history is not None and publication is not None and accept_history:
-    history.observe(rows, publication)
+    history.observe(rows, publication, motion=motion, now_ns=now_ns)
   candidates.sort(key=lambda t: evaluations[id(t)]['aligned_x_m'])
   if not candidates:
     return finish(None, motion_reason or 'NO_MOTION_CORRIDOR_CANDIDATE')

@@ -114,10 +114,10 @@ def test_ordered_event_chunks_preserve_fragmented_scan_and_idle_expiry():
 
 def test_background_mask_and_normal_scheduler_are_explicit(monkeypatch):
   setter = Mock()
-  monkeypatch.setattr(receiver.os, 'sched_setscheduler', setter)
-  monkeypatch.setattr(receiver.os, 'sched_setaffinity', setter)
-  monkeypatch.setattr(receiver.os, 'sched_getaffinity', lambda _: {1, 3})
-  monkeypatch.setattr(receiver.os, 'sched_getscheduler', lambda _: os.SCHED_OTHER)
+  monkeypatch.setattr(os, 'sched_setscheduler', setter)
+  monkeypatch.setattr(os, 'sched_setaffinity', setter)
+  monkeypatch.setattr(os, 'sched_getaffinity', lambda _: {1, 3})
+  monkeypatch.setattr(os, 'sched_getscheduler', lambda _: os.SCHED_OTHER)
   result = receiver.configure_background({1, 3})
   assert result['affinity'] == [1, 3] and result['scheduler'] == os.SCHED_OTHER
   assert setter.call_args_list[0].args[1] == os.SCHED_OTHER
@@ -178,7 +178,8 @@ def test_motion_subscriber_startup_failure_keeps_can_assembly(monkeypatch):
     'OrderedReceiver',
     lambda epoch=None: NS(
       counts=Counter(),
-      consume=lambda msg, now: scans.update(msg.logMonoTime, msg.frames),
+      selection_inputs=receiver.SelectionInputs(),
+      consume=lambda msg, now, **kwargs: scans.update(msg.logMonoTime, msg.frames),
       snapshot=lambda now: (*scans.snapshot(), scans.lifecycles, scans.timing()),
       qualification=lambda: {},
     ),
@@ -342,7 +343,7 @@ def test_json_keeps_source_epoch_separate_from_latest_receiver_epoch(scene):
   context = scene.widget._journal_pending[2]
   assert ('radar', 4, epoch) in context['source_stream_epochs']
   assert context['receiver_observation']['source_stream_epoch'] == epoch
-  assert context['receiver_process_revision'] == 5
+  assert context['receiver_process_revision'] == 12
 
 
 @pytest.mark.parametrize('part', ['transform', 'height', 'lanes', 'path', 'probability', 'std', 'offset', 'clip'])

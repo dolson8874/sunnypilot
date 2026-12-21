@@ -247,8 +247,11 @@ the DOS ADC as vehicle supply voltage. `pandaStates` retains its original raw
 Panda measurements. C4 continues to use its Cuatro Panda measurement path.
 Local Linux builds and regression checks passed; actual C3 sensor and device checks remain pending.
 
-After successful readback and reboot, the page reports **Verified; switch to
-onroad for confirmation**. The user returns to normal onroad operation; no
+After successful readback, reboot and worker exit, the page reports **Written
+and verified**. With the vehicle CAN connected and ignition on, choose
+**Settings → Device → Exit Always Offroad**. Runtime identity is checked
+automatically while parked; driving and engagement are not required. USB-only
+operation cannot provide the vehicle CAN runtime identity. The user returns to normal onroad operation; no
 Panda safety or power-saving configuration is changed for this check. A new,
 consistent CAN1 identity confirms the expected version/build. Missing reception
 or a different identity remains an unconfirmed/mismatched result with connection
@@ -293,7 +296,9 @@ intervals, not remaining time; a long stage can take much longer than a short on
 Missing or reordered tool output does not rewind it or advance it by elapsed time.
 The initial one-byte probe is not counted as full-image verification.
 
-The centered line shows overall progress and the current stage. Normal operation
+The centered line shows overall progress and the current stage together, with
+no repeated stage row below it. An action caption appears only when needed;
+completed or historical results do not use a generic onroad-confirmation request. Normal operation
 does not repeat power instructions in a second line. On failure, the bar freezes
 and identifies the failed operation; a verified write with a reboot failure is
 reported separately from a write/readback failure. Tool-local 100% alone never
@@ -312,9 +317,9 @@ A failure does not automatically restart the programmer. Old receipts lacking
 overall-progress metadata show their phase without a fabricated percentage.
 Elapsed time and full diagnostics remain in local receipts/logs.
 An old saved result never marks the currently connected board as updated:
-**Current board not verified / Onroad confirmation required** is the default.
-**100% - Written and verified** needs the current UI's job, release/receipt match and
-uninterrupted unique USB binding. **Running firmware confirmed** additionally
+**Previous record; current board unconfirmed** identifies an unbound saved result.
+**Written and verified** needs the current UI's job, release/receipt match and
+uninterrupted unique USB binding. **Update and running firmware confirmed** additionally
 requires the corresponding fresh expected CAN observation. Reopening the page,
 USB replacement/reconnection or changed release invalidates that UI association;
 prior results remain explicitly labeled as history. CAN identity contains no USB
@@ -752,7 +757,9 @@ Model selection and standard sunnypilot settings stay in place.
   screen timeout. Connection instructions stay visible without a Help button.
   The progress bar contains the current stage/percentage and required action.
   A saved success is only a previous-operation record: a newly opened card or
-  changed USB connection shows **Onroad confirmation required**. A current verified write is reported as **Flash verification passed**
+  changed USB connection shows **Previous record; current board unconfirmed**.
+  A fresh CAN report can separately show **Received firmware matches the file**,
+  without certifying the current USB board's flash job. A current verified write is reported as **Written and verified**
   after local work finishes; running firmware is confirmed separately. No JTAG action runs merely from opening
   the menu. The CAN identity has no USB serial and is not an attestation of an
   arbitrary connected board. Full diagnostics remain in the local update logs.

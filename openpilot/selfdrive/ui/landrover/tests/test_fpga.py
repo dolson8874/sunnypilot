@@ -177,8 +177,8 @@ def test_first_update_selects_one_board_and_requires_one_confirmation(panel, mon
 
 
 @pytest.mark.parametrize('phase,message', [
-  ('awaiting_onroad', 'Switch to onroad'), ('boot_unconfirmed', 'No fresh FPGA'),
-  ('boot_mismatch', 'does not match'), ('complete', 'confirmed onroad'),
+  ('awaiting_onroad', 'does not verify'), ('boot_unconfirmed', 'does not verify'),
+  ('boot_mismatch', 'does not verify'), ('complete', 'does not verify'),
 ])
 def test_post_program_guidance_does_not_request_file_preflight_again(panel, phase, message):
   view, _, popen, _ = panel
@@ -318,7 +318,7 @@ def test_primary_status_uses_short_reason_not_raw_bars_and_keeps_recovery_visibl
                  'error': 'Selected FPGA USB disconnected or changed; first=Load SRAM: [====] 90.97%; tail=repeated',
                  'usb_evidence': {'reason': 'missing'}, 'elapsed': 5.46}
   text = view.summary()
-  assert 'Update failed' in text and 'USB disappeared' in text
+  assert 'Update connection interrupted' in text and 'USB disappeared' in text
   assert 'Recovery required' not in text and 'unverified' not in text and 'Open help' not in text
   assert view.status['phase'] == 'recovery_required'
   assert 'USB disappeared' in dict(view.inline_info_rows())['Recorded cause']
@@ -485,7 +485,7 @@ def test_percent_from_a_previous_substage_is_not_reused_for_new_phases(panel, ph
   view.status['phase'] = phase
   assert view.progress_value() is None and '%' not in view.progress_text()
   if phase == 'awaiting_onroad':
-    assert view.progress_text() == 'Onroad confirmation required.' and not view.footer_text()
+    assert view.progress_text() == 'Previous record; current board unconfirmed' and 'does not verify' in view.footer_text()
     assert 'identity confirmed' not in view.footer_text()
 
 
@@ -496,7 +496,7 @@ def test_percentage_is_centered_in_the_whole_track_with_large_text(panel, monkey
   model = JobProgress('program'); model.prepare_done(); model.end(model.begin('probe'))
   token = model.begin('program'); model.feed(token, 'erasing', 100); model.feed(token, 'writing', value)
   view.status = {'phase': 'programming', 'operation': 'program', 'progress': model.snapshot()}
-  expected = f'Overall {int(model.overall)}%'
+  expected = f'Overall {int(model.overall)}% | Writing firmware'
   monkeypatch.setattr(fpga, 'measure_text_cached', lambda *args: rl.Vector2(500, 44))
   monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, *args: [text])
   labels = Mock()
@@ -679,8 +679,8 @@ def test_connection_is_unknown_before_a_fresh_check_and_after_reopening(panel):
 
 
 @pytest.mark.parametrize('phase,label', [
-  ('awaiting_onroad', 'Onroad confirmation required.'), ('complete', 'Onroad confirmation required.'),
-  ('boot_unconfirmed', 'Onroad confirmation required.'), ('boot_mismatch', 'Firmware identity mismatch'),
+  ('awaiting_onroad', 'Previous record; current board unconfirmed'), ('complete', 'Previous record; current board unconfirmed'),
+  ('boot_unconfirmed', 'Previous record; current board unconfirmed'), ('boot_mismatch', 'Previous record; current board unconfirmed'),
   ('failed', 'Update failed'), ('recovery_required', 'Update failed'),
 ])
 def test_completion_copy_distinguishes_finished_work_from_confirmed_running_firmware(panel, phase, label):
@@ -689,10 +689,10 @@ def test_completion_copy_distinguishes_finished_work_from_confirmed_running_firm
                  'substage': 'writing', 'percent': 100}
   assert view.progress_text() == label and view.progress_value() is None
   if phase == 'awaiting_onroad':
-    assert not view.footer_text() and not view.status['boot_verified']
+    assert 'does not verify' in view.footer_text() and not view.status['boot_verified']
     assert 'matches' not in view.footer_text()
   elif phase == 'complete':
-    assert not view.footer_text()
+    assert 'does not verify' in view.footer_text()
   elif phase in ('failed', 'recovery_required'):
     assert 'Update complete' not in view.progress_text() and 'Update successful' not in view.progress_text()
 
@@ -742,11 +742,11 @@ def test_current_readback_needs_running_confirmation_before_success(current_job)
   from openpilot.selfdrive.car.landrover.fpga.monitor import TARGET
   view, _, _ = current_job
   assert view.current_receipt() and not view.current_completion()
-  assert view.progress_text() == 'Flash verification passed'
-  assert view.footer_text() == 'Onroad confirmation required.'
+  assert view.progress_text() == 'Written and verified'
+  assert view.footer_text() == fpga.RUNTIME_GUIDANCE
   view.status.update(phase='complete', boot_verified=True, verified_identity_at=fpga.time.monotonic(),
                      observed_identity=[TARGET.major, TARGET.minor, TARGET.patch, TARGET.build_id])
-  assert view.current_completion() and view.progress_text() == 'Running firmware confirmed'
+  assert view.current_completion() and view.progress_text() == 'Update and running firmware confirmed'
   assert 'Update complete' not in view.progress_text()
 
 
@@ -761,7 +761,7 @@ def test_mismatched_receipt_does_not_certify_the_connected_board(current_job, ch
   view.status[key] = value
   if change == 'current_manifest':
     state.defender_fpga.receiver.manifest_hash = 'b' * 64
-  assert not view.current_receipt() and view.progress_text() == 'Onroad confirmation required.'
+  assert not view.current_receipt() and view.progress_text() == 'Previous record; current board unconfirmed'
 
 
 @pytest.mark.parametrize('change', ['disconnected', 'new_address', 'new_serial', 'multiple'])
@@ -772,9 +772,9 @@ def test_usb_continuity_loss_is_not_repaired_by_reconnecting_the_old_board(curre
                  'new_serial': [programmer.Device(device.port, 'another-board', device.bus, device.address)],
                  'multiple': [device, programmer.Device('3-2', 'second-board', 3, 4)]}[change]
   view.observe_usb(replacement)
-  assert view._job_context is None and view.progress_text() == 'Onroad confirmation required.'
+  assert view._job_context is None and view.progress_text() == 'Previous record; current board unconfirmed'
   view.observe_usb([device])
-  assert not view.current_receipt() and view.progress_text() == 'Onroad confirmation required.'
+  assert not view.current_receipt() and view.progress_text() == 'Previous record; current board unconfirmed'
 
 
 @pytest.mark.parametrize('phase', ['complete', 'awaiting_onroad', 'boot_unconfirmed'])
@@ -787,7 +787,7 @@ def test_saved_success_is_history_even_when_matching_usb_and_can_are_present(pan
                  'firmware_version': '2.0.0', 'build_id': 2, 'reported_at': 1797048000.}
   state.defender_fpga = SimpleNamespace(view=NoticeView(enabled=True, current=TARGET, state='matching', age=0.,
                                                       check_state='complete', bus=1, onroad=True))
-  assert view.progress_text() == 'Onroad confirmation required.' and not view.current_completion()
+  assert view.progress_text() == 'Previous record; current board unconfirmed' and not view.current_completion()
   rows = dict(view.inline_info_rows())
   assert '2.0.0 / build 2' in rows['Last operation']
   assert rows['USB connection'].startswith('003:002 - ')
@@ -801,7 +801,7 @@ def test_hiding_discards_ui_verification_but_keeps_worker_and_saved_result(curre
   child = view.child
   view.hide_event(); view.show_event(); view.observe_usb([device])
   assert view.child is child and view.status == receipt
-  assert view._job_context is None and view.progress_text() == 'Onroad confirmation required.'
+  assert view._job_context is None and view.progress_text() == 'Previous record; current board unconfirmed'
 
 
 def test_recovery_latch_overrides_a_complete_receipt(current_job):
@@ -824,7 +824,7 @@ def test_uncertain_can_observation_cannot_complete_the_current_job(current_job, 
   if bad == 'stale_view': state.defender_fpga.view = replace(state.defender_fpga.view, age=3.)
   if bad == 'wrong_bus': view.status['diagnostic_bus'] = 0
   if bad == 'wrong_observation': view.status['observed_identity'] = [1, 0, 0, 1]
-  assert not view.current_completion() and view.progress_text() == 'Flash verification passed'
+  assert not view.current_completion() and view.progress_text() == 'Written and verified'
 
 
 def test_open_help_reads_usb_description_without_selecting_or_programming(panel, monkeypatch):
@@ -851,7 +851,7 @@ def test_incomplete_usb_inventory_revokes_current_verification(current_job):
   view.observe_usb(found)
   assert view._job_context is None and not view.current_receipt()
   view.observe_usb([device])
-  assert view.progress_text() == 'Onroad confirmation required.'
+  assert view.progress_text() == 'Previous record; current board unconfirmed'
 
 
 
@@ -870,17 +870,17 @@ def test_overall_hundred_requires_current_job_successful_worker_exit_and_keeps_r
                      readback_bytes=1541500, expected_readback_bytes=1541500,
                      program_successes=1, readback_successes=1, fpga_boots=1)
   view.child = SimpleNamespace(poll=lambda: None)
-  assert view.progress_value() == 99.9 and view.progress_text() == 'Finalizing update'
+  assert view.progress_value() == 99.9 and view.progress_text() == 'Overall 99% | Saving update result'
   view.child = SimpleNamespace(poll=lambda: 0)
-  assert view.progress_value() == 100 and view.progress_text() == '100% - Written and verified'
-  assert view.footer_text() == 'Onroad confirmation required.'
+  assert view.progress_value() == 100 and view.progress_text() == 'Written and verified'
+  assert view.footer_text() == fpga.RUNTIME_GUIDANCE
   rows = dict(view.inline_info_rows())
   assert '1,541,500/1,541,500 bytes match' == rows['Full readback']
   assert rows['Operation counts'] == 'Write 1 | Readback 1 | Reboot 1'
   assert 'Last operation' not in rows
   view.status.update(phase='boot_unconfirmed')
-  assert view.progress_value() == 100 and view.progress_text() == '100% - Written and verified'
-  assert view.footer_text() == 'Firmware reception not confirmed'
+  assert view.progress_value() == 100 and view.progress_text() == 'FPGA firmware not received'
+  assert view.footer_text() == fpga.CAN_GUIDANCE
 
 
 def test_completed_job_cannot_fill_a_new_or_reconnected_boards_bar(current_job):
@@ -888,7 +888,7 @@ def test_completed_job_cannot_fill_a_new_or_reconnected_boards_bar(current_job):
   view.status.update(progress=finished_progress(), local_update_complete=True)
   assert view.progress_value() == 100
   view.observe_usb([]); view.observe_usb([device])
-  assert view.progress_value() is None and view.progress_text() == 'Onroad confirmation required.'
+  assert view.progress_value() is None and view.progress_text() == 'Previous record; current board unconfirmed'
 
 
 @pytest.mark.parametrize('readback,reboot,write,label', [
@@ -911,12 +911,12 @@ def test_normal_overall_progress_has_one_line_and_no_repeated_power_or_stage_row
   model = JobProgress('program'); model.prepare_done(); model.end(model.begin('probe'))
   token = model.begin('program'); model.feed(token, 'erasing', 100); model.feed(token, 'writing', 50)
   view.status = {'phase': 'programming', 'operation': 'program', 'progress': model.snapshot()}
-  assert view.progress_value() == 50 and view.progress_text() == 'Overall 50% | 4/7 Writing firmware'
+  assert view.progress_value() == 50 and view.progress_text() == 'Overall 50% | Writing firmware'
   assert view.footer_text() == ''
   monkeypatch.setattr(fpga, 'measure_text_cached', lambda *args: rl.Vector2(400, 44))
   monkeypatch.setattr(fpga, 'wrap_text', lambda font, text, *args: [text])
   layout = view.content_layout(rl.Rectangle(550, 25, 1560, 1030))
-  assert layout['stage_text'] == '4/7 | Writing firmware'
+  assert layout['stage_text'] == '' and layout['progress_lines'] == ['Overall 50% | Writing firmware']
   assert not layout['caption'] and 'info_rows' not in layout
   assert layout['usb'].y >= layout['bar'].y
 

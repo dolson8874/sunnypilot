@@ -89,7 +89,10 @@ def test_invalid_path_is_not_used_to_rank_candidates(points):
 
 def renderer_for(s):
   class Renderer:
+    _prepare_defender_surface = ModelRenderer._prepare_defender_surface
     project_defender_lead = ModelRenderer.project_defender_lead
+    defender_ccm_ground_inputs = ModelRenderer.defender_ccm_ground_inputs
+    project_defender_point = ModelRenderer.project_defender_point
   r = Renderer()
   r._path = SimpleNamespace(raw_points=s.path)
   r._lane_lines = [SimpleNamespace(raw_points=l) for _,l in s.lanes]

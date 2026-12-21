@@ -12,6 +12,9 @@ from openpilot.system.ui.widgets.button import Button
 from openpilot.system.ui.widgets.label import gui_label
 
 UPDATE_GUIDANCE = 'Update FPGA firmware from Settings > Vehicle.'
+RUNTIME_GUIDANCE = ('With the vehicle connected, select Settings > Device > Exit Always Offroad. '
+                    'The running version is checked automatically while parked.')
+CAN_GUIDANCE = 'Check the board power and vehicle CAN connection.'
 STATE_LABELS = {
   'disabled': 'Firmware check disabled: select the connected CAN bus.',
   'waiting': 'Waiting for FPGA firmware identity.',
@@ -46,10 +49,10 @@ def firmware_details(view):
     lines.append(tr(check))
   if view.update_phase in ('awaiting_onroad', 'boot_unconfirmed', 'boot_mismatch', 'complete'):
     lines.append(tr({
-      'awaiting_onroad': 'Verified; switch to onroad for confirmation',
-      'boot_unconfirmed': 'Firmware reception not confirmed',
-      'boot_mismatch': 'Firmware identity mismatch',
-      'complete': 'FPGA firmware identity confirmed onroad.',
+      'awaiting_onroad': ('Checking the reported running firmware version.' if view.onroad else RUNTIME_GUIDANCE),
+      'boot_unconfirmed': CAN_GUIDANCE,
+      'boot_mismatch': 'Received firmware differs from the file',
+      'complete': 'Running firmware version confirmed',
     }[view.update_phase]))
   return '\n'.join(lines)
 
@@ -94,8 +97,8 @@ class OnroadFpgaNotice:
       return
     bounds = rl.Rectangle(rect.x + rect.width - 964., rect.y + 24., 940., 184.)
     rl.draw_rectangle_rounded(bounds, .1, 8, rl.Color(30, 40, 55, 230))
-    title = {'complete': 'FPGA firmware identity confirmed onroad.',
-             'boot_unconfirmed': 'Firmware reception not confirmed', 'boot_mismatch': 'Firmware identity mismatch'}.get(
+    title = {'complete': 'Running firmware version confirmed',
+             'boot_unconfirmed': 'FPGA firmware not received', 'boot_mismatch': 'Received firmware differs from the file'}.get(
                view.update_phase, 'FPGA firmware update available.')
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 12., bounds.width - 40., 54.),
               tr(title), 42, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)

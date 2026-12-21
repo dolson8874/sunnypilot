@@ -14,9 +14,9 @@ from openpilot.selfdrive.ui.landrover.tests.test_marker_stability import observa
 
 
 @pytest.mark.parametrize('options,reason', [
-  ({'lane_std': .61}, 'INNER_CURVE_OR_STD_INVALID'),
+  ({'lane_std': -1.}, 'INNER_CURVE_OR_STD_INVALID'),
   ({'edge_std': float('nan')}, 'INVALID_EDGE_UNCERTAINTY'),
-  ({'edge_std': 4.}, 'ROAD_EDGE_ENCLOSURE_FAILED'),
+  ({'edge_std': 5.01}, 'POINT_OUTSIDE_ROAD_UNCERTAINTY_ENCLOSURE'),
   ({'height_error': .151}, 'LANE_EDGE_HEIGHT_DISAGREEMENT'),
 ])
 def test_ground_failures_have_bounded_specific_reasons(options, reason):
@@ -27,11 +27,11 @@ def test_ground_failures_have_bounded_specific_reasons(options, reason):
   assert len(checks['lanes']) <= 7
 
 
-def test_ground_range_and_lane_enclosure_remain_failures():
+def test_ground_range_and_road_enclosure_remain_failures():
   point, audit = project(consensus(), distance=31.)
   assert point is None and audit['ground_checks']['consensus'] == 'OUTSIDE_OBSERVED_RANGE'
-  point, audit = project(consensus(), lateral=1.3)
-  assert point is None and audit['ground_checks']['consensus'] == 'POINT_OUTSIDE_UNCERTAINTY_ENCLOSURE'
+  point, audit = project(consensus(), lateral=4.01)
+  assert point is None and audit['ground_checks']['consensus'] == 'POINT_OUTSIDE_ROAD_UNCERTAINTY_ENCLOSURE'
   s = consensus()
   s.edges = ()
   assert project(s)[1]['ground_checks']['consensus'] == 'MISSING_ROAD_EDGES'

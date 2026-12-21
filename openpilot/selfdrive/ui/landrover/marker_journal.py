@@ -1,7 +1,8 @@
 """Bounded marker draw journal, independent of screenshots and video encoding.
 
 The UI publishes immutable references. Sampling, JSON encoding, IO, source
-fingerprints and retention run on the journal thread, never the UI thread.
+fingerprints and retention run in the writer backend, never the drawing thread.
+The live UI uses a private process; the thread adapter remains for local tools.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ import time
 import uuid
 
 from openpilot.common.realtime import drop_realtime
+from openpilot.selfdrive.ui.landrover.marker_costs import MarkerCosts, costed
+from openpilot.selfdrive.ui.landrover.marker_audit import compact_audit_values
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, PROJECTION_READOUT_REVISION, render_payload
 from openpilot.selfdrive.ui.landrover.camera_metadata import CAMERA_METADATA_REVISION
@@ -85,13 +88,20 @@ def source_metadata():
            'openpilot/selfdrive/ui/landrover/marker_scan_diagnostics.py',
            'openpilot/selfdrive/ui/landrover/marker_pending.py',
            'openpilot/selfdrive/ui/landrover/marker_stability.py',
+           'openpilot/selfdrive/ui/landrover/marker_observation.py',
+           'openpilot/selfdrive/ui/landrover/marker_paint.py',
            'openpilot/selfdrive/ui/landrover/marker_process.py',
            'openpilot/selfdrive/ui/landrover/marker_cache.py',
            'openpilot/selfdrive/ui/landrover/marker_journal.py',
+           'openpilot/selfdrive/ui/landrover/marker_journal_process.py',
+           'openpilot/selfdrive/ui/landrover/marker_journal_worker.py',
+           'openpilot/selfdrive/ui/landrover/marker_costs.py',
+           'openpilot/selfdrive/ui/landrover/marker_runtime.py',
            'openpilot/selfdrive/ui/landrover/camera_metadata.py',
            'openpilot/selfdrive/ui/onroad/cameraview.py',
            'openpilot/selfdrive/ui/onroad/model_renderer.py',
            'openpilot/selfdrive/ui/landrover/marker_projection.py',
+           'openpilot/selfdrive/ui/landrover/marker_audit.py',
            'openpilot/selfdrive/ui/landrover/marker_edge_layout.py',
            'openpilot/selfdrive/ui/landrover/distance_comparison.py',
            'openpilot/selfdrive/ui/landrover/radar_motion.py',
@@ -112,7 +122,7 @@ def source_metadata():
   except OSError:
     boot_id = None
   return {'app_commit': head(root), 'opendbc_commit': head(dbc.parent), 'dbc_name': name, 'radar_bus': RADAR_BUS, 'boot_id': boot_id,
-          'receiver_process_revision': 5,
+          'receiver_process_revision': 12,
           'existing_model_distance_offset_m': -RADAR_TO_CAMERA,
           'green_display_source': 'radarState.leadOne', 'green_numeric_distance_transform': 'none',
           'dbc_sha256': fingerprint(dbc), 'runtime_file_sha256': {name: fingerprint(root / name) for name in files},
@@ -122,6 +132,7 @@ def source_metadata():
 def bounded_record(pending, *, after_sequence=0, after_draw=0):
   """Serialize already computed outcomes; never rerun selection or decode CAN."""
   instance, snapshot, context, selection, lifecycles = pending
+  selection = compact_audit_values(selection)
   ccm = context.get('ccm_primary_comparison')
   context = {k: v for k, v in context.items() if k != 'ccm_primary_comparison'}
   # Reserve 4 KiB for ranked-candidate evidence. Latest draw provenance has
@@ -179,6 +190,7 @@ class MarkerJournal:
     self._stop = threading.Event()
     self._thread = None
     self.counts = Counter()
+    self._phase_costs = MarkerCosts(('assemble', 'encode', 'gzip_and_io', 'close_and_manifest'))
     self.last_error = None
     self.session = uuid.uuid4().hex
     self._last_signature = None
@@ -228,7 +240,9 @@ class MarkerJournal:
     if self._folder is None:
       return
     value = {'kind': OWNER, 'route': self._route, 'session': self.session, 'complete': complete,
-             'counts': dict(self.counts), 'error': self.last_error, 'updated_monotonic_ns': time.monotonic_ns()}
+             'counts': dict(self.counts), 'error': self.last_error, 'updated_monotonic_ns': time.monotonic_ns(),
+             'worker_costs': self._phase_costs.snapshot(), 'process_cpu_ns': time.process_time_ns(),
+             'execution': getattr(self, 'execution', {'mode': 'thread_adapter'})}
     path = self._folder / 'journal-status.json'
     temporary = path.with_suffix('.tmp')
     if path.is_symlink() or temporary.is_symlink():
@@ -237,6 +251,7 @@ class MarkerJournal:
       json.dump(value, stream, allow_nan=False)
     temporary.replace(path)
 
+  @costed('close_and_manifest')
   def _finish_file(self, complete):
     if self._file is not None:
       stream = self._file
@@ -309,12 +324,17 @@ class MarkerJournal:
                                   'columns': ('kind', 'event_ns', 'age_ns', 'speed_mps', 'curvature', 'curvature_error', 'state'),
                                   'semantics': 'observed seed comparison; no path substitution or uncertainty reduction'},
                                 'motion_selection_revision': MOTION_SELECTION_REVISION,
-                                'receiver_process_revision': 5,
+                                'receiver_process_revision': 12,
                                 'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': LEAD_SOURCE_REVISION,
                                 'projection_readout_revision': PROJECTION_READOUT_REVISION,
                                 'distance_candidate_experiment': experiment_metadata(),
                                 'ccm_primary_experiment': ccm_profile_metadata(),
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,
+                                'performance_semantics': {
+                                  'phase_columns': ('name', 'calls', 'thread_cpu_ns', 'wall_ns'),
+                                  'phases_overlap': True, 'gzip_and_io': 'compression plus write and flush, not disk-only',
+                                  'ui_process_cpu_ns': 'whole UI process, all threads; not marker-exclusive',
+                                  'context_capture_hz_cap': 10, 'execution': getattr(self, 'execution', {'mode': 'thread_adapter'})},
                                 'unknown_value': None, 'route_association': 'CurrentRoute observation; cross-check rlog times',
                                 'generation_semantics': 'host observations, not physical vehicle identity',
                                 'generation_scope': 'render.instance + source_stream_epoch + slot + host_generation; unknown epoch stays null',
@@ -352,10 +372,10 @@ class MarkerJournal:
     if stamp - self._last_maintenance_ns >= 1_000_000_000:
       self._retention()
       self._last_maintenance_ns = stamp
-    record = bounded_record(pending, after_sequence=self._sequence, after_draw=self._draw)
+    record = self._phase_costs.call('assemble', bounded_record, pending, after_sequence=self._sequence, after_draw=self._draw)
     record.update(route=route, record_sequence=self._written + 1, trigger='transition' if transition else 'sample', counts=dict(self.counts))
     try:
-      raw = json.dumps(record, separators=(',', ':'), allow_nan=False) + '\n'
+      raw = self._phase_costs.call('encode', json.dumps, record, separators=(',', ':'), allow_nan=False) + '\n'
     except (ValueError, TypeError):
       self.counts['serialization_errors'] += 1
       record = {'kind': 'omission', 'route': route, 'record_sequence': self._written + 1, 'draw_ns': stamp,
@@ -363,13 +383,22 @@ class MarkerJournal:
                 'render': {'transition_gap': 0}}
       raw = json.dumps(record, separators=(',', ':')) + '\n'
     if len(raw.encode()) > self.profile.max_record_bytes:
+      # Performance telemetry is optional. Preserve the latest draw/source
+      # evidence first, without mutating the immutable UI handoff.
+      names = ('marker_cpu_phases', 'ui_process_cpu_ns', 'journal_bridge', 'context_capture', 'ui_render_costs')
+      removed = tuple(name for name in names if name in record.get('context', {}))
+      if removed:
+        record = {**record, 'context': {k: v for k, v in record['context'].items() if k not in removed},
+                  'performance_omitted_fields': removed}
+        self.counts['performance_omissions'] += 1
+        raw = self._phase_costs.call('encode', json.dumps, record, separators=(',', ':'), allow_nan=False)+'\n'
+    if len(raw.encode()) > self.profile.max_record_bytes:
       self.counts['oversize_records'] += 1
       record = {'kind': 'omission', 'route': route, 'record_sequence': self._written + 1, 'draw_ns': stamp,
                 'draw_sequence': draw, 'reason': 'RECORD_BYTE_LIMIT', 'counts': dict(self.counts),
                 'render': {'transition_gap': 0}}
       raw = json.dumps(record, separators=(',', ':')) + '\n'
-    self._file.write(raw)
-    self._file.flush()
+    self._phase_costs.call('gzip_and_io', self._write_record, raw)
     self._bytes += len(raw.encode())
     self.counts['written_bytes'] += len(raw.encode())
     self.counts['records'] += 1
@@ -378,7 +407,23 @@ class MarkerJournal:
     self._sequence, self._draw = pending[1][1], draw
     self._last_signature, self._last_sample_ns = signature, stamp
 
+  def _write_record(self, raw):
+    self._file.write(raw)
+    self._file.flush()
+
+  def _queued_items(self):
+    while not self._stop.is_set() or not self._queue.empty():
+      try:
+        yield self._queue.get(timeout=.1)
+      except queue.Empty:
+        continue
+
   def _run(self):
+    self.run_items(self._queued_items())
+
+  def run_items(self, items):
+    # The same ownership, error and retention path serves either the legacy
+    # thread or a private JSON-only process. Transport does not alter records.
     lock = None
     try:
       drop_realtime()
@@ -395,11 +440,7 @@ class MarkerJournal:
         params = Params()
         self._route_getter = lambda: params.get('CurrentRoute')
       self._source = self._metadata_getter()
-      while not self._stop.is_set() or not self._queue.empty():
-        try:
-          pending = self._queue.get(timeout=.1)
-        except queue.Empty:
-          continue
+      for pending in items:
         cpu_start, wall_start = time.thread_time_ns(), time.monotonic_ns()
         self._accept(pending)
         cpu = time.thread_time_ns() - cpu_start

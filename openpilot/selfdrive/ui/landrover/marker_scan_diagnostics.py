@@ -1,7 +1,7 @@
 """Bounded observer diagnostics; acceptance and vehicle radar outputs are unchanged."""
 from collections import deque
 
-from opendbc.car.landrover.radar_interface import RadarScanDecoder
+from opendbc.car.landrover.radar_interface import RadarScanDecoder, SCAN_TIMEOUT_NS
 from opendbc.car.landrover.radar_dbc import RADAR_BUS
 
 REVISION = 1
@@ -18,6 +18,7 @@ class MarkerScanDecoder(RadarScanDecoder):
     self.result_sequence = 0
     self.results = deque(maxlen=HISTORY_LIMIT)
     self.result_evictions = 0
+    self.last_loss = None
     self.member_names = {
       address: (self.layout.messages[address].name, slot, member)
       for slot, members in enumerate(self.layout.slots) for member, address in enumerate(members)
@@ -62,6 +63,8 @@ class MarkerScanDecoder(RadarScanDecoder):
       'missing_count': len(missing), 'missing': names, 'missing_omitted': max(0, len(missing)-MISSING_LIMIT),
       'error_slot': slot,
     })
+    if state != 'complete':
+      self.last_loss = self.results[-1]
 
   def diagnostics(self):
     return {'revision': REVISION, 'sequence': self.result_sequence, 'history': tuple(self.results),
@@ -118,3 +121,63 @@ class AcceptanceRecovery:
             'history_evictions': self.evictions,
             'semantics': 'accepted-scan qualification recovery, not same physical vehicle, '
                          'draw/presentation recovery, or permission to accept a partial scan'}
+
+
+class ReceiveLineage:
+  """Link a current generation to a recorded scan loss, not its physical cause."""
+  def __init__(self):
+    self.origins = {}
+
+  def observe(self, snapshot, last_loss):
+    for life in snapshot[7]:
+      previous = self.origins.get(life.slot)
+      if previous is not None and previous[0] == life.generation:
+        continue
+      self.origins.pop(life.slot, None)
+      if (life.boundary_reason == 'PUBLICATION_CONTINUITY_LOST' and last_loss is not None
+          and snapshot[3] is not None
+          and 0 <= snapshot[3].start_ns-last_loss['observed_ns'] <= SCAN_TIMEOUT_NS):
+        self.origins[life.slot] = (life.generation, snapshot[3].closed_ns, last_loss)
+
+  def report(self, snapshot, slots):
+    generations, losses = [], {}
+    lives = {life.slot: life for life in snapshot[7]}
+    for slot in dict.fromkeys(slots):
+      origin, life = self.origins.get(slot), lives.get(slot)
+      if origin is None or life is None or life.generation != origin[0]:
+        continue
+      generation, closed_ns, loss = origin
+      generations.append((slot, generation, closed_ns, loss['sequence']))
+      losses[loss['sequence']] = loss
+      if len(generations) == 2:
+        break
+    return {'revision': 1, 'generations': tuple(generations), 'losses': tuple(losses.values())}
+
+
+def panda_receive_health(sm, now_ns):
+  """Small optional can-bus witness. Never read serials or authorize a target."""
+  report = {'state': 'UNKNOWN', 'event_ns': None}
+  if 'pandaStates' not in getattr(sm, 'logMonoTime', {}):
+    return report
+  stamp = sm.logMonoTime['pandaStates']
+  report['event_ns'] = stamp or None
+  if not stamp or not sm.valid.get('pandaStates', False):
+    report['state'] = 'INVALID_OR_MISSING'
+    return report
+  report['age_ns'] = now_ns-stamp
+  if now_ns < stamp or not getattr(sm, 'alive', {}).get('pandaStates', False):
+    report['state'] = 'FUTURE_OR_NOT_ALIVE'
+    return report
+  pandas = sm['pandaStates']
+  index, bus = divmod(RADAR_BUS, 4)
+  report.update(panda_index=index, bus=bus)
+  if index >= len(pandas):
+    report['state'] = 'PANDA_NOT_REPORTED'
+    return report
+  panda = pandas[index]
+  health = getattr(panda, f'canState{bus}', None)
+  report.update(state='OBSERVED', rx_overflow=getattr(panda, 'rxBufferOverflow', None),
+                spi_errors=getattr(panda, 'spiErrorCount', None),
+                bus_off=getattr(health, 'busOff', None), rx_lost=getattr(health, 'totalRxLostCnt', None),
+                rx_count=getattr(health, 'totalRxCnt', None), errors=getattr(health, 'totalErrorCnt', None))
+  return report

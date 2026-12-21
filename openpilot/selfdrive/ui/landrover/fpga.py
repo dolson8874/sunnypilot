@@ -16,9 +16,10 @@ from openpilot.selfdrive.car.landrover.fpga.programmer import devices, usb_prese
 from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, defender_selected, readiness, programming_configured
 from openpilot.selfdrive.car.landrover.fpga.update_policy import FRESH_SECONDS, parse_identity
 from openpilot.selfdrive.car.landrover.fpga.progress import read_progress, STEP_LABELS, TOOL_STEPS
+from opendbc.car.landrover.values import CanBus
 from openpilot.selfdrive.ui.ui_state import ui_state, device
 from openpilot.selfdrive.ui.landrover.fpga_screen import UpdateScreenHold
-from openpilot.selfdrive.ui.landrover.fpga_notice import version_text
+from openpilot.selfdrive.ui.landrover.fpga_notice import version_text, RUNTIME_GUIDANCE, CAN_GUIDANCE
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget, DialogResult
@@ -72,6 +73,10 @@ STAGES = {'loading_helper': 'Loading flash helper', 'erasing': 'Erasing flash', 
           'files': 'Checking bundled files', 'maintenance': 'Checking maintenance conditions'}
 DISPLAY_STAGES = {'loading_helper': 'Helper transfer (Upload)', 'erasing': 'Erase', 'writing': 'Write',
                   'tool_verify': 'Verify', 'readback': 'Full readback verification'}
+PROGRESS_LABELS = {'prepare': 'Checking files and USB', 'helper': 'Preparing FPGA programming',
+                   'erase': 'Erasing existing data', 'write': 'Writing firmware',
+                   'tool_verify': 'Verifying written data', 'readback': 'Comparing all recorded data',
+                   'reboot': 'Restarting FPGA'}
 
 
 PHASES = {
@@ -151,8 +156,8 @@ class FpgaUpdateCard(Widget):
 
   def stage_label(self):
     phase = self.status.get('phase', 'idle')
-    titles = {'awaiting_onroad': 'Onroad confirmation pending', 'boot_unconfirmed': 'Firmware reception not confirmed',
-              'boot_mismatch': 'Firmware identity mismatch', 'complete': 'Firmware confirmed'}
+    titles = {'awaiting_onroad': 'Written and verified', 'boot_unconfirmed': 'FPGA firmware not received',
+              'boot_mismatch': 'Received firmware differs from the file', 'complete': 'Running firmware version confirmed'}
     label = tr(titles.get(phase, PHASES.get(phase, 'Idle')))
     stage = self.status.get('substage')
     if phase in ('failed', 'recovery_required'):
@@ -211,6 +216,32 @@ class FpgaUpdateCard(Widget):
                 and parse_identity(self.status.get('observed_identity')) == view.current
                 and version_text(view.current) == f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}')
 
+  def received_firmware_state(self):
+    """A fresh CAN report is not proof of the current USB board's flash job."""
+    monitor = getattr(ui_state, 'defender_fpga', None)
+    view = getattr(monitor, 'view', None)
+    record = getattr(getattr(monitor, 'policy', None), 'record', None)
+    boot = getattr(monitor, 'boot', None)
+    if (view is None or record is None or not isinstance(boot, str) or not boot
+        or not getattr(view, 'enabled', False) or not getattr(view, 'onroad', False)
+        or getattr(view, 'check_state', None) != 'complete' or getattr(view, 'bus', None) != CanBus.CAN2FLEXRAY
+        or getattr(view, 'current', None) is None
+        or getattr(record, 'identity', None) != getattr(view, 'current', None) or getattr(record, 'boot', None) != boot):
+      return None
+    age = getattr(view, 'age', None)
+    stamp, since = getattr(record, 'stamp', None), getattr(monitor, 'check_started', None)
+    now = time.monotonic()
+    if (not all(type(v) in (int, float) and math.isfinite(v) for v in (age, stamp, since))
+        or not 0 <= age < FRESH_SECONDS or not since <= stamp <= now or now-stamp >= FRESH_SECONDS):
+      return None
+    return ('matching' if version_text(view.current) ==
+            f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}' else 'different')
+
+  def runtime_timed_out(self):
+    view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
+    return bool(view is not None and getattr(view, 'enabled', False) and getattr(view, 'onroad', False)
+                and getattr(view, 'check_state', None) == 'expired')
+
   def progress_text(self):
     phase = self.status.get('phase', 'idle')
     if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
@@ -225,26 +256,44 @@ class FpgaUpdateCard(Widget):
         return tr('Firmware write failed')
       if self.status.get('image_verified') is True and self.status.get('failed_phase') == 'rebooting':
         return tr('Write verified; reboot failed')
+      evidence = self.status.get('usb_evidence')
+      if isinstance(evidence, dict) and evidence.get('reason') in ('missing', 'address_changed', 'identity_changed'):
+        return tr('Update connection interrupted')
       return tr('Update failed')
     progress = read_progress(self.status)
     if phase in ACTIVE_PHASES:
       if progress is not None:
-        return tr('Overall {percent:.0f}% | {step}/{total} {stage}').format(
-          percent=math.floor(progress['overall_percent']), step=progress['step'], total=progress['total'],
-          stage=tr(STEP_LABELS[progress['stage']]))
+        stage = ('Saving update result' if progress['completed_steps'] == progress['total'] else
+                 PROGRESS_LABELS[progress['stage']])
+        return tr('Overall {percent:.0f}% | {stage}').format(
+          percent=math.floor(progress['overall_percent']), stage=tr(stage))
       return tr(STAGES.get(self.status.get('substage'), PHASES.get(phase, 'Checking...')))
-    if phase == 'boot_mismatch':
-      return tr('Firmware identity mismatch')
     if phase == 'complete' and self.current_completion():
-      return tr('Running firmware confirmed')
+      return tr('Update and running firmware confirmed')
     if self.status.get('image_verified') is True and self.current_receipt():
-      if progress is not None and progress['finished']:
-        if self.progress_value() != 100:
-          return tr('Finalizing update')
-        return tr({'program': '100% - Written and verified', 'verify': '100% - Verification complete',
-                   'reboot': '100% - Reboot command complete'}.get(self.status.get('operation'), 'Files checked'))
-      return tr('Flash verification passed')
-    return tr('Update ready') if phase == 'idle' else tr('Onroad confirmation required.')
+      if self.child is not None and self.child.poll() != 0:
+        return tr('Overall {percent:.0f}% | {stage}').format(percent=99, stage=tr('Saving update result'))
+      if phase == 'boot_mismatch':
+        return tr('Received firmware differs from the file')
+      if phase == 'boot_unconfirmed':
+        return tr('FPGA firmware not received')
+      return tr({'program': 'Written and verified', 'verify': 'Verification complete',
+                 'reboot': 'Restart command sent'}.get(self.status.get('operation'), 'Flash verification passed'))
+    reception = self.received_firmware_state()
+    if reception is not None:
+      return tr('Received firmware matches the file' if reception == 'matching' else 'Received firmware differs from the file')
+    if self.runtime_timed_out():
+      return tr('FPGA firmware not received')
+    if phase != 'idle':
+      return tr('Previous record; current board unconfirmed')
+    if self.scan is not None:
+      return tr('Searching for FPGA USB')
+    if self._usb_checked:
+      if not self._usb_inventory_reliable:
+        return tr('Check USB connection')
+      if not self._connected_devices:
+        return tr('FPGA USB not connected')
+    return tr('Update ready')
 
   def progress_stage_text(self):
     if self.status.get('phase') not in ACTIVE_PHASES:
@@ -276,15 +325,28 @@ class FpgaUpdateCard(Widget):
       return self.failure_summary() or tr('Retry the update while offroad.')
     if phase in ACTIVE_PHASES:
       return ''  # Normal progress is a single line, without repeating fixed instructions.
-    if phase == 'boot_mismatch':
-      return tr('Check the recorded result and retry from the beginning.')
     if phase == 'complete' and self.current_completion():
-      return tr('Verified job and current firmware reception match.')
-    if phase == 'boot_unconfirmed':
-      return tr('Firmware reception not confirmed') if self.current_receipt() else ''
+      return ''
     if self.status.get('image_verified') is True and self.current_receipt():
-      return tr('Onroad confirmation required.')
-    return ''
+      if self.child is not None and self.child.poll() != 0:
+        return ''
+      if phase == 'boot_mismatch':
+        return tr('Check the received and file versions; retry the update while offroad.')
+      if phase == 'boot_unconfirmed':
+        return tr(CAN_GUIDANCE)
+      return tr(RUNTIME_GUIDANCE) if ui_state.is_offroad() else ''
+    reception = self.received_firmware_state()
+    if reception is not None:
+      return '' if reception == 'matching' else tr('Check the received and file versions.')
+    if self.runtime_timed_out():
+      return tr(CAN_GUIDANCE)
+    if phase != 'idle':
+      return tr('This saved result does not verify the currently connected board.')
+    if self.scan is not None:
+      return ''
+    if self._usb_checked and not self._connected_devices:
+      return tr('Connect the data cable shown above, then select Start update.')
+    return tr('Select Start update to begin.')
 
   def failure_summary(self):
     evidence = self.status.get('usb_evidence') or {}
@@ -354,7 +416,7 @@ class FpgaUpdateCard(Widget):
       if reason and reason != raw_reason:
         result = reason + '\n' + result
     elif phase == 'idle':
-      result = tr('The connected board has not been verified. Confirm the running firmware onroad.')
+      result = self.footer_text() or self.progress_text()
     else:
       result = self.status_guidance()
     return [(tr('Firmware'), firmware), (tr('USB connection'), usb), (tr('Operation record'), record),
@@ -473,14 +535,8 @@ class FpgaUpdateCard(Widget):
 
   def status_guidance(self):
     phase = self.status.get('phase')
-    if phase == 'awaiting_onroad':
-      return tr('Firmware write/verification and reboot finished. Switch to onroad to confirm firmware reception.')
-    if phase == 'complete':
-      return tr('FPGA firmware identity confirmed onroad.')
-    if phase == 'boot_unconfirmed':
-      return tr('No fresh FPGA identity received. Check the board/CAN connection; retry confirmation on the next onroad transition.')
-    if phase == 'boot_mismatch':
-      return tr('FPGA firmware identity does not match the verified release. Check the board and retry from the Land Rover menu while offroad.')
+    if phase in ('awaiting_onroad', 'complete', 'boot_unconfirmed', 'boot_mismatch'):
+      return self.footer_text() or self.progress_text()
     if phase == 'ready':
       return tr('Files and current maintenance conditions passed. Start update rechecks both before writing.')
     if phase in ('preflight', 'waiting_for_usb', 'probing', 'programming', 'verifying', 'rebooting'):
@@ -690,7 +746,8 @@ class FpgaUpdateCard(Widget):
 
   def progress_color(self):
     phase = self.status.get('phase')
-    if phase in ('failed', 'recovery_required', 'boot_mismatch') or self.status.get('recovery_required'):
+    if (phase in ('failed', 'recovery_required') or self.status.get('recovery_required')
+        or (phase == 'boot_mismatch' and self.current_receipt()) or self.received_firmware_state() == 'different'):
       return rl.Color(170, 45, 35, 255)
     if phase == 'complete' and self.current_completion():
       return rl.Color(25, 125, 65, 255)
@@ -712,6 +769,8 @@ class FpgaUpdateCard(Widget):
     result['connection'] = rl.Rectangle(x, bottom, width, 52 * len(help_lines))
     bottom += result['connection'].height + 16
     usb = wrap_text(font, self.usb_details(), 40, max(1, int(width - 40)))
+    if self.scan is not None or (self._usb_checked and self._usb_inventory_reliable and not self._connected_devices):
+      usb = []  # The main state already explains searching or a missing USB connection.
     result['usb_lines'] = usb[:2]
     if len(usb) > 2:
       last = result['usb_lines'][-1]
@@ -719,18 +778,15 @@ class FpgaUpdateCard(Widget):
         last = last[:-1]
       result['usb_lines'][-1] = last + ' ...'
     main = self.progress_text()
-    progress = read_progress(self.status)
-    if self.status.get('phase') in ACTIVE_PHASES and progress is not None:
-      main = tr('Overall {percent:.0f}%').format(percent=math.floor(progress['overall_percent']))
     main_size = 64
     while main_size > 44 and measure_text_cached(font, main, main_size).x > width - 40:
       main_size -= 2
     result['progress_lines'] = wrap_text(font, main, main_size, max(1, int(width - 40)))
     result['progress_size'] = main_size
-    result['stage_text'] = self.progress_stage_text()
+    result['stage_text'] = ''  # Stage and overall percentage share the single main message.
     caption = self.footer_text()
     result['caption'] = caption
-    result['caption_lines'] = wrap_text(font, caption, 42, max(1, int(width - 40)))[:2] if caption else []
+    result['caption_lines'] = wrap_text(font, caption, 42, max(1, int(width - 40))) if caption else []
     bar_y = bottom
     result['usb'] = rl.Rectangle(x + 20, bottom + 12, width - 40, 48 * len(result['usb_lines']))
     bottom = result['usb'].y + result['usb'].height + 8

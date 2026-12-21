@@ -7,6 +7,7 @@ from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMark
 from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
 from openpilot.selfdrive.ui.landrover.fpga_notice import OnroadFpgaNotice
 from openpilot.selfdrive.ui.landrover.camera_metadata import CameraFrameMetadata
+from openpilot.selfdrive.ui.landrover.marker_costs import MarkerCosts
 from openpilot.selfdrive.ui.landrover.marker_projection import valid_ground_calibration
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
@@ -65,6 +66,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.model_renderer = ModelRenderer()
     self._lead_markers = DefenderLeadMarkers() if HARDWARE.get_device_type() == "tici" else None
     self._camera_metadata = CameraFrameMetadata() if self._lead_markers is not None else None
+    self._road_costs = MarkerCosts(('camera_view', 'model_overlay'))
     self._camera_metadata_enabled = False
     self._gear_readout = DefenderGearReadout() if HARDWARE.get_device_type() == "tici" else None
     self._fpga_notice = OnroadFpgaNotice()
@@ -116,10 +118,17 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     )
 
     # Render the base camera view
-    super()._render(self._content_rect)
+    costs = getattr(self, '_road_costs', None) if self._camera_metadata_enabled else None
+    if costs is not None:
+      costs.call('camera_view', super()._render, self._content_rect)
+    else:
+      super()._render(self._content_rect)
 
     # Draw all UI overlays
-    self.model_renderer.render(self._content_rect)
+    if costs is not None:
+      costs.call('model_overlay', self.model_renderer.render, self._content_rect)
+    else:
+      self.model_renderer.render(self._content_rect)
     self._render_defender_leads()
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
@@ -168,6 +177,14 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     metadata = getattr(self, '_camera_metadata', None)
     self._lead_markers.camera_context = (metadata.context(getattr(self, 'frame', None), getattr(self, 'client', None), self.stream_type)
                                          if metadata is not None else None)
+    costs = getattr(self, '_road_costs', None)
+    self._lead_markers.ui_render_costs = {
+      'revision': 1, 'configured_fps': gui_app.target_fps,
+      'road_view': costs.snapshot() if costs is not None else None,
+      'native_camera': metadata.costs.snapshot() if metadata is not None else None,
+      'columns': ('phase','calls','thread_cpu_ns','wall_ns'),
+      'semantics': 'completed cumulative calls before marker handoff; nested camera costs overlap; not full UI or presentation',
+    }
     content = getattr(self, '_content_rect', None)
     self._lead_markers.viewport_context = {
       'rect': (content.x, content.y, content.width, content.height) if content is not None else None,
