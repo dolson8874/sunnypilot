@@ -40,7 +40,7 @@ def test_never_highlighted_normal_pair_is_orange_but_actual_unstable_blocker_sti
   assert item['target']['slot'] == 4 and item['label'][2] == '?04' and item['triangle'][0]
   assert item['projection']['selection_reason'].startswith('INITIAL_CURRENT_NOMINAL')
   assert w._highlighted is None and w._markers[1] is None
-  assert record['ccm_primary_comparison']['reason'] == 'NO_QUALIFIED_PRIMARY'
+  assert 'ccm_primary_comparison' not in record
   assert record['selection']['decision']['selected_slot'] is None
   # A motion poll can remove this current display membership, never choose
   # another fresh slot or retain the old point after a current path veto.

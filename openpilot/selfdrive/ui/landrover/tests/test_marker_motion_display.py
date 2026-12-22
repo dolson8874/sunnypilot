@@ -35,7 +35,7 @@ def test_current_normal_motion_hypothesis_draws_as_unknown_only(scene,monkeypatc
   assert item['projection']['selection_eligible'] is False
   assert scene.widget._highlighted is None and scene.widget._markers[1] is None
   assert record['selection']['decision']['selected_slot'] is None
-  assert record['ccm_primary_comparison']['reason'] == 'NO_QUALIFIED_PRIMARY'
+  assert 'ccm_primary_comparison' not in record
   assert core.qualification() == before
   draw(scene,show_surrounding=False)
   assert scene.widget._unconfirmed_display is None

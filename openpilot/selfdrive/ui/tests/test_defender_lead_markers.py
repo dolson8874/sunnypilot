@@ -168,7 +168,9 @@ def test_readout_prioritizes_large_numeric_values(monkeypatch):
   assert model_distance[5] == model_speed[5] == markers.COMMA_COLOR
   assert radar_distance[5] == radar_speed[5] == markers.RADAR_COLOR
   assert markers.READOUT_VALUE_SIZE == 56.
-  assert model_distance[2].x == radar_distance[2].x == bounds.x+14.
+  edge = model_distance[2].x+.42*len(model_distance[1])*model_distance[3]
+  assert edge == pytest.approx(radar_distance[2].x+.42*len(radar_distance[1])*radar_distance[3],abs=1e-4)
+  assert model_speed[2].x == pytest.approx(edge+12.,abs=1e-4)
   assert model_speed[2].x == radar_speed[2].x > model_distance[2].x
   assert radar_distance[2].y > model_distance[2].y
 

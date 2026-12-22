@@ -38,7 +38,8 @@ def test_model_row_above_radar_row_without_separate_trial_and_with_correct_units
   assert [c['quantity'] for c in cells]==['distance','relative_speed']*2
   assert [c['unit'] for c in cells]==(['m','m/s']*2 if metric else ['ft','mph']*2)
   for c in cells:assert c['font_size']==56.
-  assert cells[0]['bounds'][0]==cells[2]['bounds'][0] and cells[1]['bounds'][0]==cells[3]['bounds'][0]
+  assert cells[0]['bounds'][0]+cells[0]['bounds'][2]==pytest.approx(cells[2]['bounds'][0]+cells[2]['bounds'][2],abs=1e-4)
+  assert cells[1]['bounds'][0]==cells[3]['bounds'][0]
   assert cells[0]['bounds'][1]+cells[0]['bounds'][3]<cells[2]['bounds'][1]
   assert not active['distance_candidate_comparison']['display']['drawn']
   assert active['distance_candidate_comparison']['display']['reason']=='SEPARATE_TRIAL_READOUT_REMOVED'
@@ -56,7 +57,7 @@ def test_legacy_comparison_toggle_does_not_reintroduce_a_third_column(scene):
   assert len(active['context']['readout_cells'])==4
   assert active['context']['readout_cells']==base['context']['readout_cells']
   assert not any(c['role']=='trial' for c in active['context']['readout_cells'])
-  assert active['readout_layout_revision']==active['context']['readout_layout_revision']==3
+  assert active['readout_layout_revision']==active['context']['readout_layout_revision']==4
   assert active['context']['readout_cells_draw_sequence']==active['render']['latest']['draw_sequence']
   assert active['context']['readout_cells_draw_ns']==active['render']['latest']['draw_ns']
 
@@ -224,3 +225,24 @@ def test_mode_visibility_transitions_use_existing_10Hz_cap_not_value_changes(tmp
   assert len(samples)==3 and all(r['trigger']=='transition' for r in samples)
   assert [r['distance_candidate_comparison']['enabled'] for r in samples]==[False,True,False]
   assert journal.profile.transition_ns==100_000_000 and journal.profile.sample_ns==200_000_000
+
+
+def test_compact_columns_keep_only_a_small_gap_and_do_not_move_speed_for_missing_values(scene):
+  first=draw(scene);scene.widget._snapshot=snapshot(())
+  second=draw(scene)
+  for record in (first,second):
+    cells=record['context']['readout_cells']
+    for row in (0,1):
+      distance,speed=[c for c in cells if c['row']==row]
+      assert speed['bounds'][0]-(distance['bounds'][0]+distance['bounds'][2])==pytest.approx(12.,abs=1e-4)
+      assert distance['alignment']=='right' and speed['alignment']=='left'
+  assert [c['bounds'][0] for c in first['context']['readout_cells'] if c['column']==1]==[c['bounds'][0] for c in second['context']['readout_cells'] if c['column']==1]
+
+
+def test_long_trial_distance_keeps_its_number_and_minimum_font_without_reopening_the_gap(scene):
+  radar=scene.target._replace(distance=3000.)
+  bounds=scene.widget._readout_bounds(scene.rect)
+  layout=scene.widget._readout_layout(bounds,None,radar,metric=False,radar_label='?39',unconfirmed=True)
+  cells=layout['cells'];distance,speed=cells[2:4]
+  assert distance[3].startswith('?39 ') and distance[7] is None and distance[5]>=40.
+  assert speed[6][0]-sum((distance[6][0],distance[6][2]))==pytest.approx(12.,abs=1e-4)

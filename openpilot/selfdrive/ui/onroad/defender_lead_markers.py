@@ -16,7 +16,6 @@ from openpilot.selfdrive.ui.landrover.marker_pending import reject_pending_selec
 from openpilot.selfdrive.ui.landrover.marker_stability import DisplayMemory, EmphasisTracker, accepted_candidate, accepted_alternatives, unconfirmed_current_slot, REVISION as DISPLAY_STABILITY_REVISION, UNCONFIRMED_DISPLAY_REVISION, observation_key
 from openpilot.selfdrive.ui.landrover.lead_distance import LEAD_SOURCE_REVISION, LeadObservation, read_lead_one
 from openpilot.selfdrive.ui.onroad.defender_gear import readout_rect as gear_readout_rect
-from openpilot.selfdrive.ui.landrover.ccm_comparison import primary_comparison, ground_vertical_comparison
 from openpilot.selfdrive.ui.landrover.distance_comparison import candidate_distance, forward_distance, distance_basis
 from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_AGE_NS, MOTION_SELECTION_REVISION, Motion, StationaryTrack, select_motion_target
 from openpilot.selfdrive.ui.onroad.defender_radar import RADAR_DBC_NAME, MarkerDiagnostics, target_is_current
@@ -100,10 +99,6 @@ class DefenderLeadMarkers:
     self._journal_submitted_draw = 0
     self._journal_at_ns = 0
     self.distance_comparison = False
-    self.ccm_comparison_mode = 0
-    self._ccm_layout_key = None
-    self._ccm_layout_choice = 0
-    self._ccm_comparison = primary_comparison(None, None, 0)
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN'}
     self._readout_backgrounds = ()
     self._readout_cells = ()
@@ -325,14 +320,9 @@ class DefenderLeadMarkers:
                      *, gate=None, all_slots=False, surrounding_enabled=False):
     try:
       slots = snapshot[6] if all_slots and snapshot is not None and len(snapshot) > 6 else ()
-      ccm = self._ccm_comparison
-      ccm_state = ((ccm['display_mode'], ccm['reason'], ccm['display']['drawn'], ccm['display']['reason'],
-                    (ccm['display'].get('layout') or {}).get('choice'))
-                   if ccm['display_mode'] != 'off' else ('off',))
       self._render_diagnostics.record(now_ns, model_ns, model_event_ns, self._marker_decision_ns, metric, merged,
                                       snapshot[3] if snapshot is not None else None, items,
-                                      gate=gate, all_slots=all_slots, slots=slots, surrounding_enabled=surrounding_enabled,
-                                      extra_signature=ccm_state)
+                                      gate=gate, all_slots=all_slots, slots=slots, surrounding_enabled=surrounding_enabled)
       self._render_pending = (self._render_diagnostics.instance, self._render_diagnostics.snapshot())
       # Actual draw provenance still advances every frame. Only construction
       # of the immutable writer handoff is capped at its existing 10 Hz. A
@@ -361,7 +351,6 @@ class DefenderLeadMarkers:
                  'receiver_process_revision': 13, 'radar_distance_basis': distance_basis(),
                  'source_stream_epochs': tuple(source_epochs),
                  'distance_comparison_enabled': self.distance_comparison,
-                 'ccm_primary_comparison': self._ccm_comparison,
                  'general_slot_evaluation': self._general_preview,
                  'display_stability_revision': DISPLAY_STABILITY_REVISION,
                  'unconfirmed_display_revision': UNCONFIRMED_DISPLAY_REVISION,
@@ -426,8 +415,6 @@ class DefenderLeadMarkers:
     self._active_paint = None
     self._paint_report = None
     self._unconfirmed_display = None
-    self._ccm_comparison = primary_comparison(None, None, 0, self.ccm_comparison_mode)
-    self._ccm_comparison['display']['reason'] = reason
     self._display_memory.clear()
     self._emphasis.clear(reason)
     self._alternative_emphasis.clear(reason)
@@ -450,7 +437,6 @@ class DefenderLeadMarkers:
     self._paint_report = None
     self._unconfirmed_display = None
     self._start()
-    self._ccm_comparison = primary_comparison(None, None, 0, self.ccm_comparison_mode)
     self._display_layout = {'bottom_debug': bool(bottom_debug), 'right_debug': bool(right_debug),
                             'alert_height_px': alert_height, 'surrounding_enabled': bool(show_surrounding or all_slots)}
     self._candidate_display = {'drawn': False, 'reason': 'NOT_DRAWN' if self.distance_comparison else 'OPTION_OFF'}
@@ -633,17 +619,6 @@ class DefenderLeadMarkers:
                                    'NO_TARGET' if vision is None and radar is None else 'NO_READOUT_SPACE')
     readout_bounds = readout_layout['bounds'] if readout_layout is not None else None
     reserved_readouts = [readout_bounds] if readout_bounds is not None else []
-    self._ccm_comparison = primary_comparison(radar, self._marker_origin, now_ns, self.ccm_comparison_mode)
-    self._ccm_comparison['draw_ns'] = now_ns
-    self._ccm_comparison['model_ns'] = model_time
-    self._ccm_comparison['model_event_ns'] = model_event_ns
-    self._ccm_comparison['raw_projection'] = {'reason': 'UNCORRECTED_PRIMARY_NOT_DRAWN'}
-    self._ccm_comparison['corrected_primary_projection'] = dict(projections[1]) if radar is not None else {'reason': 'NO_QUALIFIED_PRIMARY'}
-    if radar is not None:
-      self._ccm_comparison['raw_triangle'] = Element(reason='UNCORRECTED_PRIMARY_NOT_DRAWN')._asdict()
-      self._ccm_comparison['corrected_primary_triangle'] = triangles.get('radar', Element())._asdict()
-    self._draw_ccm_comparison(radar, now_ns, rect, renderer, projection_gate,
-                              occupied, reserved_readouts, bottom_debug, right_debug, alert_height)
     if self.distance_comparison:
       self._candidate_display['reason'] = ('NO_RADAR_CANDIDATE' if radar is None else
                                             self._readout_layout_reason if readout_bounds is None else 'NOT_DRAWN')
@@ -858,22 +833,6 @@ class DefenderLeadMarkers:
     right = max(x, x + top_offset + width / 2)
     return rl.Rectangle(left, y - height, right - left, height)
 
-  @costed('comparison')
-  def _draw_ccm_comparison(self, target, now_ns, rect, renderer, gate, occupied, readouts,
-                            bottom_debug, right_debug, alert_height):
-    # Retain the source and mathematical trials for analysis, without another
-    # projected marker, layout reservation, label or connector on the camera.
-    comparison = self._ccm_comparison
-    display = comparison['display']
-    display['drawn'] = False
-    display['reason'] = gate or comparison['reason'] or 'COMPARISON_MARKER_REMOVED'
-    if comparison['display_mode'] == 'off':
-      display['reason'] = 'OPTION_OFF'
-      return
-    if gate or comparison['reason'] or target is None:
-      return
-    ground_vertical_comparison(comparison, renderer, RADAR_TO_CAMERA)
-    display['applied_axes'] = 'analysis_only'
 
   def _protect_proxy_segment(self, projection):
     edge = projection.get('edge_proxy')
@@ -885,21 +844,7 @@ class DefenderLeadMarkers:
   def _queue_marker(self, *args, **kwargs):
     emit(self._active_paint, self._draw_marker, *args, **kwargs)
 
-  def _queue_up_marker(self, point):
-    emit(self._active_paint, self._draw_up_marker, point)
 
-  @staticmethod
-  def _draw_up_marker(point):
-    x, y = point
-    width, height = LEAD_MARKER_SIZE
-    # Same winding as DOWN, reflected and reversed. Tip is the true anchor.
-    rl.draw_triangle_fan([rl.Vector2(x+width/2, y+height), rl.Vector2(x, y),
-                          rl.Vector2(x-width/2, y+height)], 3, rl.BLACK)
-    inset = MARKER_OUTLINE/height
-    half = width/2*(1-inset)-MARKER_OUTLINE
-    rl.draw_triangle_fan([rl.Vector2(x+half, y+height-MARKER_OUTLINE),
-                          rl.Vector2(x, y+1.7*MARKER_OUTLINE),
-                          rl.Vector2(x-half, y+height-MARKER_OUTLINE)], 3, rl.WHITE)
 
   def _project(self, target, now_ns, rect, renderer, size=LEAD_MARKER_SIZE, *, audit=None, reserved=()):
     audit = audit if audit is not None else {}
@@ -930,13 +875,18 @@ class DefenderLeadMarkers:
         preferred = self._display_memory.proxy_sides.get(key)
         edge = information_proxy(point, rect, size, information, blocked,
           lambda a, b: all(self._segment_rect_interval(a, b, (r.x, r.y, r.width, r.height), CONNECTOR_PADDING) is None for r in blocked), preferred)
-        if edge is None:
+        if edge is not None:
+          if key is not None:
+            self._display_memory.proxy_sides[key] = edge['placement_side']
+          audit.update(reason=None, anchor=tuple(point), edge_proxy=edge, display_anchor=edge['display_anchor'])
+          return edge['display_anchor']
+        audit['information_proxy_reason'] = 'INFORMATION_OVERLAY_NO_SPACE'
+        if point[1] < rect.y+rect.height-2.:
           audit['reason'] = 'INFORMATION_OVERLAY_NO_SPACE'
           return None
-        if key is not None:
-          self._display_memory.proxy_sides[key] = edge['placement_side']
-        audit.update(reason=None, anchor=tuple(point), edge_proxy=edge, display_anchor=edge['display_anchor'])
-        return edge['display_anchor']
+        # The renderer's expanded clip can return a valid point below the
+        # visible viewport. Failed information placement must still try the
+        # existing bottom proxy, with the same warning/reserved constraints.
       if (rect.x+2. <= bounds.x and bounds.x+bounds.width <= rect.x+rect.width-2.
           and rect.y+2. <= bounds.y and bounds.y+bounds.height <= rect.y+rect.height-2.):
         audit['reason'] = None
@@ -950,7 +900,7 @@ class DefenderLeadMarkers:
       if edge is not None:
         audit.update(reason=None, edge_proxy=edge, display_anchor=edge['display_anchor'])
         return edge['display_anchor']
-    audit['reason'] = audit.get('reason') or 'OUTSIDE_VIEW'
+    audit['reason'] = audit.get('information_proxy_reason') or audit.get('reason') or 'OUTSIDE_VIEW'
     return None
 
   def _draw_leads(self, rect, vision_point, radar_point, paired, *, audit=None, radar_size=LEAD_MARKER_SIZE, radar_color=RADAR_COLOR):
@@ -1378,7 +1328,7 @@ class DefenderLeadMarkers:
       return {'bounds': None, 'reason': 'INVALID_READOUT_BOUNDS', 'cells': (), 'font': None, 'scale': 1.}
     font = font_fallback(gui_app.font(FontWeight.BOLD))
     scale = bounds.height / READOUT_HEIGHT
-    padding, gap = 14. * scale, 28. * scale
+    padding, gap = 14. * scale, 12. * scale
     base_size = READOUT_VALUE_SIZE * scale
     rows = []
     for role, target, color in (('model', vision, COMMA_COLOR), ('radar', radar, SURROUNDING_COLOR if unconfirmed else RADAR_COLOR)):
@@ -1400,8 +1350,7 @@ class DefenderLeadMarkers:
         distance = f'{radar_label} {distance}'
       rows.append((role, distance, speed, color, (distance_reason, speed_reason)))
     # Stable distance/speed columns even when either row loses its source.
-    templates = ('?39 9999.9', '-999.9')
-    widths = [measure_text_cached(font, text, base_size).x for text in templates]
+    widths = (224. * scale, measure_text_cached(font, '-999.9', base_size).x)
     available = bounds.width-2*padding-gap
     factor = min(1., available/max(sum(widths), 1.))
     if factor < 40./READOUT_VALUE_SIZE:
@@ -1411,14 +1360,22 @@ class DefenderLeadMarkers:
     for row, (role, distance, speed, color, reasons) in enumerate(rows):
       left = bounds.x+padding
       for column, text in enumerate((distance, speed)):
-        measured = measure_text_cached(font, text, size)
+        cell_size = size
+        measured = measure_text_cached(font, text, cell_size)
+        reason = reasons[column]
         if measured.x > widths[column]*factor:
-          text, measured = '-', measure_text_cached(font, '-', size)
-          reason = 'VALUE_EXCEEDS_FIXED_CELL'
-        else:
-          reason = reasons[column]
+          fitted = cell_size*widths[column]*factor/measured.x
+          if fitted >= 40.*scale:
+            cell_size = rl.Vector2(fitted, 0.).x
+            measured = measure_text_cached(font, text, cell_size)
+          else:
+            text, measured = '-', measure_text_cached(font, '-', cell_size)
+            reason = 'VALUE_EXCEEDS_FIXED_CELL'
+        # Distance ends at a fixed right edge; speed starts just beside it.
+        # Missing/different-width values never move the speed column.
+        text_left = left+widths[column]*factor-measured.x if column == 0 else left
         top = bounds.y+bounds.height*(.25+row*.5)-measured.y/2
-        cells.append((role, row, column, text, color, size, (left, top, measured.x, measured.y), reason))
+        cells.append((role, row, column, text, color, cell_size, (text_left, top, measured.x, measured.y), reason))
         left += widths[column]*factor+gap
     return {'bounds': rl.Rectangle(bounds.x, bounds.y, bounds.width, bounds.height), 'reason': None,
             'radar_raw_distance_m': radar.distance if radar is not None else None,
@@ -1458,6 +1415,7 @@ class DefenderLeadMarkers:
                             'reason': reason, 'bounds': box, 'font_size': size,
                             'color_rgba': (color.r, color.g, color.b, color.a),
                             'quantity': 'distance' if column == 0 else 'relative_speed',
+                            'alignment': 'right' if column == 0 else 'left',
                             'unit': ('m' if metric else 'ft') if column == 0 else ('m/s' if metric else 'mph')})
         if role == 'radar' and column == 0:
           cells_audit[-1].update(raw_distance_m=layout.get('radar_raw_distance_m'),

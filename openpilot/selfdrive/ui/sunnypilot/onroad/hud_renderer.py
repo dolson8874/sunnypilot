@@ -23,6 +23,7 @@ from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer, UI_CONFIG, F
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.selfdrive.ui.landrover.render_costs import render_call
 
 SLA_ACTIVE_COLOR = rl.Color(0x91, 0x9b, 0x95, 0xff)
 
@@ -153,9 +154,9 @@ class HudRendererSP(HudRenderer):
       torque_rect = rect
       if ui_state.developer_ui in (DeveloperUiState.BOTTOM, DeveloperUiState.BOTH):
         torque_rect = rl.Rectangle(rect.x, rect.y, rect.width, rect.height - get_bottom_dev_ui_offset())
-      self._torque_bar.render(torque_rect)
+      render_call(getattr(self, '_landrover_costs', None), 'torque_bar', self._torque_bar.render, torque_rect)
 
-    self.developer_ui.render(rect)
+    render_call(getattr(self, '_landrover_costs', None), 'developer_ui', self.developer_ui.render, rect)
     self.road_name_renderer.render(rect)
     self.speed_limit_renderer.render(rect)
     self.smart_cruise_control_renderer.render(rect)

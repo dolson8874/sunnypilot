@@ -809,6 +809,29 @@ owned journal route folders are removed. Active, partial and unknown folders are
 protected. If space cannot be recovered or writing fails, the journal stops and
 reports the reason through cloudlog; rendering, native capture and control continue.
 A normally closed file can still contain sampled gaps: inspect its counters.
+The private journal bridge uses worker-confirmed sampling before pickling.
+Missing or delayed acknowledgements leave sampling to the writer. Only history
+already acknowledged by the same render instance is pruned; latest projection
+audits and unacknowledged transitions remain available. `journal_bridge_revision`
+2 counters distinguish ordinary sample coalescing from queue drops and errors.
+`bridge_coalesced_draws` is a subset of `coalesced_draws`, not an additional loss.
+The existing 5 Hz samples, major-transition cap, queue and file bounds remain.
+
+With Defender markers enabled, optional `ui_render_costs` revision 2 separates
+camera, model overlay, fade, HUD, developer UI, torque bar and other overlays.
+Counters contain thread CPU and wall time; nested phases overlap. They exclude
+application frame begin/end, UIState processing and final screen presentation.
+Marker geometry and layout retain their existing UI caches and current-input
+checks. A separate preparation process was tested locally and was not adopted:
+input preparation and IPC exceeded the measured UI savings. Actual C3 CPU
+improvement still requires device measurements.
+
+The worker converts finite NumPy numeric scalars to native JSON numbers; non-finite
+numbers remain unknown (`null`). Unsupported or over-deep record values produce
+an explicit omission with phase/field and cumulative serialization counters. Later
+valid samples continue. `journal-status.json` retains `last_record_error`; actual
+file/space failures still stop only the journal. No screenshot or encoding is
+started for this conversion.
 
 After manually disabling Defender MADS, stock ACC can continue without repeatedly
 showing the minimum-steering-speed advisory. Enabled MADS below the threshold keeps
@@ -911,13 +934,18 @@ corrected ranges remain in the audit but are not forward candidates or markers.
 The fixed offset was selected by the user from the earlier one-point experiment;
 it is not independently verified physical calibration or a full sensor transform.
 
-There is no separate yellow corrected-distance cell. Missing values use `-`
-without moving the columns. Backgrounds cover only the actual strings. JSON
+There is no separate yellow corrected-distance cell. Distance values align to a
+fixed right edge, and relative speed starts 12 pixels beside it (at full scale),
+with a narrower distance column. Missing values use `-` without moving the
+speed column. Backgrounds cover only the actual strings. JSON
 records the raw Target, corrected distance, policy and receive/generation keys;
 model distance and vehicle control are unchanged. Projection/calibration,
 expiry, pending conflicts and warning priority continue to gate draw calls.
-CPU average/MAX is enlarged above REL DIST in right-debug mode; it still uses
-the existing deviceState samples, not a new polling or logging process.
+CPU average/MAX uses size-52 text above REL DIST in right-debug mode. The first
+number is the mean across reported cores and the second is the busiest core in
+the same latest deviceState sample (normally about 0.5 seconds). These are not
+one-minute averages or historical peaks. Existing samples and text caches are
+reused without adding a polling or logging process.
 
 
 
@@ -945,19 +973,7 @@ moving/creep seeds. These are diagnostic fields, not new candidate permission,
 physical target identities or changes to raw radar values. Existing worker,
 sampling, expiry and source-generation rules remain in force.
 
-### CCM analysis record (C3 FlexRay WIP)
-
-Vehicle → Land Rover → **CCM analysis (test)** retains the Off/H+/H- setting
-for the optional source-angle and horizontal/ground-pitch JSON trials. No extra
-white comparison triangle, label, connector or layout reservation is drawn.
-The original angle, raw observation and both mathematical signs remain available
-when their receipt, profile, calibration and ground checks pass. The physical
-sign, origin and reflector height remain unverified. These CCM trials do not
-select the radar candidate or replace the fixed 4.82 m analysis range correction.
-
-This uses the existing sampled JSON worker and does not enable screen recording,
-transmit diagnostic CAN, alter `radarTracks` or
-`radarState.leadOne`, or affect vehicle control. After updating the application
-and its pinned submodules, remove `prebuilt` if present and restart all services
-so UI and observer use the same fixed-distance basis (private IPC 17).
-Hardware/physical correction validation is outstanding.
+CCM H+/H- and vertical comparison calculations and their menu have been removed.
+Raw CAN/DBC data and older recorded JSON remain available for analysis; the
+shared raw-minus-4.82 m radar analysis range remains active. Restart all services
+after rebuilding so the UI and observer use the same implementation.

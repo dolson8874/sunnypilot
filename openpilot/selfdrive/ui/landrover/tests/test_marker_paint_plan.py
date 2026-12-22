@@ -40,7 +40,7 @@ def test_all_layout_and_lines_are_planned_before_any_paint(scene, monkeypatch):
   class CheckedPlan(PaintPlan):
     def flush(self):
       assert self.calls and all(not c.called for c in scene.calls.values())
-      assert scene.widget._ccm_comparison is not None
+      assert not hasattr(scene.widget, '_ccm_comparison')
       super().flush()
   monkeypatch.setattr(markers, 'PaintPlan', CheckedPlan)
   draw(scene, show_surrounding=True)

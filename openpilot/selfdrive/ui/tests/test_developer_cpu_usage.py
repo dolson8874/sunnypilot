@@ -66,10 +66,10 @@ def test_device_cpu_is_visible_without_vehicle_can_and_fits_reserved_column(scen
   call = scene.calls['draw_text_ex'].call_args.args
   assert call[1] == 'CPU 62/92'
   assert '\n' not in call[1] and '%' not in call[1]
-  assert scene.rect.x + scene.rect.width - 352 <= call[2].x
+  assert scene.rect.x + scene.rect.width - 392 <= call[2].x
   assert call[2].x + len(call[1]) * call[3] * .6 <= scene.rect.x + scene.rect.width
   assert call[2].y == scene.rect.y + 180
-  assert call[3] == 44
+  assert call[3] == 52
   scene.renderer._draw_right_dev_ui.assert_not_called()
 
 
@@ -116,5 +116,5 @@ def test_longest_text_stays_inside_the_existing_marker_reservation(scene):
   scene.renderer._render(scene.rect)
   assert scene.calls['draw_text_ex'].call_args.args[1] == 'CPU 100/100'
   x, _, width, _, _ = scene.calls['draw_rectangle'].call_args.args
-  assert x >= scene.rect.x + scene.rect.width - 352
+  assert x >= scene.rect.x + scene.rect.width - 392
   assert x + width <= scene.rect.x + scene.rect.width

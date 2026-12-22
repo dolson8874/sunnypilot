@@ -135,7 +135,7 @@ class GroundSurface:
     audit.update(source='road_ground_consensus', display_trial=True, height_disagreement_m=disagreement,
                  ground_support_policy=('four_current_curves_height_agreement_and_road_enclosure' if road_only
                                         else 'four_current_curves_height_agreement_and_lateral_enclosure'),
-                 lateral_enclosure_stds=tuple(value[2] for value in samples),
+                 lateral_enclosure_stds=tuple(float(value[2]) for value in samples),
                  vertical_uncertainty='NOT_PUBLISHED_FOR_LANE_OR_EDGE_CURVES',
                  support_range_m=(float(max(line[0, 0] for line, _ in lines)),
                                   float(min(line[-1, 0] for line, _ in lines))))

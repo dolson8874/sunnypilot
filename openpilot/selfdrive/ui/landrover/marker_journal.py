@@ -23,13 +23,14 @@ from openpilot.common.realtime import drop_realtime
 from openpilot.selfdrive.ui.landrover.marker_costs import MarkerCosts, costed
 from openpilot.selfdrive.ui.landrover.marker_audit import compact_audit_values
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.landrover.marker_json import JSON_VALUE_REVISION, JsonValueError, json_ready
+from openpilot.selfdrive.ui.landrover.marker_journal_transport import BRIDGE_REVISION, sample_signature, sample_due
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import READOUT_LAYOUT_REVISION, PROJECTION_READOUT_REVISION, render_payload
 from openpilot.selfdrive.ui.landrover.camera_metadata import CAMERA_METADATA_REVISION
 from openpilot.selfdrive.ui.landrover.marker_projection import GROUND_PROJECTION_REVISION
 from openpilot.selfdrive.ui.landrover.distance_comparison import comparison_record, experiment_metadata, candidate_distance, distance_basis, OFFSET_M
 from openpilot.selfdrive.ui.landrover.radar_motion import MOTION_SELECTION_REVISION
 from openpilot.selfdrive.ui.landrover.marker_diagnostics import LEAD_SOURCE_REVISION
-from opendbc.car.landrover.radar_ccm_comparison import profile_metadata as ccm_profile_metadata
 
 
 DIRECTORY = Path('/data/media/0/ui_marker_logs')
@@ -77,9 +78,7 @@ def source_metadata():
   name = DBC[CAR.LANDROVER_DEFENDER_2023][Bus.radar]
   dbc = Path(DBC_PATH) / f'{name}.dbc'
   files = ('openpilot/selfdrive/ui/landrover/lead_distance.py',
-           'opendbc_repo/opendbc/car/landrover/radar_ccm_comparison.py',
            'opendbc_repo/opendbc/car/landrover/radar_dbc.py',
-           'openpilot/selfdrive/ui/landrover/ccm_comparison.py',
            'openpilot/selfdrive/ui/onroad/defender_lead_markers.py',
            'openpilot/selfdrive/ui/onroad/augmented_road_view.py',
            'openpilot/selfdrive/ui/onroad/defender_radar.py',
@@ -93,9 +92,13 @@ def source_metadata():
            'openpilot/selfdrive/ui/landrover/marker_process.py',
            'openpilot/selfdrive/ui/landrover/marker_cache.py',
            'openpilot/selfdrive/ui/landrover/marker_journal.py',
+           'openpilot/selfdrive/ui/landrover/marker_json.py',
            'openpilot/selfdrive/ui/landrover/marker_journal_process.py',
            'openpilot/selfdrive/ui/landrover/marker_journal_worker.py',
+           'openpilot/selfdrive/ui/landrover/marker_journal_transport.py',
            'openpilot/selfdrive/ui/landrover/marker_costs.py',
+           'openpilot/selfdrive/ui/landrover/render_costs.py',
+           'openpilot/selfdrive/ui/sunnypilot/onroad/hud_renderer.py',
            'openpilot/selfdrive/ui/landrover/marker_runtime.py',
            'openpilot/selfdrive/ui/landrover/camera_metadata.py',
            'openpilot/selfdrive/ui/onroad/cameraview.py',
@@ -133,9 +136,8 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
   """Serialize already computed outcomes; never rerun selection or decode CAN."""
   instance, snapshot, context, selection, lifecycles = pending
   selection = compact_audit_values(selection)
-  ccm = context.get('ccm_primary_comparison')
   basis = context.get('radar_distance_basis')
-  context = {k: v for k, v in context.items() if k not in ('ccm_primary_comparison','radar_distance_basis')}
+  context = {k: v for k, v in context.items() if k != 'radar_distance_basis'}
   if basis:
     context.update(radar_distance_basis_location='radar_distance_basis',radar_distance_correction_active=True)
   # Reserve 4 KiB for ranked-candidate evidence. Latest draw provenance has
@@ -188,7 +190,6 @@ def bounded_record(pending, *, after_sequence=0, after_draw=0):
   record['selection_decision_matches_draw'] = bool(latest and latest['gate'] is None and decision and
     latest['decision_ns'] == decision.get('decision_ns') and latest['model_ns'] == decision.get('model_ns'))
   record['distance_candidate_comparison'] = comparison_record(rendered, selection, lifecycles, context)
-  record['ccm_primary_comparison'] = ccm
   return record
 
 
@@ -200,9 +201,12 @@ class MarkerJournal:
     self._stop = threading.Event()
     self._thread = None
     self.counts = Counter()
-    self._phase_costs = MarkerCosts(('assemble', 'encode', 'gzip_and_io', 'close_and_manifest'))
+    self._phase_costs = MarkerCosts(('assemble', 'normalize', 'encode', 'gzip_and_io', 'close_and_manifest'))
     self.last_error = None
+    self.last_record_error = None
+    self._record_error_report_ns = None
     self.session = uuid.uuid4().hex
+    self._record_instance = None
     self._last_signature = None
     self._last_sample_ns = 0
     self._sequence = self._draw = 0
@@ -250,7 +254,7 @@ class MarkerJournal:
     if self._folder is None:
       return
     value = {'kind': OWNER, 'route': self._route, 'session': self.session, 'complete': complete,
-             'counts': dict(self.counts), 'error': self.last_error, 'updated_monotonic_ns': time.monotonic_ns(),
+             'counts': dict(self.counts), 'error': self.last_error, 'last_record_error': self.last_record_error, 'updated_monotonic_ns': time.monotonic_ns(),
              'worker_costs': self._phase_costs.snapshot(), 'process_cpu_ns': time.process_time_ns(),
              'execution': getattr(self, 'execution', {'mode': 'thread_adapter'})}
     path = self._folder / 'journal-status.json'
@@ -334,12 +338,12 @@ class MarkerJournal:
                                   'columns': ('kind', 'event_ns', 'age_ns', 'speed_mps', 'curvature', 'curvature_error', 'state'),
                                   'semantics': 'observed seed comparison; no path substitution or uncertainty reduction'},
                                 'motion_selection_revision': MOTION_SELECTION_REVISION,
+                                'json_value_revision': JSON_VALUE_REVISION, 'journal_bridge_revision': BRIDGE_REVISION,
                                 'receiver_process_revision': 13,
                                 'radar_distance_basis': distance_basis(),
                                 'readout_layout_revision': READOUT_LAYOUT_REVISION, 'lead_source_revision': LEAD_SOURCE_REVISION,
                                 'projection_readout_revision': PROJECTION_READOUT_REVISION,
                                 'distance_candidate_experiment': experiment_metadata(),
-                                'ccm_primary_experiment': ccm_profile_metadata(),
                                 'source': self._source, 'sample_hz': 5, 'transition_hz_cap': 10,
                                 'performance_semantics': {
                                   'phase_columns': ('name', 'calls', 'thread_cpu_ns', 'wall_ns'),
@@ -363,14 +367,9 @@ class MarkerJournal:
     if latest is None:
       return
     draw, stamp = latest[:2]
-    decision = pending[3].get('decision') or {}
-    candidate = pending[2].get('distance_candidate_display') or {}
-    signature = (pending[0], latest[9], latest[6], pending[2].get('distance_comparison_enabled', False),
-                 candidate.get('drawn'), candidate.get('reason'), decision.get('selected_slot'), decision.get('selection_reason'),
-                 decision.get('pairing_reason'), tuple((i.role, i.target.slot if i.target else None,
-                  i.triangle.drawn, i.label.drawn, i.numbers.drawn) for i in latest[8] if i.role in ('model', 'radar', 'radar_alternative')))
+    signature = sample_signature(pending)
     transition = signature != self._last_signature
-    if stamp <= self._last_sample_ns or stamp - self._last_sample_ns < (self.profile.transition_ns if transition else self.profile.sample_ns):
+    if not sample_due(pending, self.profile, self._last_sample_ns, self._last_signature, signature):
       self.counts['coalesced_draws'] += 1
       return
     route = self._route_now(stamp)
@@ -383,15 +382,28 @@ class MarkerJournal:
     if stamp - self._last_maintenance_ns >= 1_000_000_000:
       self._retention()
       self._last_maintenance_ns = stamp
-    record = self._phase_costs.call('assemble', bounded_record, pending, after_sequence=self._sequence, after_draw=self._draw)
-    record.update(route=route, record_sequence=self._written + 1, trigger='transition' if transition else 'sample', counts=dict(self.counts))
+    phase, record = 'assemble', None
     try:
+      record = self._phase_costs.call('assemble', bounded_record, pending, after_sequence=self._sequence, after_draw=self._draw)
+      record.update(route=route, record_sequence=self._written + 1, trigger='transition' if transition else 'sample', counts=dict(self.counts))
+      phase = 'normalize'
+      record = self._phase_costs.call('normalize', json_ready, record)
+      record['json_value_revision'] = JSON_VALUE_REVISION
+      phase = 'encode'
       raw = self._phase_costs.call('encode', json.dumps, record, separators=(',', ':'), allow_nan=False) + '\n'
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
       self.counts['serialization_errors'] += 1
+      self.counts[phase+'_errors'] += 1
+      detail = {'draw_ns': stamp, 'draw_sequence': draw, 'phase': phase, 'type': type(exc).__name__,
+                'field': exc.path if isinstance(exc, JsonValueError) else None,
+                'reason': exc.reason if isinstance(exc, JsonValueError) else str(exc)[:192]}
+      self.last_record_error = detail
+      if self._record_error_report_ns is None or stamp-self._record_error_report_ns >= 5_000_000_000:
+        self._record_error_report_ns = stamp
+        cloudlog.event('defender_marker_record_omitted', error=True, detail=detail, counters=dict(self.counts))
       record = {'kind': 'omission', 'route': route, 'record_sequence': self._written + 1, 'draw_ns': stamp,
                 'draw_sequence': draw, 'reason': 'UNSERIALIZABLE_RECORD', 'counts': dict(self.counts),
-                'render': {'transition_gap': 0}}
+                'record_error': detail, 'render': {'transition_gap': 0}, 'json_value_revision': JSON_VALUE_REVISION}
       raw = json.dumps(record, separators=(',', ':')) + '\n'
     if len(raw.encode()) > self.profile.max_record_bytes:
       # Performance telemetry is optional. Preserve the latest draw/source
@@ -417,6 +429,7 @@ class MarkerJournal:
     self.counts['render_transition_gaps'] += record['render']['transition_gap']
     self._sequence, self._draw = pending[1][1], draw
     self._last_signature, self._last_sample_ns = signature, stamp
+    self._record_instance = pending[0]
 
   def _write_record(self, raw):
     self._file.write(raw)
@@ -462,7 +475,7 @@ class MarkerJournal:
       cloudlog.event('defender_marker_journal_finished', route=self._route, counters=dict(self.counts),
                      written_records=self._written, session=self.session)
     except Exception as exc:
-      self.counts['write_errors'] += 1
+      self.counts['write_errors' if isinstance(exc, OSError) else 'worker_errors'] += 1
       self.counts['abandoned_queued_samples'] += self._queue.qsize()
       self.last_error = f'{type(exc).__name__}: {exc}'[:512]
       cloudlog.exception('Marker JSON journal disabled; drawing continues')

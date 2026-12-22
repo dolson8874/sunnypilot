@@ -21,6 +21,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.landrover.marker_journal import DIRECTORY, JournalProfile
 from openpilot.selfdrive.ui.landrover.marker_process import BACKGROUND_AFFINITY
 from openpilot.selfdrive.ui.landrover.marker_runtime import configure_background
+from openpilot.selfdrive.ui.landrover.marker_journal_transport import BRIDGE_REVISION, Receipts, sample_due, compact_pending
 
 MAX_PENDING_BYTES = 2 << 20
 
@@ -53,8 +54,21 @@ class JournalProcess:
       return False
 
   def report(self):
-    return {'revision': 1, 'state': self.state, 'counts': dict(self.counts), 'error': self.last_error,
+    return {'revision': BRIDGE_REVISION, 'state': self.state, 'counts': dict(self.counts), 'error': self.last_error,
             'pid': self.process.pid if self.process is not None else None}
+
+  def _receipt(self, receipts, channel):
+    cpu, wall = time.thread_time_ns(), time.perf_counter_ns()
+    try:
+      value = receipts.read(channel)
+      if value is not None:
+        if value[1] > self.counts['sent']:
+          raise ValueError('Journal receipt ahead of input')
+        self.counts['acknowledged_inputs'] = value[1]
+      return value
+    finally:
+      self.counts['receipt_cpu_ns'] += time.thread_time_ns()-cpu
+      self.counts['receipt_wall_ns'] += time.perf_counter_ns()-wall
 
   def _run(self):
     parent = child = None
@@ -62,7 +76,7 @@ class JournalProcess:
       configure_background(BACKGROUND_AFFINITY)
       parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
       parent.settimeout(1.)  # Off the UI; a partial write is fatal, never retried.
-      config = json.dumps({'directory': self.directory, 'profile': asdict(self.profile), 'route': self.route})
+      config = json.dumps({'directory': self.directory, 'profile': asdict(self.profile), 'route': self.route, 'bridge_revision': BRIDGE_REVISION})
       self.process = subprocess.Popen(
         [sys.executable, '-m', 'openpilot.selfdrive.ui.landrover.marker_journal_worker',
          str(child.fileno()), ','.join(map(str, sorted(BACKGROUND_AFFINITY))), config],
@@ -70,13 +84,34 @@ class JournalProcess:
       child.close()
       child = None
       self.channel, self.state = parent, 'running'
+      receipts = Receipts()
       while not self._stop.is_set() or not self._queue.empty():
+        receipt = self._receipt(receipts, parent)
         if self.process.poll() is not None:
           raise RuntimeError(f'Journal worker exited {self.process.returncode}')
         try:
           pending = self._queue.get(timeout=.02)
         except queue.Empty:
           continue
+        receipt = self._receipt(receipts, parent)
+        cpu, wall = time.thread_time_ns(), time.perf_counter_ns()
+        try:
+          # Use ONLY the worker's actual result with no later input in flight.
+          # A delayed/absent receipt falls back to normal worker selection.
+          if (receipt is not None and receipt[1] == self.counts['sent']
+              and pending[1][0] is not None and not sample_due(pending, self.profile, receipt[2], receipt[3])):
+            self.counts['coalesced_draws'] += 1
+            continue
+          pending, (events, projections) = compact_pending(pending, receipt)
+          self.counts['history_events_pruned'] += events
+          self.counts['history_projections_pruned'] += projections
+        except (TypeError, ValueError, IndexError, KeyError, AttributeError):
+          # Optimization failure must still reach the existing serializer and
+          # per-record error handling, with the original handoff intact.
+          self.counts['compaction_fallbacks'] += 1
+        finally:
+          self.counts['prepare_cpu_ns'] += time.thread_time_ns()-cpu
+          self.counts['prepare_wall_ns'] += time.perf_counter_ns()-wall
         cpu, wall = time.thread_time_ns(), time.perf_counter_ns()
         try:
           data = pickle.dumps((pending, dict(self.counts)), protocol=5)
@@ -100,11 +135,17 @@ class JournalProcess:
       parent.shutdown(socket.SHUT_WR)
       # A normal child drains all complete frames, closes gzip and marks its
       # own route manifest. No device/manager/control process is touched.
-      self.process.wait(timeout=1.)
+      until = time.monotonic()+1.
+      while self.process.poll() is None:
+        self._receipt(receipts, parent)
+        if time.monotonic() >= until:
+          raise subprocess.TimeoutExpired('Journal drain', 1.)
+        time.sleep(.005)
+      self._receipt(receipts, parent)
       if self.process.returncode:
         raise RuntimeError(f'Journal worker exit {self.process.returncode}')
       self.state = 'stopped'
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
       self.last_error = f'{type(error).__name__}: {error}'[:512]
       self.counts['worker_errors'] += 1
       self.state = 'failed'

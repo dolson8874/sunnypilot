@@ -2338,12 +2338,6 @@ msgstr "차량 > FPGA (오프로드)"
 msgid "Erase"
 msgstr "지우기 (Erase)"
 
-msgid "CCM marker comparison (test)"
-msgstr "CCM 마커 시험"
-
-msgid "White upward triangle: H+ or H- rotation of the same radar candidate. Cyan marker and numbers stay unchanged. Experimental angle; correct sign is unknown."
-msgstr "하양 위쪽 마커: 동일 레이더 후보에 H+ / H- 회전 적용. 기존 마커와 값 유지. 시험 각도이며 올바른 방향은 미확정입니다."
-
 msgid "Checking files and USB"
 msgstr "파일·USB 확인 중"
 
@@ -2428,20 +2422,11 @@ msgstr "수신되는 실행 버전을 자동 확인하고 있습니다."
 msgid "Running firmware version confirmed"
 msgstr "실행 버전 확인 완료"
 
-msgid "White upward triangle: H+ or H- horizontal and vertical trial. Vertical needs observed ground; otherwise horizontal only. Cyan marker and numbers stay unchanged. Correct sign is unknown."
-msgstr "하양 위쪽 마커: 동일 레이더 후보에 H+ / H- 좌우·상하 시험 회전 적용. 지면 정보가 없으면 좌우만 적용. 기존 마커와 값 유지. 올바른 방향은 미확정입니다."
-
 msgid "Radar distance comparison log (test)"
 msgstr "레이더 거리 기록(시험)"
 
 msgid "Model distance and relative speed above radar values. Record the existing radar - 4.82 m comparison in JSON only."
 msgstr "위줄은 모델 거리와 상대속도, 아래줄은 레이더 거리와 상대속도입니다. 기존 레이더 - 4.82m 시험값은 JSON에만 기록합니다."
-
-msgid "CCM analysis (test)"
-msgstr "CCM 기록(시험)"
-
-msgid "Record horizontal and vertical CCM trials in marker JSON without an extra comparison marker. Correct sign remains unknown."
-msgstr "CCM 좌우·상하 시험값을 마커 JSON에 기록합니다. 별도 보정 마커는 표시하지 않습니다. 정확한 보정 방향은 미확정입니다."
 
 msgid "Record raw and corrected radar distances in JSON. Radar display and candidate selection always use raw distance - 4.82 m."
 msgstr "레이더 원거리와 보정거리를 JSON에 기록합니다. 표시와 후보 선정에는 항상 원거리 -4.82m를 사용합니다."

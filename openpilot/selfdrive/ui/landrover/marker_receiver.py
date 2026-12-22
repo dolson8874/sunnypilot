@@ -35,7 +35,6 @@ from openpilot.selfdrive.ui.landrover.marker_observation import NormalPairEviden
 from openpilot.selfdrive.ui.landrover.marker_scan_diagnostics import AcceptanceRecovery, ReceiveLineage, panda_receive_health
 from opendbc.car.can_definitions import CanData
 from opendbc.car.landrover.radar_dbc import RADAR_BUS
-from opendbc.car.landrover.radar_ccm_comparison import header_angles
 
 CAN_FRAMES_PER_STEP = 64
 PUBLISH_NS = 50_000_000
@@ -156,8 +155,6 @@ class OrderedReceiver:
     self.selection_decision = {}
     self.selection_audit = None
     self.selection_validation = {}
-    self._alignment_scan = None
-    self._alignment = None
     self.selection_inputs = SelectionInputs()
 
   def set_motion(self, motion):
@@ -387,19 +384,6 @@ class OrderedReceiver:
     slots = (self.selection_decision.get('selected_slot'), self.selection_validation.get('current_candidate_slot'))
     if self.qualifier.count < 2:
       snapshot[8]['receive_lineage'] = self.receive_lineage.report(snapshot, slots)
-    scan = self.decoder.previous_scan
-    if scan is not self._alignment_scan:
-      self._alignment_scan = scan
-      self._alignment = None
-      if scan is not None and snapshot[3] is not None and scan.start_ns == snapshot[3].start_ns:
-        native = self.decoder.decoder
-        self._alignment = {**header_angles(*native.layout.alignment_raw(scan.raw)),
-          'publication': snapshot[3], 'event_ns': tuple(native.alignment_times.get((scan.start_ns, a))
-            for a in native.layout.alignment_headers),
-          'event_names': tuple(native.layout.messages[a].name for a in native.layout.alignment_headers),
-          'clock': 'producer Event.logMonoTime; aligned with original slot receipt',
-          'direct_diagnostic_observation': False}
-    snapshot[8]['ccm_alignment'] = self._alignment
     return snapshot
 
 

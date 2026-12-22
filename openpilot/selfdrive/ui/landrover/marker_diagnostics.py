@@ -1,12 +1,13 @@
 """Bounded, read-only draw provenance. Serialize on background workers."""
 import json
-import math
 from typing import NamedTuple
 import uuid
 
+from openpilot.selfdrive.ui.landrover.marker_json import json_ready
+
 
 RENDER_HISTORY = 16
-READOUT_LAYOUT_REVISION = 3
+READOUT_LAYOUT_REVISION = 4
 PROJECTION_READOUT_REVISION = 1
 LEAD_SOURCE_REVISION = 2
 NORMAL_BYTES = 8192
@@ -146,16 +147,7 @@ def render_payload(snapshot, instance, after_sequence, after_draw, *, byte_limit
     raise ValueError('Invalid render serialization byte limit')
   limit = (byte_limit if byte_limit is not None else ALL_SLOT_BYTES if latest is not None and latest[10] else NORMAL_BYTES) - 256
 
-  def clean(value):
-    if isinstance(value, float) and not math.isfinite(value):
-      return None
-    if isinstance(value, dict):
-      return {key: clean(v) for key, v in value.items()}
-    if isinstance(value, (tuple, list)):
-      return [clean(v) for v in value]
-    return value
-
-  result = clean(result)
+  result = json_ready(result, path='$.render')
   def encoded_size(value):
     return len(json.dumps(value, allow_nan=False).encode())
   if encoded_size(result) > limit:
@@ -166,9 +158,9 @@ def render_payload(snapshot, instance, after_sequence, after_draw, *, byte_limit
   budget = limit - encoded_size(result) - 128
   retained, retained_connectors = [], []
   for event in reversed(events):
-    row = clean([*event[:5], [[item.role, item.target, item.source.publication._asdict() if item.source.publication else None,
+    row = json_ready([*event[:5], [[item.role, item.target, item.source.publication._asdict() if item.source.publication else None,
                              item.source.receipt, item.triangle, item.label, item.numbers, item.projected_anchor] for item in event[5]], *event[6:]])
-    connectors = clean([event[0], [[item.role, item.target.slot if item.target is not None else None, item.connector]
+    connectors = json_ready([event[0], [[item.role, item.target.slot if item.target is not None else None, item.connector]
                                    for item in event[5]]])
     size = encoded_size(row) + encoded_size(connectors) + 2
     if size > budget:

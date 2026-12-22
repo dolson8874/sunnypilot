@@ -108,3 +108,43 @@ def test_proxy_mode_and_edge_connector_changes_are_transitions_not_every_coordin
   assert record({'edge_proxy': {'connector_drawn': True, 'connector_reason': None}}) == 2
   assert record({'edge_proxy': {'connector_drawn': True, 'connector_reason': None, 'display_anchor': (10., 20.)}}) == 2
   assert record({'edge_proxy': {'connector_drawn': False, 'connector_reason': 'PROTECTED_OVERLAY'}}) == 3
+
+
+def returned_below(rect, *, x=935.18, y=1092.62):
+  def project(*args, audit=None):
+    if audit is not None:
+      audit.update(reason=None, source='lane_ground', ground_height_m=1.4)
+    return x, y
+  return project
+
+
+def test_04a_expanded_clip_information_failure_tries_existing_bottom_proxy(scene):
+  from openpilot.selfdrive.ui.landrover.marker_journal import bounded_record
+  scene.rect = rl.Rectangle(30., 30., 2100., 1020.)
+  scene.sm['radarState'].leadOne.present = False
+  scene.renderer.project_defender_lead = returned_below(scene.rect)
+  draw(scene, bottom_debug=True, right_debug=True)
+  item = next(i for i in bounded_record(scene.widget._journal_pending)['render']['latest']['items'] if i['role'] == 'radar')
+  assert item['triangle'][0] and item['numbers'][0]
+  p = item['projection']; edge = p['edge_proxy']
+  assert p['information_proxy_reason'] == 'INFORMATION_OVERLAY_NO_SPACE'
+  assert edge['kind'] == 'below_viewport_proxy' and edge['connector_drawn']
+  assert p['anchor'] == edge['original_anchor'] == [935.18, 1092.62]
+  assert item['triangle'][3] == edge['display_anchor'] != edge['original_anchor']
+  assert item['target']['distance'] == scene.target.distance
+
+
+@pytest.mark.parametrize('failure', ('expired', 'empty', 'calibration', 'warning', 'left', 'right', 'top', 'ground', 'no_space'))
+def test_returned_below_projection_cannot_bypass_current_or_placement_guards(scene, failure):
+  scene.renderer.project_defender_lead = returned_below(scene.rect)
+  if failure == 'expired': scene.widget._snapshot = snapshot((scene.target._replace(valid_until_ns=NOW-1),))
+  if failure == 'empty': scene.widget._snapshot = snapshot(())
+  if failure == 'calibration': scene.widget.projection_gate_reason = 'CALIBRATION_UNAVAILABLE'
+  if failure == 'left': scene.renderer.project_defender_lead = returned_below(scene.rect, x=scene.rect.x-10.)
+  if failure == 'right': scene.renderer.project_defender_lead = returned_below(scene.rect, x=scene.rect.x+scene.rect.width+10.)
+  if failure == 'top': scene.renderer.project_defender_lead = project_below(scene.rect, y=scene.rect.y-100.)
+  if failure == 'ground': scene.renderer.project_defender_lead = lambda *args, **kwargs: None
+  if failure == 'no_space':
+    scene.widget._full_mode_reserved = lambda *args: [scene.rect]
+  p = draw(scene, bottom_debug=True, right_debug=True, alert_height=150. if failure == 'warning' else 0.)
+  assert not next(i for i in p['latest']['items'] if i['role'] == 'radar')['triangle'][0]

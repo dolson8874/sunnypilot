@@ -40,7 +40,7 @@ def test_current_normal_slot_is_distinct_from_selection_and_option_gated(scene, 
   assert sum(i['target'] is not None and i['target']['slot'] == 4 for i in items) == 1
   assert sum(i['role'] in ('surrounding', 'radar_unconfirmed') and i['triangle'][0] for i in items) <= 4
   assert record['lead_distance_comparison'] is None
-  assert 'raw' not in w._ccm_comparison and w._ccm_comparison['reason'] == 'NO_QUALIFIED_PRIMARY'
+  assert not hasattr(w, '_ccm_comparison')
   draw(scene, show_surrounding=False)
   assert w._unconfirmed_display is None
   assert not any(i['role'] == 'radar_unconfirmed' for i in bounded_record(w._journal_pending)['render']['latest']['items'])

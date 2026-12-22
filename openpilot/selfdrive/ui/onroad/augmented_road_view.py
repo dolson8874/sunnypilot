@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMark
 from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
 from openpilot.selfdrive.ui.landrover.fpga_notice import OnroadFpgaNotice
 from openpilot.selfdrive.ui.landrover.camera_metadata import CameraFrameMetadata
-from openpilot.selfdrive.ui.landrover.marker_costs import MarkerCosts
+from openpilot.selfdrive.ui.landrover.render_costs import road_costs, render_call, UI_RENDER_COST_REVISION, UI_COST_HIERARCHY
 from openpilot.selfdrive.ui.landrover.marker_projection import valid_ground_calibration
 from openpilot.selfdrive.ui.onroad.flexray_status import FlexrayStatusRenderer
 from openpilot.cereal.visionipc import VisionStreamType
@@ -66,7 +66,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.model_renderer = ModelRenderer()
     self._lead_markers = DefenderLeadMarkers() if HARDWARE.get_device_type() == "tici" else None
     self._camera_metadata = CameraFrameMetadata() if self._lead_markers is not None else None
-    self._road_costs = MarkerCosts(('camera_view', 'model_overlay'))
+    self._road_costs = road_costs()
     self._camera_metadata_enabled = False
     self._gear_readout = DefenderGearReadout() if HARDWARE.get_device_type() == "tici" else None
     self._fpga_notice = OnroadFpgaNotice()
@@ -119,29 +119,24 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
 
     # Render the base camera view
     costs = getattr(self, '_road_costs', None) if self._camera_metadata_enabled else None
-    if costs is not None:
-      costs.call('camera_view', super()._render, self._content_rect)
-    else:
-      super()._render(self._content_rect)
+    self._hud_renderer._landrover_costs = costs
+    render_call(costs, 'camera_view', super()._render, self._content_rect)
 
     # Draw all UI overlays
-    if costs is not None:
-      costs.call('model_overlay', self.model_renderer.render, self._content_rect)
-    else:
-      self.model_renderer.render(self._content_rect)
+    render_call(costs, 'model_overlay', self.model_renderer.render, self._content_rect)
     self._render_defender_leads()
-    AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
-    self._hud_renderer.render(self._content_rect)
-    self._flexray_status_renderer.render(self._content_rect)
-    self._render_defender_gear()
-    self.alert_renderer.render(self._content_rect)
-    self.driver_state_renderer.render(self._content_rect)
+    render_call(costs, 'fade', AugmentedRoadViewSP.update_fade_out_bottom_overlay, self, self._content_rect)
+    render_call(costs, 'hud', self._hud_renderer.render, self._content_rect)
+    render_call(costs, 'flexray_status', self._flexray_status_renderer.render, self._content_rect)
+    render_call(costs, 'gear', self._render_defender_gear)
+    render_call(costs, 'alerts', self.alert_renderer.render, self._content_rect)
+    render_call(costs, 'driver', self.driver_state_renderer.render, self._content_rect)
     if self._lane_preference is not None:
-      self._render_lane_preference()
+      render_call(costs, 'lane_preference', self._render_lane_preference)
 
     alert = self.alert_renderer.get_alert(ui_state.sm)
     right_debug = gui_app.sunnypilot_ui() and ui_state.developer_ui in (DeveloperUiState.RIGHT, DeveloperUiState.BOTH)
-    self._fpga_notice.render(self._content_rect, getattr(ui_state, 'defender_fpga', None),
+    render_call(costs, 'fpga_notice', self._fpga_notice.render, self._content_rect, getattr(ui_state, 'defender_fpga', None),
                              allowed=(alert is None or (gui_app.sunnypilot_ui() and is_low_speed_notice(alert.alert_type, alert.size)))
                                      and not (self._lane_preference and self._lane_preference.is_open), right_debug=right_debug)
 
@@ -152,7 +147,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     rl.end_scissor_mode()
 
     # Draw colored border based on driving state
-    self._draw_border(rect)
+    render_call(costs, 'border', self._draw_border, rect)
 
   def _observe_camera_frame(self, event, frame=None, client=None, stream=None):
     metadata = getattr(self, '_camera_metadata', None)
@@ -179,11 +174,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
                                          if metadata is not None else None)
     costs = getattr(self, '_road_costs', None)
     self._lead_markers.ui_render_costs = {
-      'revision': 1, 'configured_fps': gui_app.target_fps,
+      'revision': UI_RENDER_COST_REVISION, 'configured_fps': gui_app.target_fps, 'hierarchy': UI_COST_HIERARCHY,
       'road_view': costs.snapshot() if costs is not None else None,
       'native_camera': metadata.costs.snapshot() if metadata is not None else None,
       'columns': ('phase','calls','thread_cpu_ns','wall_ns'),
-      'semantics': 'completed cumulative calls before marker handoff; nested camera costs overlap; not full UI or presentation',
+      'semantics': 'completed cumulative calls before marker handoff; hierarchy children overlap their parents; excludes application frame begin/end, UIState and presentation',
     }
     content = getattr(self, '_content_rect', None)
     self._lead_markers.viewport_context = {
@@ -196,7 +191,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       'draw_model_time_basis': 'timestampEof' if sm['modelV2'].timestampEof else 'Event.logMonoTime fallback',
     } if sm.valid.get('modelV2', False) else None)
     self._lead_markers.started_frame = ui_state.started_frame
-    self._lead_markers.ccm_comparison_mode = getattr(ui_state, 'defender_ccm_comparison', 0)
     self._lead_markers.distance_comparison = bool(getattr(ui_state, 'defender_distance_comparison', False))
     self._lead_markers._start()  # Record suppression too, independently of screen recording.
     calibration = sm["extrinsicsCalibration"]

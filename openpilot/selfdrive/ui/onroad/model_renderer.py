@@ -317,20 +317,7 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     return self._defender_surface.project(distance, lateral, self._path_offset_z, self._car_space_transform,
                                          self._clip_region, audit=audit)
 
-  def defender_ccm_ground_inputs(self, distance, lateral, origin_distance, origin_lateral):
-    self._prepare_defender_surface()
-    a, b = {}, {}
-    z = self._defender_surface.height(distance, lateral, self._path_offset_z, a)
-    origin_z = self._defender_surface.height(origin_distance, origin_lateral, self._path_offset_z, b)
-    if z is None or origin_z is None or not np.isfinite((z, origin_z)).all():
-      return None
-    return {'target_ground_model_z_m': z, 'sensor_ground_model_z_m': origin_z,
-            'target_ground_source': a.get('source'), 'sensor_ground_source': b.get('source')}
 
-  def project_defender_point(self, distance, lateral, height, *, audit=None):
-    self._prepare_defender_surface()
-    return self._defender_surface.project_point(distance, lateral, height, self._car_space_transform,
-                                               self._clip_region, audit=audit)
 
   def defender_projection_cache_key(self):
     # Exact bounded model geometry and calibration, including in-place changes.
