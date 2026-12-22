@@ -874,13 +874,13 @@ point and the drawn proxy are recorded separately; this is not a vehicle-positio
 or range correction. Invalid calibration, left/right/top outside points, unavailable
 placement and warning-priority suppression remain hidden. Road-path drawing limits are independent of marker projection.
 
-A radar slot number followed by **?** is a trial candidate: its nominal motion
-corridor fits a continuous observation, but uncertainty overlaps the corridor
-boundary. It is not a confirmed vehicle or OEM ACC target. Ambiguous candidates
-can be displayed as two trial candidates, while supported general slots remain independent. No model
-lead-distance matching selects radar candidates; radarTracks, radarState.leadOne
-and vehicle control remain unchanged. The known 03D slot-15 distance-jump and
-6.9 m counterexample remains unresolved.
+Radar labels show the slot number without a `?` prefix or suffix. Ambiguous or
+unconfirmed observations retain their existing colors and sampled JSON selection
+state; a plain slot label is not a confirmed vehicle or OEM ACC target. Ambiguous
+candidates can still be displayed as two hypotheses, while supported general
+slots remain independent. No model lead-distance matching selects radar
+candidates; radarTracks, radarState.leadOne and vehicle control remain unchanged.
+The known 03D slot-15 distance-jump and 6.9 m counterexample remains unresolved.
 
 Existing range/lateral stability limits also mark an observed history boundary
 when a jump has no explicit initialization pattern. This boundary survives
@@ -928,18 +928,20 @@ Motion polls never count as new scans or promote another lead.
 The numeric panel has two fixed rows: green model distance and relative speed
 above cyan radar candidate distance and relative speed. The radar analysis
 uses **raw distance minus 4.82 m**, exactly once, for candidate geometry,
-marker projection and distance readout, independent of the comparison-log
-setting. Raw radar observations and relative speed stay unchanged. Nonpositive
+marker projection and distance readout. Raw radar observations and relative speed stay unchanged. Nonpositive
 corrected ranges remain in the audit but are not forward candidates or markers.
 The fixed offset was selected by the user from the earlier one-point experiment;
 it is not independently verified physical calibration or a full sensor transform.
 
-There is no separate yellow corrected-distance cell. Distance values align to a
-fixed right edge, and relative speed starts 12 pixels beside it (at full scale),
-with a narrower distance column. Missing values use `-` without moving the
+There is no separate yellow corrected-distance cell or slot prefix in the
+numeric panel. Model and radar distances start at the same left edge. Relative
+speed uses a fixed numeric column with a 12-pixel gap (at full scale), without
+reserving space for a slot label. Missing values use `-` without moving the
 speed column. Backgrounds cover only the actual strings. JSON
 records the raw Target, corrected distance, policy and receive/generation keys;
-model distance and vehicle control are unchanged. Projection/calibration,
+the retired distance-comparison toggle is absent from Vehicle and sunnylink.
+Existing local values and legacy comparison records are preserved. Model distance
+and vehicle control are unchanged. Projection/calibration,
 expiry, pending conflicts and warning priority continue to gate draw calls.
 CPU average/MAX uses size-52 text above REL DIST in right-debug mode. The first
 number is the mean across reported cores and the second is the busiest core in

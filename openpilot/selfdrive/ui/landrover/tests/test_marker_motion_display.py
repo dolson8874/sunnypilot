@@ -30,7 +30,7 @@ def test_current_normal_motion_hypothesis_draws_as_unknown_only(scene,monkeypatc
   draw(scene,show_surrounding=True)
   record = bounded_record(scene.widget._journal_pending)
   item = next(i for i in record['render']['latest']['items'] if i['role']=='radar_unconfirmed')
-  assert item['triangle'][0] and item['label'][2] == f'?{point.slot:02d}'
+  assert item['triangle'][0] and item['label'][2] == f'{point.slot:02d}'
   assert item['projection']['selection_reason'].startswith('MOTION_REVALIDATED_NORMAL_SLOT_DISPLAY_ONLY')
   assert item['projection']['selection_eligible'] is False
   assert scene.widget._highlighted is None and scene.widget._markers[1] is None

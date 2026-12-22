@@ -16,11 +16,12 @@ from openpilot.sunnypilot.modeld_v2.blendful_runner import boot_time_ns
 
 REMOTE_KEYS = frozenset({
   'Blendful', PREFERENCE_PARAM, 'FlexrayLoggingEnabled', 'FlexrayShowStatus', 'FlexraySkipSource5Recording',
-  'DefenderLeadMarkers', 'DefenderDistanceComparison', 'DefenderGearCandidate',
+  'DefenderLeadMarkers', 'DefenderGearCandidate',
   'DefenderSurroundingRadarMarkers', 'DefenderAllRadarSlots', 'UIRecordingMode',
 })
 # Derived evidence/legacy migration fields and local actions are not remote controls.
 DEVICE_ONLY_KEYS = frozenset({
+  'DefenderDistanceComparison',  # Retired menu; preserve legacy local values only.
   'BlendfulModelSupport', 'FlexrayLoggerAck', 'FlexrayDiagnosticBus', 'DefenderLkasIndependent', 'RR2017Mads',
   'DefenderLanePreference', 'DefenderLanePreferenceStep', 'DoReboot', 'DoShutdown', 'DoUninstall',
   'IsOffroad', 'ModelRunnerTypeCache', 'ChestnutActive', 'ChestnutLoading',

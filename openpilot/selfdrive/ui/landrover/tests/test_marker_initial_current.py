@@ -37,7 +37,7 @@ def test_never_highlighted_normal_pair_is_orange_but_actual_unstable_blocker_sti
   draw(scene,show_surrounding=True)
   record = bounded_record(w._journal_pending)
   item = next(i for i in record['render']['latest']['items'] if i['role']=='radar_unconfirmed')
-  assert item['target']['slot'] == 4 and item['label'][2] == '?04' and item['triangle'][0]
+  assert item['target']['slot'] == 4 and item['label'][2] == '04' and item['triangle'][0]
   assert item['projection']['selection_reason'].startswith('INITIAL_CURRENT_NOMINAL')
   assert w._highlighted is None and w._markers[1] is None
   assert 'ccm_primary_comparison' not in record

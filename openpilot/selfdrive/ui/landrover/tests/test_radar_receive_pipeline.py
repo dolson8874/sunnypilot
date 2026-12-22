@@ -118,7 +118,7 @@ def test_uncertain_nominal_track_is_explicit_trial_not_a_confirmed_lead(scene):
   scene.widget.draw(scene.rect,scene.renderer,scene.sm)
   record=bounded_record(scene.widget._journal_pending)
   radar=next(i for i in record['render']['latest']['items'] if i['role']=='radar')
-  assert radar['label'][2]=='04?' and radar['triangle'][0]
+  assert radar['label'][2]=='04' and radar['triangle'][0]
   assert record['selection']['decision']['selection_status']=='trial'
   assert record['selection']['decision']['paired'] is False
   assert radar['target']==target._asdict()

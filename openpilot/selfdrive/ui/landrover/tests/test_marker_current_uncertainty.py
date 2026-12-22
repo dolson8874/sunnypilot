@@ -33,7 +33,7 @@ def test_current_normal_slot_is_distinct_from_selection_and_option_gated(scene, 
   items = record['render']['latest']['items']
   item = next(i for i in items if i['role'] == 'radar_unconfirmed')
   assert w._highlighted is None and w._markers[1] is None
-  assert item['triangle'][0] and item['label'][2] == '?04' and item['numbers'][0]
+  assert item['triangle'][0] and item['label'][2] == '04' and item['numbers'][0]
   assert w._journal_pending[2]['colors_rgba']['radar_unconfirmed'] == (255, 160, 25, 255)
   assert item['projection']['selection_eligible'] is False
   assert item['target']['distance'] == 30.

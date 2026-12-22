@@ -38,7 +38,7 @@ def test_model_row_above_radar_row_without_separate_trial_and_with_correct_units
   assert [c['quantity'] for c in cells]==['distance','relative_speed']*2
   assert [c['unit'] for c in cells]==(['m','m/s']*2 if metric else ['ft','mph']*2)
   for c in cells:assert c['font_size']==56.
-  assert cells[0]['bounds'][0]+cells[0]['bounds'][2]==pytest.approx(cells[2]['bounds'][0]+cells[2]['bounds'][2],abs=1e-4)
+  assert cells[0]['bounds'][0]==cells[2]['bounds'][0]
   assert cells[1]['bounds'][0]==cells[3]['bounds'][0]
   assert cells[0]['bounds'][1]+cells[0]['bounds'][3]<cells[2]['bounds'][1]
   assert not active['distance_candidate_comparison']['display']['drawn']
@@ -57,7 +57,7 @@ def test_legacy_comparison_toggle_does_not_reintroduce_a_third_column(scene):
   assert len(active['context']['readout_cells'])==4
   assert active['context']['readout_cells']==base['context']['readout_cells']
   assert not any(c['role']=='trial' for c in active['context']['readout_cells'])
-  assert active['readout_layout_revision']==active['context']['readout_layout_revision']==4
+  assert active['readout_layout_revision']==active['context']['readout_layout_revision']==5
   assert active['context']['readout_cells_draw_sequence']==active['render']['latest']['draw_sequence']
   assert active['context']['readout_cells_draw_ns']==active['render']['latest']['draw_ns']
 
@@ -176,21 +176,15 @@ from openpilot.selfdrive.ui.landrover.tests.test_settings import panel as settin
 panel = settings_panel
 
 
-def test_menu_option_defaults_off_is_defender_only_and_preserves_other_preferences(panel):
-  from opendbc.car.landrover.values import CAR
+def test_retired_menu_preserves_saved_values_and_other_preferences(panel):
+  from openpilot.selfdrive.ui.landrover.tests.test_settings import stored, refresh
   view,state=panel
-  control=view._distance_comparison_toggle
-  assert not control.action_item.get_state()
-  assert not state.params.get_bool('DefenderDistanceComparison')
-  for platform,visible in [(CAR.LANDROVER_DEFENDER_2023,True),(CAR.RANGEROVER_VOGUE_2017,False),('OTHER',False)]:
-    state.params.put('CarPlatformBundle',{'platform':platform},block=True)
-    assert control.is_visible==visible
-  before={k:state.params.get_bool(k) for k in ('DefenderLeadMarkers','Mads','MadsUnifiedEngagementMode')}
-  control.action_item.toggle._callback(True)
-  assert state.params.get_bool('DefenderDistanceComparison')
-  assert {k:state.params.get_bool(k) for k in before}==before
-  control.action_item.toggle._callback(False)
-  assert not state.params.get_bool('DefenderDistanceComparison')
+  state.params.put_bool('DefenderDistanceComparison',True,block=True)
+  before=stored(state.params)
+  refresh(view)
+  assert not hasattr(view,'_distance_comparison_toggle')
+  assert 'DefenderDistanceComparison' not in dict(view._bindings)
+  assert stored(state.params)==before
 
 
 def test_two_row_panel_protects_labels_without_moving_marker_anchors(scene):
@@ -227,22 +221,25 @@ def test_mode_visibility_transitions_use_existing_10Hz_cap_not_value_changes(tmp
   assert journal.profile.transition_ns==100_000_000 and journal.profile.sample_ns==200_000_000
 
 
-def test_compact_columns_keep_only_a_small_gap_and_do_not_move_speed_for_missing_values(scene):
+def test_numeric_only_columns_are_left_aligned_and_stable_across_missing_values(scene):
   first=draw(scene);scene.widget._snapshot=snapshot(())
   second=draw(scene)
   for record in (first,second):
     cells=record['context']['readout_cells']
-    for row in (0,1):
-      distance,speed=[c for c in cells if c['row']==row]
-      assert speed['bounds'][0]-(distance['bounds'][0]+distance['bounds'][2])==pytest.approx(12.,abs=1e-4)
-      assert distance['alignment']=='right' and speed['alignment']=='left'
-  assert [c['bounds'][0] for c in first['context']['readout_cells'] if c['column']==1]==[c['bounds'][0] for c in second['context']['readout_cells'] if c['column']==1]
+    model,radar=[c for c in cells if c['column']==0]
+    assert model['bounds'][0]==radar['bounds'][0]
+    assert all(c['alignment']=='left' for c in cells)
+    assert all('?' not in c['text'] for c in cells)
+    assert all(c['bounds'][0]+c['bounds'][2]<=next(s['bounds'][0] for s in cells if s['row']==c['row'] and s['column']==1)-12.+1e-4
+               for c in cells if c['column']==0)
+  assert [c['bounds'][0] for c in first['context']['readout_cells']]==[c['bounds'][0] for c in second['context']['readout_cells']]
 
 
-def test_long_trial_distance_keeps_its_number_and_minimum_font_without_reopening_the_gap(scene):
+def test_large_imperial_distance_has_no_prefix_and_keeps_minimum_font(scene):
   radar=scene.target._replace(distance=3000.)
   bounds=scene.widget._readout_bounds(scene.rect)
-  layout=scene.widget._readout_layout(bounds,None,radar,metric=False,radar_label='?39',unconfirmed=True)
+  layout=scene.widget._readout_layout(bounds,None,radar,metric=False,unconfirmed=True)
   cells=layout['cells'];distance,speed=cells[2:4]
-  assert distance[3].startswith('?39 ') and distance[7] is None and distance[5]>=40.
-  assert speed[6][0]-sum((distance[6][0],distance[6][2]))==pytest.approx(12.,abs=1e-4)
+  assert distance[3]=='9826.7' and distance[7] is None and distance[5]>=40.
+  assert speed[6][0]-sum((distance[6][0],distance[6][2]))>=12.-1e-4
+  assert distance[6][0]==cells[0][6][0]

@@ -612,8 +612,7 @@ class DefenderLeadMarkers:
     readout_bounds = self._readout_bounds(rect, bottom_debug=bottom_debug, right_debug=right_debug,
                                          alert_height=alert_height) if vision is not None or display_radar is not None or self._lead_one.distance_m is not None else None
     readout_layout = (self._readout_layout(readout_bounds, vision, display_radar, metric=metric, comparison=self.distance_comparison,
-                                            lead_one=self._lead_one, unconfirmed=unconfirmed,
-                                            radar_label=(f'?{display_radar.slot:02d}' if (unconfirmed or self._ambiguous_pair) and display_radar is not None else None))
+                                            lead_one=self._lead_one, unconfirmed=unconfirmed)
                       if readout_bounds is not None else None)
     self._readout_layout_reason = (readout_layout['reason'] if readout_layout is not None else
                                    'NO_TARGET' if vision is None and radar is None else 'NO_READOUT_SPACE')
@@ -708,7 +707,7 @@ class DefenderLeadMarkers:
       owner = triangles.get('radar')
       label_bounds = self._stable_slot_label(display_radar, anchor, rect, reserved, radar_color, LEAD_SLOT_SIZE, lead=True, audit=labels,
                                            connections=connections, owner=owner.bounds if owner is not None else None,
-                                           placement_audit=projections[1], trial_prefix=self._ambiguous_pair or unconfirmed, trial=unconfirmed or bool(self._diagnostics.decision and self._diagnostics.decision.get('selection_status') == 'trial'))
+                                           placement_audit=projections[1])
       if label_bounds is not None:
         occupied.append(label_bounds)
 
@@ -716,7 +715,7 @@ class DefenderLeadMarkers:
       alt_labels = []
       reserved = occupied+reserved_readouts+self._full_mode_reserved(rect, bottom_debug, right_debug, alert_height)
       bounds = self._stable_slot_label(secondary, secondary_point, rect, reserved, SURROUNDING_COLOR, SURROUNDING_SLOT_SIZE,
-                                      alternates=True, trial=True, trial_prefix=True, audit=alt_labels,
+                                      alternates=True, audit=alt_labels,
                                       connections=connections, owner=secondary_triangle.bounds, placement_audit=secondary_projection)
       secondary_label = alt_labels[0]
       if bounds is not None:
@@ -1128,12 +1127,10 @@ class DefenderLeadMarkers:
     return result
 
   @classmethod
-  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, trial=False, trial_prefix=False, preferred_placement=None, placement_audit=None, edge_proxy=False, paint=None, protected_segments=()):
+  def _draw_slot_label(cls, target, point, rect, reserved, color, size, *, lead=False, alternates=False, audit=None, connections=None, owner=None, preferred_placement=None, placement_audit=None, edge_proxy=False, paint=None, protected_segments=()):
     label = cls._slot_label(target)
     if label and edge_proxy:
       label += '*'
-    if label and trial:
-      label = '?'+label if trial_prefix else label+'?'
     if not label:
       if audit is not None:
         audit.append(Element(reason='INVALID_SLOT'))
@@ -1322,7 +1319,7 @@ class DefenderLeadMarkers:
     return bounds if bounds.y >= rect.y + 24. * scale else None
 
   @classmethod
-  def _readout_layout(cls, bounds, vision, radar, *, metric=True, comparison=False, lead_one=None, radar_label=None, unconfirmed=False):
+  def _readout_layout(cls, bounds, vision, radar, *, metric=True, comparison=False, lead_one=None, unconfirmed=False):
     """Fixed columns: model distance/speed above radar distance/speed."""
     if not all(math.isfinite(v) and v > 0 for v in (bounds.width, bounds.height)):
       return {'bounds': None, 'reason': 'INVALID_READOUT_BOUNDS', 'cells': (), 'font': None, 'scale': 1.}
@@ -1346,11 +1343,12 @@ class DefenderLeadMarkers:
       display_distance = distance_value if metric or distance_value is None else distance_value / .3048
       distance = f'{display_distance:.1f}' if display_distance is not None else '-'
       speed = f'{speed_value if metric else speed_value * CV.MS_TO_MPH:+.1f}' if speed_value is not None else '-'
-      if role == 'radar' and radar_label is not None and distance_value is not None:
-        distance = f'{radar_label} {distance}'
       rows.append((role, distance, speed, color, (distance_reason, speed_reason)))
     # Stable distance/speed columns even when either row loses its source.
-    widths = (224. * scale, measure_text_cached(font, '-999.9', base_size).x)
+    # Numeric-only cells no longer reserve room for a slot/uncertainty prefix.
+    # Unit/font-based widths stay fixed across missing or changing observations.
+    widths = (measure_text_cached(font, '999.9' if metric else '9999.9', base_size).x,
+              measure_text_cached(font, '-999.9', base_size).x)
     available = bounds.width-2*padding-gap
     factor = min(1., available/max(sum(widths), 1.))
     if factor < 40./READOUT_VALUE_SIZE:
@@ -1371,9 +1369,8 @@ class DefenderLeadMarkers:
           else:
             text, measured = '-', measure_text_cached(font, '-', cell_size)
             reason = 'VALUE_EXCEEDS_FIXED_CELL'
-        # Distance ends at a fixed right edge; speed starts just beside it.
-        # Missing/different-width values never move the speed column.
-        text_left = left+widths[column]*factor-measured.x if column == 0 else left
+        # Both rows start at the same left edge; the speed column remains fixed.
+        text_left = left
         top = bounds.y+bounds.height*(.25+row*.5)-measured.y/2
         cells.append((role, row, column, text, color, cell_size, (text_left, top, measured.x, measured.y), reason))
         left += widths[column]*factor+gap
@@ -1415,7 +1412,7 @@ class DefenderLeadMarkers:
                             'reason': reason, 'bounds': box, 'font_size': size,
                             'color_rgba': (color.r, color.g, color.b, color.a),
                             'quantity': 'distance' if column == 0 else 'relative_speed',
-                            'alignment': 'right' if column == 0 else 'left',
+                            'alignment': 'left',
                             'unit': ('m' if metric else 'ft') if column == 0 else ('m/s' if metric else 'mph')})
         if role == 'radar' and column == 0:
           cells_audit[-1].update(raw_distance_m=layout.get('radar_raw_distance_m'),

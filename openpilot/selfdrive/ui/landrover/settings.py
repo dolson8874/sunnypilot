@@ -69,18 +69,9 @@ class LandRoverLayout(Widget):
     if FEATURES.radar:
       self._lead_markers_toggle = toggle_item(
         lambda: tr("Lead markers"),
-        description=lambda: tr("Show the Comma model lead and the CAN1 radar candidate with distance and relative speed. A ? after the slot number marks a trial candidate."),
+        description=lambda: tr("Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."),
         initial_state=self._params.get_bool("DefenderLeadMarkers"), callback=self._on_lead_markers,
       )
-      self._distance_comparison_toggle = toggle_item(
-        lambda: tr("Radar distance comparison log (test)"),
-        description=lambda: tr("Record raw and corrected radar distances in JSON. Radar display and candidate selection always use raw distance - 4.82 m."),
-        initial_state=self._params.get_bool("DefenderDistanceComparison"),
-        callback=lambda enabled: self._params.put_bool("DefenderDistanceComparison", enabled, block=True),
-        enabled=self._lead_markers_toggle.action_item.get_state,
-      )
-      self._distance_comparison_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
-      self._bindings.append(("DefenderDistanceComparison", self._distance_comparison_toggle))
       self._surrounding_markers_toggle = toggle_item(
         lambda: tr("Surrounding radar slot numbers"),
         description=lambda: tr("Show only orange slot numbers for up to four other radar candidates."),
@@ -101,7 +92,7 @@ class LandRoverLayout(Widget):
       self._bindings.extend([("DefenderLeadMarkers", self._lead_markers_toggle),
                              ("DefenderSurroundingRadarMarkers", self._surrounding_markers_toggle),
                              ("DefenderAllRadarSlots", self._all_radar_slots_toggle)])
-      self.items.extend([self._lead_markers_toggle, self._distance_comparison_toggle,
+      self.items.extend([self._lead_markers_toggle,
                          self._surrounding_markers_toggle, self._all_radar_slots_toggle])
       for row in (self._lead_markers_toggle, self._surrounding_markers_toggle):
         row.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)

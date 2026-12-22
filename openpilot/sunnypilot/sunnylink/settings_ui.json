@@ -2481,26 +2481,6 @@
           ]
         },
         {
-          "key": "DefenderDistanceComparison",
-          "widget": "toggle",
-          "title": "Radar distance comparison log (test)",
-          "description": "Record raw and corrected radar distances in JSON. Radar display and candidate selection always use raw distance - 4.82 m.",
-          "visibility": [
-            {
-              "type": "capability",
-              "field": "defender_radar_supported",
-              "equals": true
-            }
-          ],
-          "enablement": [
-            {
-              "type": "param",
-              "key": "DefenderLeadMarkers",
-              "equals": true
-            }
-          ]
-        },
-        {
           "key": "DefenderSurroundingRadarMarkers",
           "widget": "toggle",
           "title": "Surrounding radar slot numbers",

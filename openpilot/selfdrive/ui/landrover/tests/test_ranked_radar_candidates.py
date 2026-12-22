@@ -151,8 +151,8 @@ def test_pair_renders_larger_cyan_primary_small_orange_alternative_and_primary_n
   assert primary['triangle'][0] and alt['triangle'][0]
   assert primary['triangle'][4][3] == markers.AMBIGUOUS_PRIMARY_SIZE[1]
   assert alt['triangle'][4][3] == markers.GENERAL_MARKER_SIZE[1]
-  assert primary['label'][2] == '?04' and alt['label'][2] == '?05'
-  assert primary['numbers'][2].startswith('?04 ')
+  assert primary['label'][2] == '04' and alt['label'][2] == '05'
+  assert primary['numbers'][2]== '25.2'
   assert alt['numbers'][1] == 'PRIMARY_READOUT_ONLY'
   assert record['lead_distance_comparison']['radar_distance_m'] == primary['target']['distance']
   assert (scene.sm['radarState'].leadOne.dRel, scene.sm['radarState'].leadOne.vRel) == original
@@ -327,7 +327,7 @@ def test_dual_readout_imperial_conversion_does_not_change_original_radar_values(
   draw(scene, metric=False)
   record = bounded_record(w._journal_pending)
   primary = next(i for i in record['render']['latest']['items'] if i['role'] == 'radar')
-  assert primary['numbers'][2] == '?04 82.6'
+  assert primary['numbers'][2] == '82.6'
   assert primary['target']['distance'] == 30.0
   assert record['lead_distance_comparison']['radar_distance_m'] == 30.0
   assert record['render']['latest']['distance_unit'] == 'ft'

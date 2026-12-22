@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.landrover.marker_json import json_ready
 
 
 RENDER_HISTORY = 16
-READOUT_LAYOUT_REVISION = 4
+READOUT_LAYOUT_REVISION = 5
 PROJECTION_READOUT_REVISION = 1
 LEAD_SOURCE_REVISION = 2
 NORMAL_BYTES = 8192

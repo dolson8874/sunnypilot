@@ -2287,8 +2287,8 @@ msgstr "차선이 선명하면 모델의 조향에 부드러운 중앙 보정을
 msgid "support not verified"
 msgstr "지원 미확인"
 
-msgid "Show the Comma model lead and the CAN1 radar candidate with distance and relative speed. A ? after the slot number marks a trial candidate."
-msgstr "콤마 선행차와 CAN1 레이더 후보의 거리 및 상대속도를 표시합니다. ? = 시험 후보"
+msgid "Show the Comma model lead and the CAN1 radar candidate with distance and relative speed."
+msgstr "콤마 선행차와 CAN1 레이더 후보의 거리 및 상대속도를 표시합니다."
 
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Helper transfer (Upload)"
@@ -2422,11 +2422,5 @@ msgstr "수신되는 실행 버전을 자동 확인하고 있습니다."
 msgid "Running firmware version confirmed"
 msgstr "실행 버전 확인 완료"
 
-msgid "Radar distance comparison log (test)"
-msgstr "레이더 거리 기록(시험)"
-
 msgid "Model distance and relative speed above radar values. Record the existing radar - 4.82 m comparison in JSON only."
 msgstr "위줄은 모델 거리와 상대속도, 아래줄은 레이더 거리와 상대속도입니다. 기존 레이더 - 4.82m 시험값은 JSON에만 기록합니다."
-
-msgid "Record raw and corrected radar distances in JSON. Radar display and candidate selection always use raw distance - 4.82 m."
-msgstr "레이더 원거리와 보정거리를 JSON에 기록합니다. 표시와 후보 선정에는 항상 원거리 -4.82m를 사용합니다."

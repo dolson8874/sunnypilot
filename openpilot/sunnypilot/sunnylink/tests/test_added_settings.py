@@ -276,3 +276,12 @@ def test_offroad_settings_use_review_registry_without_an_onroad_cache(context):
   assert 'pending' in schema['capability_labels']['blendful_supported']
   sunnylinkd.saveParams({PREFERENCE_PARAM: encode(8)})
   assert params.get(PREFERENCE_PARAM) == -4 and params.get_bool('Blendful')
+
+
+def test_retired_distance_menu_is_absent_and_remote_save_preserves_legacy_value(context):
+  params,_=context
+  params.put_bool('DefenderDistanceComparison',True,block=True)
+  assert 'DefenderDistanceComparison' not in policy.definitions()
+  assert 'DefenderDistanceComparison' in sunnylinkd.BLOCKED_PARAMS
+  sunnylinkd.saveParams({'DefenderDistanceComparison':encode(False)})
+  assert params.get_bool('DefenderDistanceComparison')
