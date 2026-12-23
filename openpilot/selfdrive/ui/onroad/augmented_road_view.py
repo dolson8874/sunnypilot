@@ -118,13 +118,20 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     )
 
     # Render the base camera view
-    costs = getattr(self, '_road_costs', None) if self._camera_metadata_enabled else None
+    observer = getattr(gui_app, 'render_observer', None)
+    profiling = observer is not None and observer.enabled
+    costs = getattr(self, '_road_costs', None) if self._camera_metadata_enabled or profiling else None
+    if profiling and costs is not None:
+      observer.bind_road(costs)
     self._hud_renderer._landrover_costs = costs
     render_call(costs, 'camera_view', super()._render, self._content_rect)
 
     # Draw all UI overlays
     render_call(costs, 'model_overlay', self.model_renderer.render, self._content_rect)
+    marker_token = observer.start() if profiling else None
     self._render_defender_leads()
+    if profiling:
+      observer.finish('markers', marker_token)
     render_call(costs, 'fade', AugmentedRoadViewSP.update_fade_out_bottom_overlay, self, self._content_rect)
     render_call(costs, 'hud', self._hud_renderer.render, self._content_rect)
     render_call(costs, 'flexray_status', self._flexray_status_renderer.render, self._content_rect)

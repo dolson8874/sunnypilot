@@ -65,6 +65,16 @@ def test_actual_road_render_order_and_arguments_unchanged_when_costs_enabled(mon
   state.defender_lead_markers=False;view._render(rect)
   assert view._hud_renderer._landrover_costs is None
   assert counted=={r[0]:r[1] for r in view._road_costs.snapshot()}
+  # Developer diagnostics remain usable with every radar marker option off.
+  from openpilot.selfdrive.ui.landrover.frame_costs import FrameCostReporter
+  reporter=FrameCostReporter(NS(put=lambda value:None,close=lambda:None))
+  reporter.set_context(onroad=True,developer_ui=True,target_fps=20)
+  monkeypatch.setattr(road.gui_app,'render_observer',reporter)
+  calls.clear();view._render(rect)
+  assert norm(calls)==norm(baseline)
+  assert view._hud_renderer._landrover_costs is view._road_costs
+  assert reporter.road is view._road_costs
+  assert next(row[1] for row in reporter.costs.snapshot() if row[0]=='markers')==1
 
 
 def test_hud_nested_developer_and_torque_costs_preserve_draw_calls(monkeypatch):

@@ -161,6 +161,17 @@ class TorqueBar(Widget):
   def set_hidden(self, hidden: bool):
     self._hidden = hidden
 
+  def background_bounds(self, rect: rl.Rectangle) -> rl.Rectangle:
+    # Conservative maximum footprint, independent of animated/filter state.
+    # The caller can shade its backdrop without advancing the torque filters.
+    radius, height, offset = 1200 * self._scale, 56 * self._scale, 26 * self._scale
+    view_width = gui_app.width - SIDE_PANEL_WIDTH if self._scale == 1.0 else 476 * self._scale
+    half_angle = math.radians(TORQUE_ANGLE_SPAN / 2 * min(1.0, rect.width / view_width))
+    padding = max(12, 8 * self._scale)
+    half_width = (radius + height) * math.sin(half_angle) + padding
+    return rl.Rectangle(rect.x + rect.width / 2 - half_width, rect.y + rect.height - offset - height - padding,
+                        2 * half_width, offset + height + 2 * padding)
+
   def _update_state(self):
     # torque line
     if ui_state.sm['controlsState'].lateralControlState.which() in ('angleState', 'curvatureState'):

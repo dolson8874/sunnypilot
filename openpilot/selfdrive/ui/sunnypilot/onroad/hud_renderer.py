@@ -147,14 +147,19 @@ class HudRendererSP(HudRenderer):
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     self.speed_renderer.render(rect)
 
+  def torque_rect(self, rect: rl.Rectangle) -> rl.Rectangle:
+    if ui_state.developer_ui in (DeveloperUiState.BOTTOM, DeveloperUiState.BOTH):
+      return rl.Rectangle(rect.x, rect.y, rect.width, rect.height - get_bottom_dev_ui_offset())
+    return rect
+
+  def torque_background_bounds(self, rect: rl.Rectangle) -> rl.Rectangle:
+    return self._torque_bar.background_bounds(self.torque_rect(rect))
+
   def _render(self, rect: rl.Rectangle) -> None:
     super()._render(rect)
 
     if ui_state.torque_bar:
-      torque_rect = rect
-      if ui_state.developer_ui in (DeveloperUiState.BOTTOM, DeveloperUiState.BOTH):
-        torque_rect = rl.Rectangle(rect.x, rect.y, rect.width, rect.height - get_bottom_dev_ui_offset())
-      render_call(getattr(self, '_landrover_costs', None), 'torque_bar', self._torque_bar.render, torque_rect)
+      render_call(getattr(self, '_landrover_costs', None), 'torque_bar', self._torque_bar.render, self.torque_rect(rect))
 
     render_call(getattr(self, '_landrover_costs', None), 'developer_ui', self.developer_ui.render, rect)
     self.road_name_renderer.render(rect)

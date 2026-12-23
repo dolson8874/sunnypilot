@@ -5,7 +5,11 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 import raylib_nb as rl
+from openpilot.common.hardware import HARDWARE
 from openpilot.common.filter_simple import FirstOrderFilter
+from opendbc.car.landrover.values import CAR
+from openpilot.selfdrive.ui.landrover.road_shading import draw_local_fade
+from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import DeveloperUiState, get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
 from openpilot.system.ui.lib.application import gui_app
 
@@ -27,6 +31,13 @@ class AugmentedRoadViewSP:
     # Fade out bottom of overlays for looks (only when engaged)
     fade_alpha = self._fade_alpha_filter.update(ui_state.status != UIStatus.DISENGAGED)
     if ui_state.torque_bar and fade_alpha > 1e-2:
+      if (HARDWARE.get_device_type() == 'tici' and ui_state.CP is not None
+          and ui_state.CP.carFingerprint == CAR.LANDROVER_DEFENDER_2023):
+        bottom_info = (get_bottom_dev_ui_offset() if ui_state.developer_ui in
+                       (DeveloperUiState.BOTTOM, DeveloperUiState.BOTH) else 0)
+        draw_local_fade(_content_rect, self._hud_renderer.torque_background_bounds(_content_rect), bottom_info,
+                        fade_alpha, FADE_BANDS, FADE_HEIGHT)
+        return
       # the device UI renders in software: a full-screen texture blend drops tizi from 20 to 10 fps
       h = _content_rect.height * FADE_HEIGHT
       y = _content_rect.y + _content_rect.height - h

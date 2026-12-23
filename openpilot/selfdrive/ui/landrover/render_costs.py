@@ -12,6 +12,6 @@ def road_costs():
 
 
 def render_call(costs, phase, function, *args, **kwargs):
-  # Existing Defender+marker gate owns activation. Other vehicles get the
-  # identical direct call, without timers, retained frames, or new IPC.
+  # Enabled by the existing marker gate or the optional C3 developer profiler.
+  # Otherwise keep the direct call without timers, retained frames or IPC.
   return costs.call(phase, function, *args, **kwargs) if costs is not None else function(*args, **kwargs)

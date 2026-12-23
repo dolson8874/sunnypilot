@@ -11,7 +11,7 @@ import raylib_nb as rl
 from openpilot.cereal import log
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui.cpu_usage import (
-  CpuUsageSummary, CPU_MAX_AGE_NS, CPU_FONT_SIZE, CPU_TOP_OFFSET, CPU_MAX_TEXT_WIDTH,
+  CpuUsageSummary, CPU_MAX_AGE_NS, CPU_FONT_SIZE, CPU_NUMBER_SIZE, CPU_ROW_HEIGHT, CPU_TOP_OFFSET, CPU_MAX_TEXT_WIDTH,
 )
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui.elements import (
   UiElement, RelDistElement, RelSpeedElement, SteeringAngleElement,
@@ -109,7 +109,7 @@ class DeveloperUiRenderer(Widget):
       self._draw_bottom_dev_ui(rect)
 
   def _draw_cpu_summary(self, rect: rl.Rectangle) -> None:
-    if rect.width < 224 or rect.height < CPU_TOP_OFFSET + CPU_FONT_SIZE + 16:
+    if rect.width < 224 or rect.height < CPU_TOP_OFFSET + CPU_ROW_HEIGHT:
       return
     sm = ui_state.sm
     stamp = sm.logMonoTime.get('deviceState', 0)
@@ -117,17 +117,22 @@ class DeveloperUiRenderer(Widget):
              0 < stamp <= time.monotonic_ns() < stamp + CPU_MAX_AGE_NS)
     text = self.cpu_usage.update(sm['deviceState'].cpuUsagePercent, stamp) if fresh else self.cpu_usage.reset()
     # Larger text immediately above Rel Dist, with a bounded marker reservation.
-    size = CPU_FONT_SIZE
-    width = measure_text_cached(self._font_bold, text, size).x
+    number = text.split(' ', 1)[1]
+    label_size, number_size = CPU_FONT_SIZE, CPU_NUMBER_SIZE
+    label_width = measure_text_cached(self._font_bold, 'CPU ', label_size).x
+    width = label_width + measure_text_cached(self._font_bold, number, number_size).x
     available = min(CPU_MAX_TEXT_WIDTH, rect.width - 32)
     if width > available:
-      size *= available / width
-      width = measure_text_cached(self._font_bold, text, size).x
+      scale = available / width
+      label_size, number_size = label_size * scale, number_size * scale
+      label_width = measure_text_cached(self._font_bold, 'CPU ', label_size).x
+      width = label_width + measure_text_cached(self._font_bold, number, number_size).x
     x = min(rect.x + rect.width - 132 - width / 2, rect.x + rect.width - 16 - width)
     y = rect.y + CPU_TOP_OFFSET
-    rl.draw_rectangle(int(x - 6), int(y - 4), int(width + 12), CPU_FONT_SIZE + 16, rl.Color(0, 0, 0, 120))
+    rl.draw_rectangle(int(x - 6), int(y - 4), int(width + 12), CPU_ROW_HEIGHT, rl.Color(0, 0, 0, 120))
     color = rl.WHITE if fresh and self.cpu_usage.stamp is not None else rl.GRAY
-    rl.draw_text_ex(self._font_bold, text, rl.Vector2(x, y), size, 0, color)
+    rl.draw_text_ex(self._font_bold, 'CPU ', rl.Vector2(x, y + (number_size-label_size)/2), label_size, 0, color)
+    rl.draw_text_ex(self._font_bold, number, rl.Vector2(x + label_width, y), number_size, 0, color)
 
   def _draw_right_dev_ui(self, rect: rl.Rectangle) -> None:
     sm = ui_state.sm

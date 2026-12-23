@@ -21,12 +21,12 @@ from openpilot.common.hardware import HARDWARE, PC
 from openpilot.system.ui.lib.multilang import FONT_FALLBACK_LANGUAGES, TRANSLATIONS_DIR, multilang
 from openpilot.common.realtime import Ratekeeper
 
-from openpilot.system.ui.sunnypilot.lib.application import GuiApplicationExt
+from openpilot.system.ui.sunnypilot.lib.application import GuiApplicationExt, default_ui_fps
 from openpilot.system.ui.sunnypilot.lib.screen_recorder import ScreenRecorder, RecordingState
 if TYPE_CHECKING:
   from openpilot.system.ui.widgets import Widget
 
-_DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
+_DEFAULT_FPS = default_ui_fps(HARDWARE.get_device_type(), os.getenv("FPS"))
 MOUSE_THREAD_RATE = 140  # touch controller runs at 140Hz
 MAX_TOUCH_SLOTS = 2
 TOUCH_HISTORY_TIMEOUT = 3.0  # Seconds before touch points fade out
@@ -662,6 +662,10 @@ class GuiApplication(GuiApplicationExt):
         self._render_profiler.enable()
 
       while not (self._window_close_requested or rl.window_should_close()):
+        candidate = getattr(self, 'render_observer', None)
+        observer = candidate if candidate is not None and candidate.enabled else None
+        frame_token = observer.start() if observer is not None else None
+        phase_token = observer.start() if observer is not None else None
         frame_start = time.monotonic()
 
         if PC:
@@ -676,6 +680,8 @@ class GuiApplication(GuiApplicationExt):
             self._last_mouse_event = mouse_event
 
         self._update_screen_recorder()
+        if observer is not None:
+          observer.finish('input', phase_token)
 
         # Skip rendering when screen is off
         if not self._should_render:
@@ -683,14 +689,20 @@ class GuiApplication(GuiApplicationExt):
             rl.poll_input_events()
           time.sleep(1 / self._target_fps)
           yield False, 0.0, 0.0
+          if observer is not None:
+            observer.end_frame(frame_token, drawn=False)
           continue
 
+        phase_token = observer.start() if observer is not None else None
         rl.begin_drawing()
         rl.clear_background(rl.BLACK)
 
         if self._scale != 1.0:
           rl.rl_push_matrix()
           rl.rl_scalef(self._scale, self._scale, 1.0)
+        if observer is not None:
+          observer.finish('frame_begin', phase_token)
+        phase_token = observer.start() if observer is not None else None
 
         # Allow a Widget to still run a function regardless of the stack depth
         for tick in self._nav_stack_ticks:
@@ -702,11 +714,14 @@ class GuiApplication(GuiApplicationExt):
           widgets = widgets[-1:]
         for widget in widgets:
           widget.render(rl.Rectangle(0, 0, self.width, self.height))
+        if observer is not None:
+          observer.finish('widgets', phase_token)
 
         frame_time = rl.get_frame_time()
         cpu_time = time.monotonic() - frame_start
         yield True, frame_time, cpu_time
 
+        phase_token = observer.start() if observer is not None else None
         self._draw_recording_indicator()
 
         if self._scale != 1.0:
@@ -733,10 +748,19 @@ class GuiApplication(GuiApplicationExt):
 
         if self._grid_size > 0:
           self._draw_grid()
+        if observer is not None:
+          observer.finish('tail_draw', phase_token)
 
+        phase_token = observer.start() if observer is not None else None
         rl.end_drawing()
+        if observer is not None:
+          observer.finish('present', phase_token)
 
+        phase_token = observer.start() if observer is not None else None
         self._capture_screen_recording()
+        if observer is not None:
+          observer.finish('capture', phase_token)
+          observer.end_frame(frame_token)
         self._frame += 1
 
         if self._profile_render_frames > 0 and self._frame >= self._profile_render_frames:

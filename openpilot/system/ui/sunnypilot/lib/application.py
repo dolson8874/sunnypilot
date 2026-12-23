@@ -12,6 +12,11 @@ SHOW_MOUSE_COORDS = os.getenv("SHOW_MOUSE_COORDS") == "1"
 SUNNYPILOT_UI = os.getenv("SUNNYPILOT_UI", "1") == "1"
 
 
+def default_ui_fps(device_type: str, override: str | None = None) -> int:
+  # TICI port: match the 20 Hz C3X UI default; explicit FPS remains authoritative.
+  return int(override) if override is not None else {'tici': 20, 'tizi': 20}.get(device_type, 60)
+
+
 class GuiApplicationExt:
   _width: int
   _scale: float
@@ -19,6 +24,7 @@ class GuiApplicationExt:
 
   def __init__(self):
     self._show_mouse_coords = SHOW_MOUSE_COORDS
+    self.render_observer = None
 
   @staticmethod
   def sunnypilot_ui() -> bool:
