@@ -13,7 +13,8 @@ import raylib_nb as rl
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import ACTIVE_PHASES, STATE_DIR, blocked, boot_id, lease, read_status
 from openpilot.selfdrive.car.landrover.fpga.programmer import devices, usb_present, wait_for_devices
-from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, defender_selected, readiness, programming_configured
+from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE as EXPECTED_RELEASE, defender_selected, readiness, programming_configured
+from openpilot.selfdrive.car.landrover.fpga.releases import DEFAULT_RELEASE_ID, RELEASE_PARAM, selected_release
 from openpilot.selfdrive.car.landrover.fpga.update_policy import FRESH_SECONDS, parse_identity
 from openpilot.selfdrive.car.landrover.fpga.progress import read_progress, STEP_LABELS, TOOL_STEPS
 from opendbc.car.landrover.values import CanBus
@@ -43,11 +44,13 @@ def device_label(device):
 
 class MaintenanceConfirmDialog(ConfirmDialog):
   """One confirmation for every manually requested Offroad update."""
-  def __init__(self, device_name, callback):
+  def __init__(self, device_name, callback, release_label=None):
     super().__init__('', tr('Continue'), rich=True, callback=callback)
     text = tr('Selected USB device: {}').format(device_name) + '\n\n' + tr(
       'The comma will remain Offroad during the update. Keep stable power until verification and FPGA reboot finish. '
       'An interrupted write may require recovery. Continue?')
+    if release_label is not None:
+      text = tr('File: {}').format(release_label) + '\n\n' + text
     self.set_text(escape(text).replace('\n', '<br>'))
 
   def _render(self, rect):
@@ -123,6 +126,10 @@ class FpgaUpdateCard(Widget):
     self.job_started = 0.
     self.status = read_status()
     self.dialog = None
+    self._release = None
+    self.refresh_release()
+    self._file = self._child(Button(self.file_label, self.choose_firmware, font_size=44))
+    self._file.set_enabled(lambda: self.available() and ui_state.is_offroad())
     self._start = self._child(Button(self.action_text, lambda: self.confirm('program'),
                                      font_size=48, button_style=ButtonStyle.PRIMARY))
     self._start.set_enabled(self.can_program)
@@ -146,9 +153,45 @@ class FpgaUpdateCard(Widget):
   def firmware_values(self):
     view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
     current = version_text(view.current) if view is not None and view.enabled else tr('Unknown')
-    target = (version_text(view.target) if view is not None and view.enabled else
-              f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}')
+    target = self._release.label if self._release is not None else tr('Unknown')
     return current, target
+
+  def refresh_release(self):
+    try:
+      release = selected_release(self.params)
+    except ValueError:
+      release = None
+    if release != self._release:
+      self._job_context = None
+    self._release = release
+
+  def file_label(self):
+    return tr('File: {}').format(self._release.label) if self._release is not None else tr('Select firmware')
+
+  def choose_firmware(self):
+    if not self._shown or not self.available() or not self.offroad_ready():
+      return
+    options = {tr('Build 4 (update)'): 'build4', tr('Build 3 (restore)'): 'build3'}
+    def choose(result):
+      if result != DialogResult.CONFIRM or dialog.selection not in options:
+        return
+      if not self._shown or not self.available() or not self.offroad_ready():
+        return
+      try:
+        # Also refuse a writer outside this UI before changing the target.
+        with lease(STATE_DIR / 'job.lock'):
+          self.params.put(RELEASE_PARAM, options[dialog.selection], block=True)
+      except (OSError, BlockingIOError) as error:
+        gui_app.push_widget(alert_dialog(str(error)))
+        return
+      self.refresh_release()
+      monitor = getattr(ui_state, 'defender_fpga', None)
+      if monitor is not None:
+        monitor.update(False, force=True)
+      self.on_focus()
+    dialog = MultiOptionDialog(tr('Select firmware'), list(options), '', callback=choose)
+    dialog.selection = next((label for label, key in options.items() if self._release is not None and key == self._release.id), '')
+    gui_app.push_widget(dialog)
 
   def firmware_summary(self):
     current, target = self.firmware_values()
@@ -188,15 +231,18 @@ class FpgaUpdateCard(Widget):
     monitor = getattr(ui_state, 'defender_fpga', None)
     manifest = getattr(getattr(monitor, 'receiver', None), 'manifest_hash', '')
     started = self.status.get('started_at')
-    return bool(context and self._usb_checked and self._usb_inventory_reliable and len(self._connected_devices) == 1
+    expected = self._release.expected_manifest if self._release is not None else {}
+    return bool(self._release is not None and context
+                and context.get('release_id', DEFAULT_RELEASE_ID) == self._release.id
+                and self._usb_checked and self._usb_inventory_reliable and len(self._connected_devices) == 1
                 and self._connected_devices[0].token == context['token']
                 and context['boot'] == self._boot_id == self.status.get('boot_id')
                 and type(context['pid']) is int and context['pid'] > 0 and context['pid'] == self.status.get('pid')
                 and type(started) in (int, float) and math.isfinite(started) and context['after'] <= started <= time.monotonic()
                 and manifest and manifest == self.status.get('manifest_sha256')
                 and self.status.get('device_identity') == context['identity']
-                and self.status.get('firmware_version') == EXPECTED_RELEASE['firmware_version']
-                and self.status.get('build_id') == EXPECTED_RELEASE['build_id'])
+                and self.status.get('firmware_version') == expected['firmware_version']
+                and self.status.get('build_id') == expected['build_id'])
 
   def current_completion(self):
     # CAN reports a release, not USB serial. It cannot validate a different USB
@@ -214,7 +260,7 @@ class FpgaUpdateCard(Widget):
                 and type(stamp) in (int, float) and math.isfinite(stamp) and 0 <= now - stamp < FRESH_SECONDS
                 and type(after) in (int, float) and math.isfinite(after) and after <= stamp
                 and parse_identity(self.status.get('observed_identity')) == view.current
-                and version_text(view.current) == f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}')
+                and self._release is not None and version_text(view.current) == self._release.label)
 
   def received_firmware_state(self):
     """A fresh CAN report is not proof of the current USB board's flash job."""
@@ -234,8 +280,7 @@ class FpgaUpdateCard(Widget):
     if (not all(type(v) in (int, float) and math.isfinite(v) for v in (age, stamp, since))
         or not 0 <= age < FRESH_SECONDS or not since <= stamp <= now or now-stamp >= FRESH_SECONDS):
       return None
-    return ('matching' if version_text(view.current) ==
-            f'{EXPECTED_RELEASE["firmware_version"]} / build {EXPECTED_RELEASE["build_id"]}' else 'different')
+    return ('matching' if self._release is not None and version_text(view.current) == self._release.label else 'different')
 
   def runtime_timed_out(self):
     view = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
@@ -493,7 +538,7 @@ class FpgaUpdateCard(Widget):
   def can_program(self):
     # The worker validates files on every attempt. A disconnected or unselected
     # device must not disable the button that searches again and explains why.
-    return programming_configured() and self.available()
+    return self._release is not None and programming_configured(self._release.id) and self.available()
 
   def details(self):
     phase = tr(PHASES.get(self.status.get('phase'), 'Idle'))
@@ -629,16 +674,29 @@ class FpgaUpdateCard(Widget):
   def confirm_selected(self, operation):
     if operation != 'program' or not self._shown or not self.offroad_ready() or not self.can_program() or self.device is None:
       return
+    self.refresh_release()
+    release = self._release
+    if release is None:
+      self._hold_requested = False
+      self._sync_screen_hold()
+      gui_app.push_widget(alert_dialog(tr('Select a supported FPGA firmware file.')))
+      return
     def confirmed(result):
       if result == DialogResult.CONFIRM:
-        self.start(operation)
+        self.start(operation, expected_release_id=release.id)
       else:
         self._hold_requested = False
         self._sync_screen_hold()
-    dialog = MaintenanceConfirmDialog(device_label(self.device), confirmed)
+    dialog = MaintenanceConfirmDialog(device_label(self.device), confirmed, release.label)
     gui_app.push_widget(dialog)
 
-  def start(self, operation):
+  def start(self, operation, *, expected_release_id=None):
+    self.refresh_release()
+    if expected_release_id is not None and (self._release is None or self._release.id != expected_release_id):
+      self._hold_requested = False
+      self._sync_screen_hold()
+      gui_app.push_widget(alert_dialog(tr('Firmware selection changed. Start the update again.')))
+      return
     if operation != 'program' or not self._shown or not self.offroad_ready() or not self.available() or not self.can_program():
       return
     if operation != 'preflight' and (self.device is None or self.device not in devices()):
@@ -650,13 +708,13 @@ class FpgaUpdateCard(Widget):
       # Refuse an external job too; the worker holds the same inode for its lifetime.
       with lease(STATE_DIR / 'job.lock'):
         pass
-      argv = [sys.executable, '-m', 'openpilot.selfdrive.car.landrover.fpga.worker', operation]
+      argv = [sys.executable, '-m', 'openpilot.selfdrive.car.landrover.fpga.worker', operation, '--release', self._release.id]
       if self.device is not None:
         argv += ['--port', self.device.port, '--device-token', self.device.token]
       self.job_started = time.monotonic()
       self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
       self._job_context = {'boot': self._boot_id, 'after': self.job_started, 'pid': getattr(self.child, 'pid', None),
-                           'token': self.device.token, 'identity': self.device.identity}
+                           'token': self.device.token, 'identity': self.device.identity, 'release_id': self._release.id}
       self.status = {'phase': 'preflight'}
       self.on_focus()
     except OSError as error:
@@ -665,6 +723,7 @@ class FpgaUpdateCard(Widget):
   def show_event(self):
     super().show_event()
     self._shown = True
+    self.refresh_release()
     gui_app.add_nav_stack_tick(self._sync_screen_hold)
     self._usb_checked = False
     self._connected_devices = ()
@@ -690,6 +749,7 @@ class FpgaUpdateCard(Widget):
   def set_touch_valid_callback(self, callback):
     super().set_touch_valid_callback(callback)
     self._start.set_touch_valid_callback(callback)
+    self._file.set_touch_valid_callback(callback)
 
   def _sync_screen_hold(self):
     live_child = self.child is not None and self.child.poll() is None
@@ -706,6 +766,7 @@ class FpgaUpdateCard(Widget):
     if time.monotonic() < self.refresh_at:
       return
     self.refresh_at = time.monotonic() + .5
+    self.refresh_release()
     status = read_status()
     if self.child is not None and status.get('updated_at', 0.) < self.job_started:
       if self.child.poll() is None:
@@ -737,12 +798,8 @@ class FpgaUpdateCard(Widget):
 
   def version_lines(self, width):
     font = gui_app.font(FontWeight.NORMAL)
-    line = self.firmware_summary()
-    if measure_text_cached(font, line, 44).x <= width:
-      return [line]
-    current, target = self.firmware_values()
-    return [line for value in (tr('Last received: {}').format(current), tr('File: {}').format(target))
-            for line in wrap_text(font, value, 44, max(1, int(width)))]
+    current, _ = self.firmware_values()
+    return wrap_text(font, tr('Last received: {}').format(current), 44, max(1, int(width)))
 
   def progress_color(self):
     phase = self.status.get('phase')
@@ -761,7 +818,8 @@ class FpgaUpdateCard(Widget):
     lines = self.version_lines(max(1, width))
     versions = rl.Rectangle(x, y + 88, width, 56 * len(lines))
     result = {'versions': versions, 'version_lines': lines}
-    bottom = versions.y + versions.height + 20
+    result['file'] = rl.Rectangle(x, versions.y + versions.height + 8, width, 68)
+    bottom = result['file'].y + result['file'].height + 20
     connection = tr('USB2 -> USB-C/A adapter -> Micro USB (5-pin) data cable -> FPGA board.')
     help_lines = list(wrap_text(font, connection, 44, max(1, int(width))))
     help_lines += wrap_text(font, tr('Use a data cable; keep power and USB connected.'), 44, max(1, int(width)))
@@ -817,6 +875,7 @@ class FpgaUpdateCard(Widget):
     versions = layout['versions']
     for i, line in enumerate(layout['version_lines']):
       gui_label(rl.Rectangle(versions.x, versions.y + i * 56, versions.width, 56), line, 44)
+    self._file.render(layout['file'])
     for i, line in enumerate(layout['connection_lines']):
       gui_label(rl.Rectangle(x, layout['connection'].y + i * 52, width, 52), line, 44)
     bar = layout['bar']

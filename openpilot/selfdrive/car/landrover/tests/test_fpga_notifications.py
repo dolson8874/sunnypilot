@@ -27,7 +27,8 @@ def confirmed():
                                            (FirmwareIdentity(2, 0, 0, 0), 'recommended'),
                                            (FirmwareIdentity(2, 0, 0, 1), 'recommended'),
                                            (FirmwareIdentity(2, 0, 0, 2), 'recommended'),
-                                           (FirmwareIdentity(2, 0, 0, 4), 'different'),
+                                           (FirmwareIdentity(2, 0, 0, 3), 'recommended'),
+                                           (FirmwareIdentity(2, 0, 0, 5), 'different'),
                                            (FirmwareIdentity(1, 1, 0, 999), 'different')])
 def test_release_policy_does_not_order_manual_build_ids(identity, state):
   assert classify(identity, TARGET) == state
@@ -119,14 +120,14 @@ def test_identity_decoder_reuses_bus_id_dlc_and_format_checks():
     assert decode_firmware(address, bus, raw, 1) is None
 
 
-def test_build3_identity_vector_matches_the_release_without_becoming_statistics():
-  data = bytes.fromhex('2F 02 00 00 03 00 00 00')
-  assert decode_firmware(0x1fa, 1, data, 1) == TARGET == FirmwareIdentity(2, 0, 0, 3)
+def test_build4_identity_vector_matches_the_release_without_becoming_statistics():
+  data = bytes.fromhex('2F 02 00 00 04 00 00 00')
+  assert decode_firmware(0x1fa, 1, data, 1) == TARGET == FirmwareIdentity(2, 0, 0, 4)
   assert decode_firmware(0x1fa, 0, data, 1) is None
   assert classify(TARGET, TARGET) == 'matching'
 
 
-def test_build2_identity_is_preserved_as_a_predecessor_not_reinterpreted_as_build3():
+def test_build2_identity_is_preserved_as_a_predecessor_not_reinterpreted_as_current_release():
   data = bytes.fromhex('2F 02 00 00 02 00 00 00')
   previous = decode_firmware(0x1fa, 1, data, 1)
   assert previous == FirmwareIdentity(2, 0, 0, 2) and previous != TARGET
@@ -155,7 +156,8 @@ def test_invalid_saved_context_cannot_restore_an_update_reminder(field, value):
 
 
 class FakeReceiver:
-  def __init__(self, bus, directory):
+  def __init__(self, bus, directory, *, release_id="build4"):
+    self.release_id = release_id
     self.bus, self.directory = bus, directory
     self.active = False
     self.ready = True
@@ -381,9 +383,9 @@ def test_invalid_manual_selection_cannot_enable_automatic_maintenance(selection)
 
 
 
-@pytest.mark.parametrize("old_build", [0, 1, 2])
-def test_build3_target_and_explicit_predecessors_remind_without_writes(old_build):
-  assert TARGET == FirmwareIdentity(2, 0, 0, 3)
+@pytest.mark.parametrize("old_build", [0, 1, 2, 3])
+def test_build4_target_and_explicit_predecessors_remind_without_writes(old_build):
+  assert TARGET == FirmwareIdentity(2, 0, 0, 4)
   p = UpdatePolicy(TARGET, 1, BOOT)
   p.transition(True, 10.)
   legacy = FirmwareIdentity(2, 0, 0, old_build)

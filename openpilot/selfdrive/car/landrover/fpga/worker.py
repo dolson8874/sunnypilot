@@ -12,7 +12,7 @@ import re
 from collections import deque
 from pathlib import Path
 
-from opendbc.car.landrover.firmware_bundle import ASSET_NAMES, BUNDLE_DIR, verify_bundle, bundle_manifest
+from opendbc.car.landrover.firmware_bundle import ASSET_NAMES, verify_bundle, bundle_manifest
 from opendbc.car.landrover.values import CAR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
@@ -20,16 +20,12 @@ from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, USB_LO
 from openpilot.selfdrive.car.landrover.fpga.programmer import BOARD_PROFILES, Programmer, device_descriptor, devices, usb_present, validate_profile
 from openpilot.selfdrive.car.landrover.fpga.vehicle import LiveGuard
 from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress, number
+from openpilot.selfdrive.car.landrover.fpga.releases import DEFAULT_RELEASE_ID, RELEASES, get_release, selected_release
 
 # User-approved hash-only integrity policy. Never trust only the adjacent manifest.
-# Values are from the shared 2.0.0/build3 delivery; hardware validation remains pending.
-TRUSTED_IMAGE_SHA256 = '6f9101d75a3f4114589ba00635d2236555443a3233709138882b49fa370ce49b'
-EXPECTED_RELEASE = {
-  'firmware_version': '2.0.0', 'build_id': 3, 'image_bytes': 1542508,
-  'source_commit': 'fe1d12378831a1622be7ae8d77bf904e0d5d10bd',
-  'fpga_part': 'xa7s50csga324-1Q', 'write_region': [0, 0x180000],
-  'board_model': 'flexrayGateway', 'board_revision': None,
-}
+# The default remains explicit; selecting build3 never trusts a neighboring manifest.
+TRUSTED_IMAGE_SHA256 = get_release().image_sha256
+EXPECTED_RELEASE = get_release().expected_manifest
 OPERATIONS = ('preflight', 'program', 'verify', 'reboot')
 
 
@@ -53,10 +49,14 @@ def defender_selected(params) -> bool:
   return platform == CAR.LANDROVER_DEFENDER_2023 or identified
 
 
-def load_release(directory=BUNDLE_DIR, trusted=None, profiles=None):
-  assets = verify_bundle(directory, TRUSTED_IMAGE_SHA256 if trusted is None else trusted)
+def load_release(directory=None, trusted=None, profiles=None, *, release_id=DEFAULT_RELEASE_ID):
+  release = get_release(release_id)
+  directory = release.directory if directory is None else directory
+  fingerprint = TRUSTED_IMAGE_SHA256 if release_id == DEFAULT_RELEASE_ID else release.image_sha256
+  assets = verify_bundle(directory, fingerprint if trusted is None else trusted)
   manifest = bundle_manifest(assets)
-  if any(manifest.get(key) != value for key, value in EXPECTED_RELEASE.items()):
+  expected = EXPECTED_RELEASE if release_id == DEFAULT_RELEASE_ID else release.expected_manifest
+  if any(manifest.get(key) != value for key, value in expected.items()):
     raise ValueError('FPGA manifest does not match the host-pinned release metadata')
   profile = (BOARD_PROFILES if profiles is None else profiles).get(manifest['programmer_profile'])
   if profile is None:
@@ -65,14 +65,20 @@ def load_release(directory=BUNDLE_DIR, trusted=None, profiles=None):
   return assets, manifest, profile
 
 
-def programming_configured():
-  return TRUSTED_IMAGE_SHA256 is not None and bool(BOARD_PROFILES) and all((BUNDLE_DIR / name).is_file() for name in ASSET_NAMES)
+def programming_configured(release_id=DEFAULT_RELEASE_ID):
+  release = get_release(release_id)
+  fingerprint = TRUSTED_IMAGE_SHA256 if release_id == DEFAULT_RELEASE_ID else release.image_sha256
+  return bool(fingerprint and BOARD_PROFILES) and all((release.directory / name).is_file() for name in ASSET_NAMES)
 
 
 def readiness(params) -> str:
   if not defender_selected(params):
     return 'Select Land Rover Defender before FPGA maintenance.'
-  if not all((BUNDLE_DIR / name).is_file() for name in ASSET_NAMES):
+  try:
+    release = selected_release(params)
+  except ValueError:
+    return 'Select a supported FPGA firmware file.'
+  if not all((release.directory / name).is_file() for name in ASSET_NAMES):
     return 'The matching direct-JTAG BIN and manifest are required.'
   if TRUSTED_IMAGE_SHA256 is None:
     return 'The expected FPGA image SHA-256 must be configured.'
@@ -99,9 +105,11 @@ def kernel_usb_evidence(started):
 
 class Job:
   def __init__(self, params, directory: Path = STATE_DIR, usb_lock: Path = USB_LOCK,
-               loader=load_release, inventory=devices, guard_factory=LiveGuard, programmer_factory=Programmer):
+               loader=None, inventory=devices, guard_factory=LiveGuard, programmer_factory=Programmer, *, release_id=DEFAULT_RELEASE_ID):
     self.params, self.directory, self.usb_lock = params, directory, usb_lock
-    self.loader, self.inventory, self.guard_factory, self.programmer_factory = loader, inventory, guard_factory, programmer_factory
+    self.release_id = get_release(release_id).id
+    self.loader = loader if loader is not None else lambda: load_release(release_id=self.release_id)
+    self.inventory, self.guard_factory, self.programmer_factory = inventory, guard_factory, programmer_factory
     self.cancelled = False
     self.started = time.monotonic()
     self.meta = {'files_verified': False, 'maintenance_verified': False}
@@ -162,7 +170,7 @@ class Job:
     self.operation = operation
     self.started = time.monotonic()
     self.overall = JobProgress(operation)
-    self.meta = {'files_verified': False, 'maintenance_verified': False, 'local_update_complete': False,
+    self.meta = {'files_verified': False, 'maintenance_verified': False, 'local_update_complete': False, 'release_id': self.release_id,
                  'write_result': 'not_requested' if operation != 'program' else 'pending',
                  'tool_verify_result': 'not_requested' if operation != 'program' else 'pending',
                  'readback_result': 'not_requested' if operation not in ('program', 'verify') else 'pending',
@@ -353,11 +361,12 @@ def main():
   parser.add_argument('operation', choices=OPERATIONS)
   parser.add_argument('--port')
   parser.add_argument('--device-token')
+  parser.add_argument('--release', choices=tuple(RELEASES), default=DEFAULT_RELEASE_ID)
   args = parser.parse_args()
   from openpilot.common.hardware import HARDWARE, PC
   if PC or HARDWARE.get_device_type() != 'tici':
     raise RuntimeError('FPGA programming is enabled only on the C3 TICI target')
-  job = Job(Params())
+  job = Job(Params(), release_id=args.release)
   def stop(signum, frame):
     job.cancelled = True
   signal.signal(signal.SIGINT, stop)

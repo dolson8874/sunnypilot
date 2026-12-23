@@ -12,7 +12,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, boot_id, read_status, write_json
 from openpilot.selfdrive.car.landrover.fpga.confirmation import PENDING_PHASES, confirm_pending
 from openpilot.selfdrive.car.landrover.fpga.update_policy import UpdatePolicy, FRESH_SECONDS, classify
-from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, TRUSTED_IMAGE_SHA256, load_release, defender_selected
+from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, load_release, defender_selected
+from openpilot.selfdrive.car.landrover.fpga.releases import DEFAULT_RELEASE_ID, get_release, selected_release
 from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity, decode_firmware
 from opendbc.car.landrover.values import CAR, CanBus
 
@@ -41,8 +42,9 @@ class NoticeView:
 
 
 class IdentityReceiver:
-  def __init__(self, bus, directory=STATE_DIR):
+  def __init__(self, bus, directory=STATE_DIR, *, release_id=DEFAULT_RELEASE_ID):
     self.bus, self.directory = bus, Path(directory)
+    self.release = get_release(release_id)
     self.active = False
     self.until = None
     self.stop_event = threading.Event()
@@ -101,12 +103,13 @@ class IdentityReceiver:
       from openpilot.cereal import messaging
       from openpilot.common.realtime import drop_realtime
       drop_realtime()
-      assets, _, _ = load_release()  # Hashing stays off the UI thread; no USB access.
+      # Hashing stays off the UI thread; the choice is frozen for this receiver.
+      assets, _, _ = load_release(release_id=self.release.id)
       self.manifest_hash = hashlib.sha256(assets[0]).hexdigest()
       try:
         with (self.directory / 'identity-observation.json').open('rb') as f:
           value = json.loads(f.read(16385))
-        if isinstance(value, dict) and value.get('release') == TRUSTED_IMAGE_SHA256:
+        if isinstance(value, dict) and value.get('release') == self.release.image_sha256:
           self.saved = value
       except (OSError, ValueError):
         pass
@@ -180,6 +183,7 @@ class FirmwareMonitor:
     self.check_until = None
     self.check_state = 'idle'
     self.check_started = 0.
+    self.release = get_release()
 
   def stop(self):
     if self.receiver is not None:
@@ -201,10 +205,13 @@ class FirmwareMonitor:
       # This Defender harness uses CAN1. Legacy optional logging statistics do
       # not enable, disable or redirect the short firmware identification check.
       bus = FIRMWARE_BUS if selected else -1
-      context = (selected, bus)
+      release = selected_release(self.params) if selected else get_release()
+      target = FirmwareIdentity(*release.identity)
+      context = (selected, bus, release.id)
       if context != self.context:
         self.stop()
-        self.context, self.policy = context, UpdatePolicy(TARGET, bus, self.boot)
+        self.release = release
+        self.context, self.policy = context, UpdatePolicy(target, bus, self.boot)
         self.restored, self.saved_revision = False, -1
         self.retry_at, self.retry_delay = 0., 1.
         self.check_until, self.check_state = None, 'idle'
@@ -219,10 +226,10 @@ class FirmwareMonitor:
         self.check_until, self.check_state = now + CHECK_SECONDS, 'checking'
         self.check_started = now
       if self.receiver is None and now >= self.retry_at and (not onroad or self.check_state == 'checking'):
-        self.receiver = self.receiver_factory(bus, self.directory)
+        self.receiver = self.receiver_factory(bus, self.directory, release_id=release.id)
       worker = self.receiver
       if worker is not None and worker.ready and not self.restored:
-        self.policy = UpdatePolicy(TARGET, bus, self.boot, worker.saved)
+        self.policy = UpdatePolicy(target, bus, self.boot, worker.saved)
         self.restored = True
       self.policy.transition(onroad, now)
       if onroad:
@@ -237,7 +244,7 @@ class FirmwareMonitor:
             self.check_state = 'complete'
             worker.active = False
             cloudlog.info(f'Defender FPGA drive-start check: bus={bus} firmware={identity.version} '
-                          + f'build={identity.build_id} result={classify(identity, TARGET)}')
+                          + f'build={identity.build_id} result={classify(identity, target)}')
             break
         if worker.ready and not error:
           completed = verified_completion(worker.receipt, worker.manifest_hash, bus, self.boot, now)
@@ -263,9 +270,9 @@ class FirmwareMonitor:
       age = now-record.stamp if record is not None and record.boot == self.boot and now >= record.stamp else None
       ready = worker is not None and worker.ready and not error
       checked = bool(ready and self.check_state == 'complete' and record is not None and record.stamp > self.policy.completed_at)
-      state = 'unavailable' if error else classify(record.identity, TARGET) if checked else self.policy.live_state(now) if ready else 'waiting'
+      state = 'unavailable' if error else classify(record.identity, target) if checked else self.policy.live_state(now) if ready else 'waiting'
       self.view = NoticeView(
-        enabled=True, state=state, bus=bus,
+        enabled=True, state=state, bus=bus, target=target,
         current=record.identity if record else None, pending=self.policy.pending.identity if self.policy.pending else None,
         age=age, historical=True,
         onroad=onroad, onroad_due=bool(checked and onroad and self.policy.pending is not None and not self.policy.onroad_shown),
@@ -282,7 +289,7 @@ class FirmwareMonitor:
 
   def _save(self):
     if self.receiver is not None and self.receiver.ready and not self.receiver.error and self.policy.revision != self.saved_revision:
-      self.receiver.save(self.policy.as_dict() | {'release': TRUSTED_IMAGE_SHA256})
+      self.receiver.save(self.policy.as_dict() | {'release': self.release.image_sha256})
       self.saved_revision = self.policy.revision
 
   def acknowledge(self, stage):

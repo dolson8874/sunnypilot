@@ -496,12 +496,12 @@ def test_load_release_rejects_metadata_changes_with_same_image(monkeypatch):
 
 
 
-def test_installed_build3_bundle_matches_host_pins_and_existing_jtag_profile():
+def test_installed_build4_bundle_matches_host_pins_and_existing_jtag_profile():
   assets, release, profile = w.load_release()
-  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 3
-  assert release['image_bytes'] == len(assets[1]) == 1542508
-  assert release['source_commit'] == 'fe1d12378831a1622be7ae8d77bf904e0d5d10bd'
-  assert release['image_sha256'] == w.TRUSTED_IMAGE_SHA256 == '6f9101d75a3f4114589ba00635d2236555443a3233709138882b49fa370ce49b'
+  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 4
+  assert release['image_bytes'] == len(assets[1]) == 1544652
+  assert release['source_commit'] == 'de665b3deb042319d9afe3f979a85525ba993881'
+  assert release['image_sha256'] == w.TRUSTED_IMAGE_SHA256 == '7100a6393fa743abf63416b824dcd3b431a0890a5ecec6c13117db071dd8395c'
   assert release['write_region'] == [0, profile.region_end] == [0, 0x180000]
   assert profile.flash_program_width == 1 and release['boot_interface'] == 'SPIx4'
 

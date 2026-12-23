@@ -98,7 +98,7 @@ def test_invalid_boolean_rejected(context, key):
   assert params.get(key) == before
 
 
-@pytest.mark.parametrize('key', ['BlendfulModelSupport','ModelRunnerTypeCache','DefenderLkasIndependent','RR2017Mads',
+@pytest.mark.parametrize('key', ['DefenderFpgaFirmwareRelease','BlendfulModelSupport','ModelRunnerTypeCache','DefenderLkasIndependent','RR2017Mads',
                                   'DoReboot','DoShutdown','DoUninstall','IsOffroad','CarParamsPersistent'])
 def test_rpc_cannot_forge_support_or_invoke_device_actions(context, key):
   params, _ = context
@@ -285,3 +285,10 @@ def test_retired_distance_menu_is_absent_and_remote_save_preserves_legacy_value(
   assert 'DefenderDistanceComparison' in sunnylinkd.BLOCKED_PARAMS
   sunnylinkd.saveParams({'DefenderDistanceComparison':encode(False)})
   assert params.get_bool('DefenderDistanceComparison')
+
+
+def test_rpc_cannot_change_even_a_valid_device_firmware_choice(context):
+  params, _ = context
+  params.put('DefenderFpgaFirmwareRelease', 'build4', block=True)
+  sunnylinkd.saveParams({'DefenderFpgaFirmwareRelease': encode('build3')})
+  assert params.get('DefenderFpgaFirmwareRelease') == 'build4'

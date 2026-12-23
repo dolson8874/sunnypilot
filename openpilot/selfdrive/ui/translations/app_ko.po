@@ -2424,3 +2424,18 @@ msgstr "실행 버전 확인 완료"
 
 msgid "Model distance and relative speed above radar values. Record the existing radar - 4.82 m comparison in JSON only."
 msgstr "위줄은 모델 거리와 상대속도, 아래줄은 레이더 거리와 상대속도입니다. 기존 레이더 - 4.82m 시험값은 JSON에만 기록합니다."
+
+msgid "Select firmware"
+msgstr "펌웨어 선택"
+
+msgid "Build 4 (update)"
+msgstr "build 4 (업데이트)"
+
+msgid "Build 3 (restore)"
+msgstr "build 3 (복원)"
+
+msgid "Firmware selection changed. Start the update again."
+msgstr "펌웨어 선택이 변경되었습니다. 업데이트를 다시 시작하세요."
+
+msgid "Select a supported FPGA firmware file."
+msgstr "지원되는 FPGA 펌웨어 파일을 선택하세요."

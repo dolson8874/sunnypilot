@@ -34,6 +34,8 @@ def panel(tmp_path, monkeypatch):
   popen = Mock(return_value=SimpleNamespace(poll=lambda: None))
   monkeypatch.setattr(fpga.subprocess, 'Popen', popen)
   view = fpga.FpgaUpdateCard(params)
+  # Geometry-only tests use a null font and must not call native text paint.
+  monkeypatch.setattr(view._file, 'render', Mock())
   view.show_event()
   view._attempted = True
   yield view, state, popen, params
@@ -80,12 +82,12 @@ def test_program_requires_confirmation_offroad_and_configuration(panel, monkeypa
   view.port = '1-2'
   view.device = programmer.Device('1-2', 'test', 1, 2)
   view.status = {'phase': 'ready'}
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('1-2', 'test', 1, 2)])
   push = Mock()
   monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
   captured = {}
-  def dialog(port, callback):
+  def dialog(port, callback, release_label=None):
     captured['callback'] = callback
     return SimpleNamespace(mode='vehicle')
   monkeypatch.setattr(fpga, 'MaintenanceConfirmDialog', dialog)
@@ -104,7 +106,7 @@ def test_program_requires_confirmation_offroad_and_configuration(panel, monkeypa
   finish_scan(view)
   captured['callback'](DialogResult.CONFIRM)
   argv = popen.call_args.args[0]
-  assert argv[-5:] == ['program', '--port', '1-2', '--device-token', view.device.token]
+  assert argv[3:] == ['program', '--release', 'build4', '--port', '1-2', '--device-token', view.device.token]
   assert popen.call_args.kwargs['stdout'] == fpga.subprocess.DEVNULL
   assert popen.call_args.kwargs['stderr'] == fpga.subprocess.DEVNULL
   assert '--spi' not in argv
@@ -123,7 +125,7 @@ def test_verify_boot_and_failure_have_distinct_visible_stages(panel, phase, labe
 
 
 def test_missing_profile_or_manifest_cannot_enable_writes(panel, monkeypatch):
-  assert worker.TRUSTED_IMAGE_SHA256 == '6f9101d75a3f4114589ba00635d2236555443a3233709138882b49fa370ce49b'
+  assert worker.TRUSTED_IMAGE_SHA256 == '7100a6393fa743abf63416b824dcd3b431a0890a5ecec6c13117db071dd8395c'
   assert 'flexrayGateway-xa7s50-mt25ql128-v1' in programmer.BOARD_PROFILES
   monkeypatch.setattr(worker, 'BOARD_PROFILES', {})
   assert not worker.programming_configured()
@@ -160,7 +162,7 @@ def test_diagnostic_bus_selector_is_removed_without_changing_saved_values(panel)
 def test_first_update_selects_one_board_and_requires_one_confirmation(panel, monkeypatch):
   view, _, popen, _ = panel
   d = programmer.Device('1-2', 'test', 1, 2)
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [d])
   push = Mock()
   monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
@@ -201,7 +203,7 @@ def test_update_refreshes_same_board_address_but_requires_confirmation(panel, mo
   old = programmer.Device('1-2', 'test', 1, 2)
   new = programmer.Device('1-2', 'test', 1, 3)
   view.device, view.port = old, old.port
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', list)
   view._update_state()
   assert view.device is None and view.last_device == old
@@ -221,7 +223,7 @@ def test_multiple_boards_and_replacement_board_require_selection(panel, monkeypa
   view.device, view.port = old, old.port
   replacement = programmer.Device('1-2', 'replacement', 1, 3)
   other = programmer.Device('1-3', 'other', 1, 4)
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [replacement, other])
   monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
   confirm = Mock()
@@ -238,7 +240,7 @@ def test_unplug_after_confirmation_never_launches_a_job(panel, monkeypatch):
   view, _, popen, _ = panel
   view.device = programmer.Device('1-2', 'test', 1, 2)
   view.port = view.device.port
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
   view.start('program')
   assert view.device is None and 'after confirmation' in view.usb_message
@@ -275,7 +277,7 @@ def test_slow_search_does_not_block_ui_and_leaving_discards_results(panel, monke
 @pytest.mark.parametrize('present,expected', [(False, 'not connected'), (True, 'identity cannot be read')])
 def test_update_search_failure_gives_specific_message_without_job(panel, monkeypatch, present, expected):
   view, _, popen, _ = panel
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'usb_present', lambda: present)
   monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
   view.confirm('program')
@@ -286,7 +288,7 @@ def test_update_search_failure_gives_specific_message_without_job(panel, monkeyp
 
 def test_onroad_transition_during_search_discards_confirmation(panel, monkeypatch):
   view, state, popen, _ = panel
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('1-2', 'test', 1, 2)])
   push = Mock()
   monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
@@ -382,7 +384,7 @@ def test_verified_reboot_failure_is_not_labeled_as_unverified_flash(panel):
 def test_matching_firmware_can_still_start_manual_reinstallation(panel, monkeypatch):
   view, _, popen, _ = panel
   view.status = {'phase': 'complete', 'image_verified': True}
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('3-1', 'synthetic', 3, 2)])
   view.confirm_selected = Mock()
   assert view.can_program()
@@ -394,7 +396,7 @@ def test_matching_firmware_can_still_start_manual_reinstallation(panel, monkeypa
 
 def test_single_confirmation_has_no_connection_selector_and_cancel_is_read_only(panel, monkeypatch):
   view, _, popen, params = panel
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('3-1', 'synthetic', 3, 2)])
   push = Mock()
   monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
@@ -416,7 +418,7 @@ def test_single_confirmation_has_no_connection_selector_and_cancel_is_read_only(
 
 def test_onroad_start_only_shows_guidance_and_does_not_scan_or_launch(panel, monkeypatch):
   view, state, popen, _ = panel
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   push = Mock()
   monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
   state.is_offroad = lambda: False
@@ -428,7 +430,7 @@ def test_onroad_start_only_shows_guidance_and_does_not_scan_or_launch(panel, mon
 
 def test_onroad_transition_after_confirmation_never_starts_worker(panel, monkeypatch):
   view, state, popen, _ = panel
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('3-1', 'synthetic', 3, 2)])
   push = Mock()
   monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
@@ -534,7 +536,7 @@ def test_hiding_and_reopening_keeps_worker_and_rejects_duplicate_update(panel, m
 
 def test_pending_confirmation_cannot_start_a_job_after_page_was_hidden(panel, monkeypatch):
   view, _, popen, _ = panel
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [programmer.Device('1-2', 'synthetic', 1, 2)])
   push = Mock()
   monkeypatch.setattr(fpga.gui_app, 'push_widget', push)
@@ -601,9 +603,9 @@ def test_confirmation_shows_description_and_lsusb_address_without_topology_or_se
   view, _, popen, _ = panel
   device = programmer.Device('3-1', 'synthetic-private', 3, 2, description='Xilinx Flexray Gateway Board')
   view.device, view.port = device, device.port
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   labels = []
-  monkeypatch.setattr(fpga, 'MaintenanceConfirmDialog', lambda label, callback: labels.append(label) or object())
+  monkeypatch.setattr(fpga, 'MaintenanceConfirmDialog', lambda label, callback, release_label=None: labels.append(label) or object())
   monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
   view.confirm_selected('program')
   assert labels == ['003:002 - Xilinx Flexray Gateway Board']
@@ -615,7 +617,7 @@ def test_same_description_on_two_boards_selects_by_address_then_preserves_worker
   view, _, popen, _ = panel
   first = programmer.Device('3-1', 'synthetic-first', 3, 2, description='Xilinx Flexray Gateway Board')
   second = programmer.Device('3-2', 'synthetic-second', 3, 3, description=first.description)
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   monkeypatch.setattr(fpga, 'devices', lambda: [first, second])
   monkeypatch.setattr(fpga.gui_app, 'push_widget', Mock())
   view.confirm_selected = Mock()
@@ -721,7 +723,7 @@ def current_job(panel, monkeypatch):
   view, state, popen, _ = panel
   device = programmer.Device('3-1', 'synthetic-current-board', 3, 2, description='Xilinx Flexray Gateway Board')
   monkeypatch.setattr(fpga, 'devices', lambda: [device])
-  monkeypatch.setattr(fpga, 'programming_configured', lambda: True)
+  monkeypatch.setattr(fpga, 'programming_configured', lambda *args: True)
   popen.return_value = SimpleNamespace(pid=4321, poll=lambda: 0)
   state.defender_fpga = SimpleNamespace(receiver=SimpleNamespace(manifest_hash='a' * 64),
                                       view=NoticeView(enabled=True, state='matching', bus=1, current=TARGET,

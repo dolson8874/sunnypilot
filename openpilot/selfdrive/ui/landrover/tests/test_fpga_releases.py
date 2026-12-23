@@ -1,0 +1,109 @@
+"""The device file chooser never launches USB work or trusts an old receipt."""
+
+from openpilot.selfdrive.car.landrover.fpga.releases import RELEASE_PARAM
+from openpilot.selfdrive.car.landrover.fpga import maintenance
+from openpilot.selfdrive.ui.landrover import fpga
+from openpilot.selfdrive.ui.landrover.tests.test_fpga import panel as _panel, current_job as _current_job
+from openpilot.system.ui.widgets import DialogResult
+
+panel, current_job = _panel, _current_job
+
+
+def choose(panel, monkeypatch, label):
+  view, _, _, _ = panel
+  dialogs = []
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
+  view.choose_firmware()
+  dialog = dialogs[-1]
+  dialog.selection = label
+  dialog._callback(DialogResult.CONFIRM)
+  return dialogs
+
+
+def test_build4_default_and_explicit_build3_selection_persist_without_launching(panel, monkeypatch):
+  view, _, popen, params = panel
+  assert view.firmware_values()[1] == '2.0.0 / build 4'
+  assert params.get(RELEASE_PARAM) in (None, 'build4')
+  choose(panel, monkeypatch, 'Build 3 (restore)')
+  assert params.get(RELEASE_PARAM) == 'build3' and view.firmware_values()[1] == '2.0.0 / build 3'
+  view.hide_event()
+  view.show_event()
+  assert view._release.id == 'build3'
+  assert not params.get_bool('OffroadMode')
+  popen.assert_not_called()
+  choose(panel, monkeypatch, 'Build 4 (update)')
+  assert params.get(RELEASE_PARAM) == 'build4' and view._release.id == 'build4'
+
+
+def test_onroad_or_active_update_cannot_open_file_selector(panel, monkeypatch):
+  view, state, popen, params = panel
+  dialogs = []
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
+  state.is_offroad = lambda: False
+  view.choose_firmware()
+  assert len(dialogs) == 1 and not isinstance(dialogs[-1], fpga.MultiOptionDialog)
+  state.is_offroad = lambda: True
+  dialogs.clear()
+  view.status = {'phase': 'programming'}
+  view.choose_firmware()
+  assert not dialogs and params.get(RELEASE_PARAM) != 'build3'
+  popen.assert_not_called()
+
+
+def test_file_cannot_change_while_an_external_job_holds_the_lock(panel, monkeypatch):
+  view, _, popen, params = panel
+  dialogs = []
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
+  view.choose_firmware()
+  dialog = dialogs[-1]
+  dialog.selection = 'Build 3 (restore)'
+  with maintenance.lease(fpga.STATE_DIR / 'job.lock'):
+    dialog._callback(DialogResult.CONFIRM)
+  assert params.get(RELEASE_PARAM) != 'build3'
+  popen.assert_not_called()
+
+
+def test_changed_choice_after_confirmation_requires_a_new_confirmation(current_job, panel, monkeypatch):
+  view, state, _ = current_job
+  popen = panel[2]
+  dialogs = []
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
+  prior_calls = popen.call_count
+  view.params.put(RELEASE_PARAM, 'build3', block=True)
+  view.start('program', expected_release_id='build4')
+  assert dialogs and view._release.id == 'build3'
+  assert popen.call_count == prior_calls
+
+
+def test_start_freezes_build3_in_worker_arguments(panel, monkeypatch):
+  view, _, popen, params = panel
+  from openpilot.selfdrive.car.landrover.fpga.programmer import Device
+
+  d = Device('1-2', 'synthetic', 1, 2)
+  monkeypatch.setattr(fpga, 'devices', lambda: [d])
+  params.put(RELEASE_PARAM, 'build3', block=True)
+  view.device = d
+  view.port = d.port
+  view.start('program', expected_release_id='build3')
+  argv = popen.call_args.args[0]
+  assert argv[argv.index('--release') + 1] == 'build3'
+  assert view._job_context['release_id'] == 'build3'
+  assert not params.get_bool('OffroadMode')
+
+
+def test_switching_file_clears_current_job_evidence_but_preserves_history(current_job):
+  view, _, _ = current_job
+  saved = dict(view.status)
+  assert view.current_receipt()
+  view.params.put(RELEASE_PARAM, 'build3', block=True)
+  view.refresh_release()
+  assert view._job_context is None and not view.current_receipt()
+  assert view.status == saved and view.firmware_values()[1] == '2.0.0 / build 3'
+
+
+def test_malformed_selection_disables_programming_until_user_selects_an_approved_file(panel):
+  view, _, popen, params = panel
+  params.put(RELEASE_PARAM, '../unapproved', block=True)
+  view.refresh_release()
+  assert view._release is None and not view.can_program()
+  popen.assert_not_called()
