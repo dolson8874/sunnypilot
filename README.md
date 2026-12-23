@@ -370,16 +370,20 @@ required. No release signature or public key is required. The host pins the
 expected image hash, version/build, source identifier, size, part and erase region
 from the shared release independently of the neighboring manifest. This verifies
 file integrity, not publisher authentication. The default firmware file is
-**2.0.0/build 4** (P6_ALIGN7_C1), source
-`de665b3deb042319d9afe3f979a85525ba993881`, BIN 1,544,652 bytes,
-SHA-256 `7100a6393fa743abf63416b824dcd3b431a0890a5ecec6c13117db071dd8395c`.
-The FPGA owner's source is local-only, not published; the shared build4 delivery
-contains the bytes and provenance. Build 4 preserves existing CAN/SPI formats,
-logging sources, C=0 behavior and HUD expiry while aligning the existing C=1
-class0 p6 cache/synthetic selection with p7. Device/ECU validation is separate.
+**2.0.0/build 5**, source `faf833239bc8382bdade462ec0ba7224f360a521`,
+BIN 1,456,984 bytes, SHA-256
+`93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d`.
+The FPGA owner's source is local-only, not published. The build5 delivery was
+verified locally against the shared handoff hashes before bundling. Build 5
+retains the existing steering/HUD/relay behavior and source4/5/6 CAN/SPI formats,
+using CRC-qualified receive banks to reduce payload storage. Logging startup
+and cross-source interleaving may differ; source-local contents/order remain.
+Its new longitudinal request path is observation-only and does not enable
+acceleration/braking control. Internal timing passed the FPGA owner's release
+checks; external I/O, device/ECU behavior and vehicle validation are separate.
 
 While **Offroad**, open **Settings → Vehicle → Land Rover → FPGA Update** and
-press the **File** selector. Choose **Build 4 (update)** or **Build 3 (restore)**,
+press the **File** selector. Choose **Build 5 (update)** or **Build 3 (restore)**,
 then **Start update** and confirm both the selected file and USB board. The saved
 choice survives reboots and is also the target of the onroad version check.
 Selecting a file does not start programming. File changes are blocked during an
@@ -391,10 +395,12 @@ Build 3 is preserved byte for byte in the bundle's `build3/` folder: source
 `fe1d12378831a1622be7ae8d77bf904e0d5d10bd`, BIN 1,542,508 bytes,
 SHA-256 `6f9101d75a3f4114589ba00635d2236555443a3233709138882b49fa370ce49b`.
 Restoring it is an explicit full reprogram, not automatic recovery or an A/B
-boot-slot switch. For either image the erase end is 0x180000 exclusive.
+boot-slot switch. The exclusive erase end is 0x170000 for build5 and 0x180000 for build3.
 Fresh 0x1FA/0x2F identity must match the selected build before runtime confirmation;
 USB connection, readback, or an older saved result alone does not confirm it.
-Known predecessor versions receive a build4 reminder when build4 is selected.
+Known predecessor versions, including build4, receive a build5 reminder when
+build5 is selected. A saved build4 file choice resolves to build5; an explicit
+build3 choice is preserved. Neither migration nor choosing a file starts a write.
 Manual build IDs are not ordered numerically and never trigger automatic writes.
 Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
 linked and ships with its sources/licenses; no Windows or target-side build is

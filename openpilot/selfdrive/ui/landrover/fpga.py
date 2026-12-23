@@ -171,7 +171,7 @@ class FpgaUpdateCard(Widget):
   def choose_firmware(self):
     if not self._shown or not self.available() or not self.offroad_ready():
       return
-    options = {tr('Build 4 (update)'): 'build4', tr('Build 3 (restore)'): 'build3'}
+    options = {tr('Build 5 (update)'): 'build5', tr('Build 3 (restore)'): 'build3'}
     def choose(result):
       if result != DialogResult.CONFIRM or dialog.selection not in options:
         return

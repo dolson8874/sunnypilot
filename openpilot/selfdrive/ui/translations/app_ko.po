@@ -2428,8 +2428,8 @@ msgstr "위줄은 모델 거리와 상대속도, 아래줄은 레이더 거리�
 msgid "Select firmware"
 msgstr "펌웨어 선택"
 
-msgid "Build 4 (update)"
-msgstr "build 4 (업데이트)"
+msgid "Build 5 (update)"
+msgstr "build 5 (업데이트)"
 
 msgid "Build 3 (restore)"
 msgstr "build 3 (복원)"

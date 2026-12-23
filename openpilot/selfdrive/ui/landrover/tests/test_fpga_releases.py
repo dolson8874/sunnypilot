@@ -20,10 +20,10 @@ def choose(panel, monkeypatch, label):
   return dialogs
 
 
-def test_build4_default_and_explicit_build3_selection_persist_without_launching(panel, monkeypatch):
+def test_build5_default_and_explicit_build3_selection_persist_without_launching(panel, monkeypatch):
   view, _, popen, params = panel
-  assert view.firmware_values()[1] == '2.0.0 / build 4'
-  assert params.get(RELEASE_PARAM) in (None, 'build4')
+  assert view.firmware_values()[1] == '2.0.0 / build 5'
+  assert params.get(RELEASE_PARAM) in (None, 'build5')
   choose(panel, monkeypatch, 'Build 3 (restore)')
   assert params.get(RELEASE_PARAM) == 'build3' and view.firmware_values()[1] == '2.0.0 / build 3'
   view.hide_event()
@@ -31,8 +31,21 @@ def test_build4_default_and_explicit_build3_selection_persist_without_launching(
   assert view._release.id == 'build3'
   assert not params.get_bool('OffroadMode')
   popen.assert_not_called()
-  choose(panel, monkeypatch, 'Build 4 (update)')
-  assert params.get(RELEASE_PARAM) == 'build4' and view._release.id == 'build4'
+  choose(panel, monkeypatch, 'Build 5 (update)')
+  assert params.get(RELEASE_PARAM) == 'build5' and view._release.id == 'build5'
+
+
+def test_saved_build4_uses_new_target_but_does_not_launch_programming(panel, monkeypatch):
+  view, _, popen, params = panel
+  params.put(RELEASE_PARAM, 'build4', block=True)
+  view.refresh_release()
+  assert view._release.id == 'build5' and view.firmware_values()[1] == '2.0.0 / build 5'
+  dialogs = []
+  monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
+  view.choose_firmware()
+  assert dialogs[-1].options == ['Build 5 (update)', 'Build 3 (restore)']
+  assert not params.get_bool('OffroadMode')
+  popen.assert_not_called()
 
 
 def test_onroad_or_active_update_cannot_open_file_selector(panel, monkeypatch):
@@ -70,7 +83,7 @@ def test_changed_choice_after_confirmation_requires_a_new_confirmation(current_j
   monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
   prior_calls = popen.call_count
   view.params.put(RELEASE_PARAM, 'build3', block=True)
-  view.start('program', expected_release_id='build4')
+  view.start('program', expected_release_id='build5')
   assert dialogs and view._release.id == 'build3'
   assert popen.call_count == prior_calls
 

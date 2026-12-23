@@ -8,7 +8,7 @@ import stat
 import subprocess
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from collections.abc import Callable
 
@@ -47,6 +47,12 @@ BOARD_PROFILES: dict[str, Profile] = {
     frequency=1_000_000, diagnostic_bus=1, flash_program_width=1, reuse_helper=True,
   ),
 }
+# Independently approved smaller erase region; retain the original exact profile
+# for build3. Do not infer an allowed range from an adjacent bundle manifest.
+BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-build5-v1'] = replace(
+  BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-v1'],
+  name='flexrayGateway-xa7s50-mt25ql128-build5-v1', region_end=0x170000,
+)
 
 
 @dataclass(frozen=True)

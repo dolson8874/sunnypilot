@@ -106,7 +106,7 @@ def test_program_requires_confirmation_offroad_and_configuration(panel, monkeypa
   finish_scan(view)
   captured['callback'](DialogResult.CONFIRM)
   argv = popen.call_args.args[0]
-  assert argv[3:] == ['program', '--release', 'build4', '--port', '1-2', '--device-token', view.device.token]
+  assert argv[3:] == ['program', '--release', 'build5', '--port', '1-2', '--device-token', view.device.token]
   assert popen.call_args.kwargs['stdout'] == fpga.subprocess.DEVNULL
   assert popen.call_args.kwargs['stderr'] == fpga.subprocess.DEVNULL
   assert '--spi' not in argv
@@ -125,7 +125,7 @@ def test_verify_boot_and_failure_have_distinct_visible_stages(panel, phase, labe
 
 
 def test_missing_profile_or_manifest_cannot_enable_writes(panel, monkeypatch):
-  assert worker.TRUSTED_IMAGE_SHA256 == '7100a6393fa743abf63416b824dcd3b431a0890a5ecec6c13117db071dd8395c'
+  assert worker.TRUSTED_IMAGE_SHA256 == '93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d'
   assert 'flexrayGateway-xa7s50-mt25ql128-v1' in programmer.BOARD_PROFILES
   monkeypatch.setattr(worker, 'BOARD_PROFILES', {})
   assert not worker.programming_configured()
