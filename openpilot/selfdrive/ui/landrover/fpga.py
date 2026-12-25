@@ -128,7 +128,8 @@ class FpgaUpdateCard(Widget):
     self.dialog = None
     self._release = None
     self.refresh_release()
-    self._file = self._child(Button(self.file_label, self.choose_firmware, font_size=44))
+    self._file = self._child(Button(self.file_label, self.choose_firmware, font_size=44,
+                                    font_weight=FontWeight.BOLD, button_style=ButtonStyle.ACTION))
     self._file.set_enabled(lambda: self.available() and ui_state.is_offroad())
     self._start = self._child(Button(self.action_text, lambda: self.confirm('program'),
                                      font_size=48, button_style=ButtonStyle.PRIMARY))
@@ -166,7 +167,7 @@ class FpgaUpdateCard(Widget):
     self._release = release
 
   def file_label(self):
-    return tr('File: {}').format(self._release.label) if self._release is not None else tr('Select firmware')
+    return tr('Select firmware: {}').format(self._release.label) if self._release is not None else tr('Select firmware')
 
   def choose_firmware(self):
     if not self._shown or not self.available() or not self.offroad_ready():
@@ -287,9 +288,28 @@ class FpgaUpdateCard(Widget):
     return bool(view is not None and getattr(view, 'enabled', False) and getattr(view, 'onroad', False)
                 and getattr(view, 'check_state', None) == 'expired')
 
+  def progress_state(self):
+    phase = self.status.get('phase', 'idle')
+    progress = read_progress(self.status)
+    if (phase in ('failed', 'recovery_required') or (progress is not None and progress['failed'])
+        or (self.status.get('recovery_required') and phase not in ACTIVE_PHASES)):
+      return 'failed'
+    # read_status checks the worker's boot and job lock before publishing an
+    # active phase. Its recovery latch protects normal work too; it is not a
+    # failed write. A dead/interrupted worker is returned as a terminal failure.
+    if phase in ACTIVE_PHASES:
+      return 'running'
+    if (phase == 'boot_mismatch' and self.current_receipt()) or self.received_firmware_state() == 'different':
+      return 'mismatch'
+    if phase == 'complete' and self.current_completion():
+      return 'complete'
+    if self.status.get('local_update_complete') is True and self.current_receipt():
+      return 'verified'
+    return 'unknown'
+
   def progress_text(self):
     phase = self.status.get('phase', 'idle')
-    if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
+    if self.progress_state() == 'failed':
       if (self.status.get('reboot_result') == 'passed' and self.status.get('readback_result') == 'passed'
           and self.status.get('local_update_complete') is False):
         return tr('Write verified; finalization failed')
@@ -366,7 +386,7 @@ class FpgaUpdateCard(Widget):
 
   def footer_text(self):
     phase = self.status.get('phase')
-    if phase in ('failed', 'recovery_required') or self.status.get('recovery_required'):
+    if self.progress_state() == 'failed':
       return self.failure_summary() or tr('Retry the update while offroad.')
     if phase in ACTIVE_PHASES:
       return ''  # Normal progress is a single line, without repeating fixed instructions.
@@ -802,15 +822,17 @@ class FpgaUpdateCard(Widget):
     return wrap_text(font, tr('Last received: {}').format(current), 44, max(1, int(width)))
 
   def progress_color(self):
-    phase = self.status.get('phase')
-    if (phase in ('failed', 'recovery_required') or self.status.get('recovery_required')
-        or (phase == 'boot_mismatch' and self.current_receipt()) or self.received_firmware_state() == 'different'):
+    state = self.progress_state()
+    if state in ('failed', 'mismatch'):
       return rl.Color(170, 45, 35, 255)
-    if phase == 'complete' and self.current_completion():
+    if state == 'complete':
       return rl.Color(25, 125, 65, 255)
-    if self.status.get('local_update_complete') is True and self.current_receipt():
+    if state == 'verified':
       return rl.Color(155, 100, 15, 255)  # Local verification is not onroad runtime confirmation.
     return rl.Color(25, 105, 180, 255)
+
+  def progress_background(self):
+    return rl.Color(70, 30, 30, 255) if self.progress_state() in ('failed', 'mismatch') else rl.Color(50, 55, 65, 255)
 
   def content_layout(self, rect):
     x, y, width = rect.x + 24, rect.y + 24, rect.width - 48
@@ -879,8 +901,7 @@ class FpgaUpdateCard(Widget):
     for i, line in enumerate(layout['connection_lines']):
       gui_label(rl.Rectangle(x, layout['connection'].y + i * 52, width, 52), line, 44)
     bar = layout['bar']
-    failed = self.status.get('phase') in ('failed', 'recovery_required', 'boot_mismatch') or self.status.get('recovery_required')
-    rl.draw_rectangle_rounded(bar, .12, 8, rl.Color(70, 30, 30, 255) if failed else rl.Color(50, 55, 65, 255))
+    rl.draw_rectangle_rounded(bar, .12, 8, self.progress_background())
     value = self.progress_value()
     if value is not None and value > 0:
       rl.draw_rectangle_rec(rl.Rectangle(bar.x + 3, bar.y + 3, (bar.width - 6) * value / 100, bar.height - 6),

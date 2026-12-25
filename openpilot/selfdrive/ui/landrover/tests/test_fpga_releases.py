@@ -23,9 +23,11 @@ def choose(panel, monkeypatch, label):
 def test_build5_default_and_explicit_build3_selection_persist_without_launching(panel, monkeypatch):
   view, _, popen, params = panel
   assert view.firmware_values()[1] == '2.0.0 / build 5'
+  assert view.file_label() == 'Select firmware: 2.0.0 / build 5'
   assert params.get(RELEASE_PARAM) in (None, 'build5')
   choose(panel, monkeypatch, 'Build 3 (restore)')
   assert params.get(RELEASE_PARAM) == 'build3' and view.firmware_values()[1] == '2.0.0 / build 3'
+  assert view.file_label() == 'Select firmware: 2.0.0 / build 3'
   view.hide_event()
   view.show_event()
   assert view._release.id == 'build3'
