@@ -292,3 +292,20 @@ def test_all_radar_slots_default_off_persists_and_does_not_change_surrounding_pr
   assert other._all_radar_slots_toggle.action_item.get_state()
   state.params.put('CarPlatformBundle', {'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
   assert not other._all_radar_slots_toggle.is_visible
+
+
+def test_vehicle_warning_test_is_defender_only_and_cannot_transmit_before_fpga_support(panel):
+  view, state = panel
+  if not FEATURES.flexray:
+    return
+  item = view._oem_warning_test
+  assert not item.action_item.enabled
+  before = stored(state.params)
+  for platform in (CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017, 'OTHER_CAR'):
+    state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+    assert item.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+  state.params.put('CarPlatformBundle', {'platform': CAR.LANDROVER_DEFENDER_2023}, block=True)
+  # The disabled action has no request/preview sender or persistent test state.
+  assert not item.action_item.enabled
+  after = stored(state.params)
+  assert {k: v for k, v in before.items() if k != 'CarPlatformBundle'} == {k: v for k, v in after.items() if k != 'CarPlatformBundle'}

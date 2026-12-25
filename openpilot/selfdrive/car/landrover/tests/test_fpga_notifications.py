@@ -29,7 +29,7 @@ def confirmed():
                                            (FirmwareIdentity(2, 0, 0, 2), 'recommended'),
                                            (FirmwareIdentity(2, 0, 0, 3), 'recommended'),
                                            (FirmwareIdentity(2, 0, 0, 4), 'recommended'),
-                                           (FirmwareIdentity(2, 0, 0, 6), 'different'),
+                                           (FirmwareIdentity(2, 0, 0, 7), 'different'),
                                            (FirmwareIdentity(1, 1, 0, 999), 'different')])
 def test_release_policy_does_not_order_manual_build_ids(identity, state):
   assert classify(identity, TARGET) == state
@@ -121,9 +121,9 @@ def test_identity_decoder_reuses_bus_id_dlc_and_format_checks():
     assert decode_firmware(address, bus, raw, 1) is None
 
 
-def test_build5_identity_vector_matches_the_release_without_becoming_statistics():
-  data = bytes.fromhex('2F 02 00 00 05 00 00 00')
-  assert decode_firmware(0x1fa, 1, data, 1) == TARGET == FirmwareIdentity(2, 0, 0, 5)
+def test_build6_identity_vector_matches_the_release_without_becoming_statistics():
+  data = bytes.fromhex('2F 02 00 00 06 00 00 00')
+  assert decode_firmware(0x1fa, 1, data, 1) == TARGET == FirmwareIdentity(2, 0, 0, 6)
   assert decode_firmware(0x1fa, 0, data, 1) is None
   assert classify(TARGET, TARGET) == 'matching'
 
@@ -386,7 +386,7 @@ def test_invalid_manual_selection_cannot_enable_automatic_maintenance(selection)
 
 @pytest.mark.parametrize("old_build", [0, 1, 2, 3])
 def test_build4_target_and_explicit_predecessors_remind_without_writes(old_build):
-  assert TARGET == FirmwareIdentity(2, 0, 0, 5)
+  assert TARGET == FirmwareIdentity(2, 0, 0, 6)
   p = UpdatePolicy(TARGET, 1, BOOT)
   p.transition(True, 10.)
   legacy = FirmwareIdentity(2, 0, 0, old_build)

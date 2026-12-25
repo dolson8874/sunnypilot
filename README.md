@@ -370,38 +370,36 @@ required. No release signature or public key is required. The host pins the
 expected image hash, version/build, source identifier, size, part and erase region
 from the shared release independently of the neighboring manifest. This verifies
 file integrity, not publisher authentication. The default firmware file is
-**2.0.0/build 5**, source `faf833239bc8382bdade462ec0ba7224f360a521`,
-BIN 1,456,984 bytes, SHA-256
-`93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d`.
-The FPGA owner's source is local-only, not published. The build5 delivery was
-verified locally against the shared handoff hashes before bundling. Build 5
-retains the existing steering/HUD/relay behavior and source4/5/6 CAN/SPI formats,
-using CRC-qualified receive banks to reduce payload storage. Logging startup
-and cross-source interleaving may differ; source-local contents/order remain.
-Its new longitudinal request path is observation-only and does not enable
-acceleration/braking control. Internal timing passed the FPGA owner's release
-checks; external I/O, device/ECU behavior and vehicle validation are separate.
+**2.0.0/build 6**, source `27b2d23e017c3d4d175a5578bd6331f9b8cf3dd0`,
+BIN 1,460,968 bytes, SHA-256
+`1f9c119464004828460cd3b141cb38f7d6ece7a4f27140709ae63287f688c370`.
+The FPGA owner's source is local-only. This build adds the bounded vehicle
+hands-on warning test and retains existing steering, ACC, logging and wire formats.
 
 While **Offroad**, open **Settings → Vehicle → Land Rover → FPGA Update** and
-press the **File** selector. Choose **Build 5 (update)** or **Build 3 (restore)**,
-then **Start update** and confirm both the selected file and USB board. The saved
-choice survives reboots and is also the target of the onroad version check.
-Selecting a file does not start programming. File changes are blocked during an
-update; the worker freezes the confirmed choice and independently checks its
-image/metadata/tool/helper before erase, write, verify, full readback and reboot.
-This maintenance choice is device-only, with no new sunnylink/web action.
+select **Build 6 (update)** or **Build 5 (restore)**, then **Start update**.
+The confirmed file/USB board is frozen for erase, write, verify, readback and reboot.
+Both choices use independently pinned hashes and an exclusive erase end of 0x170000.
+This is an explicit single-image rewrite, not an automatic rollback or boot-slot switch.
 
-Build 3 is preserved byte for byte in the bundle's `build3/` folder: source
-`fe1d12378831a1622be7ae8d77bf904e0d5d10bd`, BIN 1,542,508 bytes,
-SHA-256 `6f9101d75a3f4114589ba00635d2236555443a3233709138882b49fa370ce49b`.
-Restoring it is an explicit full reprogram, not automatic recovery or an A/B
-boot-slot switch. The exclusive erase end is 0x170000 for build5 and 0x180000 for build3.
-Fresh 0x1FA/0x2F identity must match the selected build before runtime confirmation;
-USB connection, readback, or an older saved result alone does not confirm it.
-Known predecessor versions, including build4, receive a build5 reminder when
-build5 is selected. A saved build4 file choice resolves to build5; an explicit
-build3 choice is preserved. Neither migration nor choosing a file starts a write.
-Manual build IDs are not ordered numerically and never trigger automatic writes.
+Build 5 is preserved byte for byte in `opendbc/car/landrover/fpga/build5/`:
+source `faf833239bc8382bdade462ec0ba7224f360a521`, BIN 1,456,984 bytes, SHA-256
+`93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d`.
+Old build4/build5 update choices resolve to build6. A retired build3 restore
+choice resolves to build5. New build5 restoration stores a distinct
+`build5-restore` choice so rebooting cannot reinterpret it as the old update default.
+File selection and migration never start programming. Fresh CAN1 identity is
+required for runtime confirmation; USB/readback or a saved result alone is insufficient.
+
+**Vehicle warning test** is device-only in the same Land Rover menu. It requires
+normal Onroad operation, fresh exact FPGA 2.0.0/build6 identity, P/standstill,
+steering and cruise disengaged, valid vehicle input and the existing Panda mode.
+The request uses the existing 25Hz CAN1 HUD publisher. Closing the menu, loss
+of eligibility, cancellation, or the non-refreshable 3-second limit ends the test.
+Only the last allocated request number persists; an executable request never resumes.
+Build5 restoration disables this test. A sent request or received warning bit does
+not prove cluster text or sound, and an original vehicle warning is never cleared.
+No sunnylink command, steering/ACC activation, or Panda mode switch is added.
 Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
 linked and ships with its sources/licenses; no Windows or target-side build is
 needed. Its initial A/JTAG clock is 1 MHz; B/SPI logging remains 7.5 MHz.
@@ -439,6 +437,23 @@ This branch records physical CAN through pandad and loggerd. The Defender uses C
 In **Settings → Vehicle**, **FlexRay recording** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.
 
 Enable recording to adjust **FlexRay receive status** and **Skip source 5 recording**. The receive indicator defaults to on and shows frames per second for sources 4 and 6. Skipping source 5 defaults to off and can be changed while offroad. It takes effect the next time capture starts. Physical CAN `0x1FA` is preserved in the ordinary CAN log for offline diagnosis; no continuous automatic diagnostic decoder runs alongside capture.
+
+When a fresh Defender frame requests the OEM steering warning, the C3 road
+view shows an amber **Keep your hands on the wheel** banner, labelled
+**Vehicle warning candidate**. The runtime `landrover_defender_2023.dbc`
+defines these raw FlexRay signals. Capture publishes only a small read-only
+snapshot in `flexrayStatus`; it does not add a required vehicle CAN message,
+change steering/MADS permissions, or infer physical hand contact or a steering
+fault. Missing, expired or invalid input cannot keep the banner active. No
+additional warning sound is generated because the OEM audible request remains
+unconfirmed.
+
+**Settings → Vehicle → Land Rover → Vehicle warning test** sends a bounded
+physical warning request only with fresh exact build6 identity and the parked,
+disengaged conditions above. Build5 restoration disables the action. It is not
+a UI preview and does not enable steering or cruise control. The existing HUD
+counter/cadence and CRC are retained, with only the agreed test fields populated.
+
 
 On C3, enable **Lead markers** in **Settings → Vehicle** to see a filled green triangle for the Comma model lead and a filled red triangle for the CAN1 radar lead candidate. A matched target has one green-and-red triangle. Distance (m) and longitudinal relative speed (m/s) appear in a fixed readout in the upper-left part of the road view. The radar candidate is selected from the predicted ego path and its own slot history. The camera lead is compared to that candidate for display. Enable **Surrounding radar markers** to show up to four other stable radar candidates as orange triangles, with distance and relative speed alongside each marker when space permits. This display works with stock ACC and is independent of the USB FlexRay recording switch.
 

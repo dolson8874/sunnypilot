@@ -106,7 +106,7 @@ def test_program_requires_confirmation_offroad_and_configuration(panel, monkeypa
   finish_scan(view)
   captured['callback'](DialogResult.CONFIRM)
   argv = popen.call_args.args[0]
-  assert argv[3:] == ['program', '--release', 'build5', '--port', '1-2', '--device-token', view.device.token]
+  assert argv[3:] == ['program', '--release', 'build6', '--port', '1-2', '--device-token', view.device.token]
   assert popen.call_args.kwargs['stdout'] == fpga.subprocess.DEVNULL
   assert popen.call_args.kwargs['stderr'] == fpga.subprocess.DEVNULL
   assert '--spi' not in argv
@@ -125,7 +125,7 @@ def test_verify_boot_and_failure_have_distinct_visible_stages(panel, phase, labe
 
 
 def test_missing_profile_or_manifest_cannot_enable_writes(panel, monkeypatch):
-  assert worker.TRUSTED_IMAGE_SHA256 == '93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d'
+  assert worker.TRUSTED_IMAGE_SHA256 == '1f9c119464004828460cd3b141cb38f7d6ece7a4f27140709ae63287f688c370'
   assert 'flexrayGateway-xa7s50-mt25ql128-v1' in programmer.BOARD_PROFILES
   monkeypatch.setattr(worker, 'BOARD_PROFILES', {})
   assert not worker.programming_configured()
@@ -179,8 +179,8 @@ def test_first_update_selects_one_board_and_requires_one_confirmation(panel, mon
 
 
 @pytest.mark.parametrize('phase,message', [
-  ('awaiting_onroad', 'does not verify'), ('boot_unconfirmed', 'does not verify'),
-  ('boot_mismatch', 'does not verify'), ('complete', 'does not verify'),
+  ('awaiting_onroad', 'separate'), ('boot_unconfirmed', 'separate'),
+  ('boot_mismatch', 'separate'), ('complete', 'separate'),
 ])
 def test_post_program_guidance_does_not_request_file_preflight_again(panel, phase, message):
   view, _, popen, _ = panel
@@ -487,7 +487,7 @@ def test_percent_from_a_previous_substage_is_not_reused_for_new_phases(panel, ph
   view.status['phase'] = phase
   assert view.progress_value() is None and '%' not in view.progress_text()
   if phase == 'awaiting_onroad':
-    assert view.progress_text() == 'Previous record; current board unconfirmed' and 'does not verify' in view.footer_text()
+    assert view.progress_text() == 'Previous update record; running firmware check pending' and 'separate' in view.footer_text()
     assert 'identity confirmed' not in view.footer_text()
 
 
@@ -681,8 +681,8 @@ def test_connection_is_unknown_before_a_fresh_check_and_after_reopening(panel):
 
 
 @pytest.mark.parametrize('phase,label', [
-  ('awaiting_onroad', 'Previous record; current board unconfirmed'), ('complete', 'Previous record; current board unconfirmed'),
-  ('boot_unconfirmed', 'Previous record; current board unconfirmed'), ('boot_mismatch', 'Previous record; current board unconfirmed'),
+  ('awaiting_onroad', 'Previous update record; running firmware check pending'), ('complete', 'Previous update record; running firmware check pending'),
+  ('boot_unconfirmed', 'Previous update record; running firmware check pending'), ('boot_mismatch', 'Previous update record; running firmware check pending'),
   ('failed', 'Update failed'), ('recovery_required', 'Update failed'),
 ])
 def test_completion_copy_distinguishes_finished_work_from_confirmed_running_firmware(panel, phase, label):
@@ -691,10 +691,10 @@ def test_completion_copy_distinguishes_finished_work_from_confirmed_running_firm
                  'substage': 'writing', 'percent': 100}
   assert view.progress_text() == label and view.progress_value() is None
   if phase == 'awaiting_onroad':
-    assert 'does not verify' in view.footer_text() and not view.status['boot_verified']
+    assert 'separate' in view.footer_text() and not view.status['boot_verified']
     assert 'matches' not in view.footer_text()
   elif phase == 'complete':
-    assert 'does not verify' in view.footer_text()
+    assert 'separate' in view.footer_text()
   elif phase in ('failed', 'recovery_required'):
     assert 'Update complete' not in view.progress_text() and 'Update successful' not in view.progress_text()
 
@@ -763,7 +763,7 @@ def test_mismatched_receipt_does_not_certify_the_connected_board(current_job, ch
   view.status[key] = value
   if change == 'current_manifest':
     state.defender_fpga.receiver.manifest_hash = 'b' * 64
-  assert not view.current_receipt() and view.progress_text() == 'Previous record; current board unconfirmed'
+  assert not view.current_receipt() and view.progress_text() == 'Previous update record; running firmware check pending'
 
 
 @pytest.mark.parametrize('change', ['disconnected', 'new_address', 'new_serial', 'multiple'])
@@ -774,9 +774,9 @@ def test_usb_continuity_loss_is_not_repaired_by_reconnecting_the_old_board(curre
                  'new_serial': [programmer.Device(device.port, 'another-board', device.bus, device.address)],
                  'multiple': [device, programmer.Device('3-2', 'second-board', 3, 4)]}[change]
   view.observe_usb(replacement)
-  assert view._job_context is None and view.progress_text() == 'Previous record; current board unconfirmed'
+  assert view._job_context is None and view.progress_text() == 'Previous update record; running firmware check pending'
   view.observe_usb([device])
-  assert not view.current_receipt() and view.progress_text() == 'Previous record; current board unconfirmed'
+  assert not view.current_receipt() and view.progress_text() == 'Previous update record; running firmware check pending'
 
 
 @pytest.mark.parametrize('phase', ['complete', 'awaiting_onroad', 'boot_unconfirmed'])
@@ -789,7 +789,7 @@ def test_saved_success_is_history_even_when_matching_usb_and_can_are_present(pan
                  'firmware_version': '2.0.0', 'build_id': 2, 'reported_at': 1797048000.}
   state.defender_fpga = SimpleNamespace(view=NoticeView(enabled=True, current=TARGET, state='matching', age=0.,
                                                       check_state='complete', bus=1, onroad=True))
-  assert view.progress_text() == 'Previous record; current board unconfirmed' and not view.current_completion()
+  assert view.progress_text() == 'Previous update record; running firmware check pending' and not view.current_completion()
   rows = dict(view.inline_info_rows())
   assert '2.0.0 / build 2' in rows['Last operation']
   assert rows['USB connection'].startswith('003:002 - ')
@@ -803,7 +803,7 @@ def test_hiding_discards_ui_verification_but_keeps_worker_and_saved_result(curre
   child = view.child
   view.hide_event(); view.show_event(); view.observe_usb([device])
   assert view.child is child and view.status == receipt
-  assert view._job_context is None and view.progress_text() == 'Previous record; current board unconfirmed'
+  assert view._job_context is None and view.progress_text() == 'Previous update record; running firmware check pending'
 
 
 def test_recovery_latch_overrides_a_complete_receipt(current_job):
@@ -853,7 +853,7 @@ def test_incomplete_usb_inventory_revokes_current_verification(current_job):
   view.observe_usb(found)
   assert view._job_context is None and not view.current_receipt()
   view.observe_usb([device])
-  assert view.progress_text() == 'Previous record; current board unconfirmed'
+  assert view.progress_text() == 'Previous update record; running firmware check pending'
 
 
 
@@ -890,7 +890,7 @@ def test_completed_job_cannot_fill_a_new_or_reconnected_boards_bar(current_job):
   view.status.update(progress=finished_progress(), local_update_complete=True)
   assert view.progress_value() == 100
   view.observe_usb([]); view.observe_usb([device])
-  assert view.progress_value() is None and view.progress_text() == 'Previous record; current board unconfirmed'
+  assert view.progress_value() is None and view.progress_text() == 'Previous update record; running firmware check pending'
 
 
 @pytest.mark.parametrize('readback,reboot,write,label', [

@@ -36,13 +36,19 @@ def firmware_details(view):
   if view is None or not view.enabled:
     return tr('Waiting for FPGA firmware identity.')
   current = version_text(view.current)
-  origin = (tr('Drive-start observation') if view.onroad and view.check_state == 'complete' else
+  menu = getattr(view, 'observation_mode', '') == 'menu'
+  origin = (tr('CAN1 observation in settings') if getattr(view, 'identity_source', '') == 'menu' else
+            tr('Drive-start observation') if view.onroad and view.check_state == 'complete' else
             tr('Last drive observation') if view.historical else tr('Received firmware'))
   age = tr('Previous session') if view.age is None else tr('{} s ago').format(int(view.age))
   check = {'complete': 'Drive-start check complete; CAN observation stopped.',
            'expired': 'Drive-start check timed out; retry on the next drive.',
            'checking': 'Checking firmware at drive start (up to 10 seconds).',
            'interrupted': 'Drive-start check was interrupted; retry on the next drive.'}.get(view.check_state)
+  if menu:
+    check = {'complete': 'Settings check complete; CAN observation stopped.',
+             'checking': 'Checking CAN1 firmware in settings (up to 10 seconds).',
+             'expired': 'No CAN1 identity received. Offroad power saving can stop CAN1 reception.'}.get(view.check_state)
   lines = [f'{origin}: {current} ({age})', tr('Bundled firmware: {}').format(version_text(view.target)),
            tr('CAN bus: {}').format(view.bus), tr(STATE_LABELS[view.state])]
   if check is not None:
@@ -66,7 +72,10 @@ class OnroadFpgaNotice:
   def render(self, rect, monitor, *, allowed=True, right_debug=False):
     view = monitor.view if monitor is not None else None
     post_update = view is not None and view.update_phase in ('boot_unconfirmed', 'boot_mismatch', 'complete')
-    if view is None or not view.enabled or not view.onroad or (view.state != 'recommended' and not post_update):
+    stored = bool(view is not None and view.pending is not None
+                  and view.state in ('waiting', 'stale'))
+    recommended = view is not None and (view.state == 'recommended' or stored)
+    if view is None or not view.enabled or not view.onroad or (not recommended and not post_update):
       self.key, self.until = None, 0.
       return
     now = self.clock()
@@ -78,7 +87,7 @@ class OnroadFpgaNotice:
         monitor.acknowledge('onroad')
     if not allowed or key != self.key:
       return
-    if view.state == 'recommended' and (now >= self.until or right_debug):
+    if recommended and (now >= self.until or right_debug):
       # The checked drive-start result remains pending without additional CAN
       # polling. Reserve the existing right debug column instead of hiding it.
       reserve = 252. if right_debug else 24.
@@ -89,7 +98,8 @@ class OnroadFpgaNotice:
       bounds = rl.Rectangle(rect.x + rect.width - reserve - width, y, width, 116.)
       rl.draw_rectangle_rounded(bounds, .1, 8, rl.Color(30, 40, 55, 230))
       gui_label(rl.Rectangle(bounds.x + 16, bounds.y + 10, bounds.width - 32, 52),
-                tr('FPGA update needed'), 42, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
+                tr('FPGA update reminder' if stored else 'FPGA update needed'), 42,
+                rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
       gui_label(rl.Rectangle(bounds.x + 16, bounds.y + 64, bounds.width - 32, 42),
                 tr('Vehicle > FPGA (Offroad)'), 34)
       return
@@ -99,11 +109,12 @@ class OnroadFpgaNotice:
     rl.draw_rectangle_rounded(bounds, .1, 8, rl.Color(30, 40, 55, 230))
     title = {'complete': 'Running firmware version confirmed',
              'boot_unconfirmed': 'FPGA firmware not received', 'boot_mismatch': 'Received firmware differs from the file'}.get(
-               view.update_phase, 'FPGA firmware update available.')
+               view.update_phase, 'Stored FPGA update reminder' if stored else 'FPGA firmware update available.')
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 12., bounds.width - 40., 54.),
               tr(title), 42, rl.Color(255, 210, 100, 255), font_weight=FontWeight.BOLD)
+    versions = f'{version_text(view.pending if stored else view.current)} -> {version_text(view.target)}'
     gui_label(rl.Rectangle(bounds.x + 20., bounds.y + 70., bounds.width - 40., 48.),
-              tr('Drive-start check') + ': ' + f'{version_text(view.current)} -> {version_text(view.target)}', 36)
+              versions if stored else tr('Drive-start check') + ': ' + versions, 36)
     hint = 'Check the board/CAN connection; retry confirmation on the next drive.' if view.update_phase == 'boot_unconfirmed' else UPDATE_GUIDANCE
     if view.update_phase == 'complete':
       hint = 'Reported firmware matches the bundled release.'

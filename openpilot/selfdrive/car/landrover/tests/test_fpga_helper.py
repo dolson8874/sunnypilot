@@ -72,8 +72,8 @@ def test_tool_metadata_keeps_helper_source_separate_from_application_release():
   assert metadata['files'][NAME] == {'bytes': 271931, 'sha256': DIGEST}
   _, release, profile = worker.load_release()
   assert profile.bridge.name == NAME and profile.bridge_bytes == 271931 and profile.frequency == 1000000
-  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 5
-  assert release['boot_interface'] == 'SPIx4' and release['image_bytes'] == 1456984
+  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 6
+  assert release['boot_interface'] == 'SPIx4' and release['image_bytes'] == 1460968
   with pytest.raises(ValueError, match='length'):
     programmer.validate_profile(replace(profile, bridge_bytes=271932), release)
 

@@ -127,7 +127,7 @@ def test_profile_hashes_scope_and_unapproved_width(tmp_path):
               replace(profile, flash_program_width=4), replace(profile, frequency=0)):
     with pytest.raises(ValueError):
       p.validate_profile(bad, manifest())
-  assert set(p.BOARD_PROFILES) == {'flexrayGateway-xa7s50-mt25ql128-v1', 'flexrayGateway-xa7s50-mt25ql128-build5-v1'}
+  assert set(p.BOARD_PROFILES) == {'flexrayGateway-xa7s50-mt25ql128-v1', 'flexrayGateway-xa7s50-mt25ql128-build5-v1', 'flexrayGateway-xa7s50-mt25ql128-build6-v1'}
   installed = p.BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-v1']
   assert installed.board == 'flexrayGateway' and installed.flash_program_width == 1
   assert installed.idcode == 0x362f093 and installed.jedec == 0x20ba18
@@ -496,12 +496,12 @@ def test_load_release_rejects_metadata_changes_with_same_image(monkeypatch):
 
 
 
-def test_installed_build5_bundle_matches_host_pins_and_existing_jtag_profile():
+def test_installed_build6_bundle_matches_host_pins_and_existing_jtag_profile():
   assets, release, profile = w.load_release()
-  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 5
-  assert release['image_bytes'] == len(assets[1]) == 1456984
-  assert release['source_commit'] == 'faf833239bc8382bdade462ec0ba7224f360a521'
-  assert release['image_sha256'] == w.TRUSTED_IMAGE_SHA256 == '93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d'
+  assert release['firmware_version'] == '2.0.0' and release['build_id'] == 6
+  assert release['image_bytes'] == len(assets[1]) == 1460968
+  assert release['source_commit'] == '27b2d23e017c3d4d175a5578bd6331f9b8cf3dd0'
+  assert release['image_sha256'] == w.TRUSTED_IMAGE_SHA256 == '1f9c119464004828460cd3b141cb38f7d6ece7a4f27140709ae63287f688c370'
   assert release['write_region'] == [0, profile.region_end] == [0, 0x170000]
   assert profile.flash_program_width == 1 and release['boot_interface'] == 'SPIx4'
 

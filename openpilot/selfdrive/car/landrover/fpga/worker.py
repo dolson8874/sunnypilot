@@ -23,7 +23,7 @@ from openpilot.selfdrive.car.landrover.fpga.progress import JobProgress, number
 from openpilot.selfdrive.car.landrover.fpga.releases import DEFAULT_RELEASE_ID, RELEASES, get_release, selected_release
 
 # User-approved hash-only integrity policy. Never trust only the adjacent manifest.
-# The default remains explicit; selecting build3 never trusts a neighboring manifest.
+# The default remains explicit; selecting the restore image never trusts a neighboring manifest.
 TRUSTED_IMAGE_SHA256 = get_release().image_sha256
 EXPECTED_RELEASE = get_release().expected_manifest
 OPERATIONS = ('preflight', 'program', 'verify', 'reboot')

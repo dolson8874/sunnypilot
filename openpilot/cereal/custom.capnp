@@ -557,6 +557,7 @@ struct FlexrayStatus @0x9ccdc8676701b412 {
   startupDroppedBytes @15 :UInt64;
   src4ReceivedFrames @16 :UInt64;
   src6ReceivedFrames @17 :UInt64;
+  oemSteeringWarning @18 :OemSteeringWarning;
 }
 
 struct CruiseAnalysis @0xc2243c65e0340384 {
@@ -591,4 +592,22 @@ struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
 struct CustomReserved19 @0xa4f1eb3323f5f582 {
+}
+
+# Optional, read-only OEM display candidates. Never a vehicle-control input.
+struct OemSteeringWarning @0xef006b938861043e {
+  version @0 :UInt16;
+  sourceEpoch @1 :UInt64;
+  observedMonoTime @2 :UInt64;  # Host receipt, not the ECU generation time.
+  valid @3 :Bool;
+  requested @4 :Bool;
+  c2ObservedMonoTime @5 :UInt64;
+  c2Valid @6 :Bool;
+  c2M94 @7 :Bool;
+  c2M95 @8 :Bool;
+  c2M97 @9 :Bool;
+  reason @10 :Text;
+  cycle @11 :UInt8;
+  c2Cycle @12 :UInt8;
+  source @13 :UInt8;
 }

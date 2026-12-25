@@ -48,10 +48,15 @@ BOARD_PROFILES: dict[str, Profile] = {
   ),
 }
 # Independently approved smaller erase region; retain the original exact profile
-# for build3. Do not infer an allowed range from an adjacent bundle manifest.
+# for historical receipts. Do not infer an allowed range from a neighboring manifest.
 BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-build5-v1'] = replace(
   BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-v1'],
   name='flexrayGateway-xa7s50-mt25ql128-build5-v1', region_end=0x170000,
+)
+
+BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-build6-v1'] = replace(
+  BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-build5-v1'],
+  name='flexrayGateway-xa7s50-mt25ql128-build6-v1',
 )
 
 

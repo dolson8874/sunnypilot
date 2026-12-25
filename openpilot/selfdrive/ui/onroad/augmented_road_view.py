@@ -6,6 +6,7 @@ from opendbc.car.landrover.values import CAR
 from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMarkers
 from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
 from openpilot.selfdrive.ui.landrover.fpga_notice import OnroadFpgaNotice
+from openpilot.selfdrive.ui.landrover.oem_warning import OemWarningRenderer
 from openpilot.selfdrive.ui.landrover.camera_metadata import CameraFrameMetadata
 from openpilot.selfdrive.ui.landrover.render_costs import road_costs, render_call, UI_RENDER_COST_REVISION, UI_COST_HIERARCHY
 from openpilot.selfdrive.ui.landrover.marker_projection import valid_ground_calibration
@@ -70,6 +71,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._camera_metadata_enabled = False
     self._gear_readout = DefenderGearReadout() if HARDWARE.get_device_type() == "tici" else None
     self._fpga_notice = OnroadFpgaNotice()
+    self._oem_warning = OemWarningRenderer() if HARDWARE.get_device_type() == "tici" else None
     self._hud_renderer = HudRenderer()
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self.alert_renderer = AlertRenderer()
@@ -146,6 +148,11 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     render_call(costs, 'fpga_notice', self._fpga_notice.render, self._content_rect, getattr(ui_state, 'defender_fpga', None),
                              allowed=(alert is None or (gui_app.sunnypilot_ui() and is_low_speed_notice(alert.alert_type, alert.size)))
                                      and not (self._lane_preference and self._lane_preference.is_open), right_debug=right_debug)
+
+    if self._oem_warning is not None:
+      self._oem_warning.render(self._content_rect,
+                               allowed=(alert is None or alert.size == 0)
+                                       and not (self._lane_preference and self._lane_preference.is_open))
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds

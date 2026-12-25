@@ -17,46 +17,46 @@ from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 job_setup = _job_setup
 
 
-@pytest.mark.parametrize('key', ['build5', 'build3'])
+@pytest.mark.parametrize('key', ['build6', 'build5'])
 def test_each_approved_image_has_independent_metadata_hash_and_release_specific_flash_bounds(key):
   release = get_release(key)
   assets, manifest, profile = worker.load_release(release_id=key)
   assert hashlib.sha256(assets[1]).hexdigest() == release.image_sha256
   assert len(assets[1]) == release.image_bytes == manifest['image_bytes']
   assert all(manifest[k] == v for k, v in release.expected_manifest.items())
-  assert manifest['write_region'] == [0, profile.region_end] == [0, 0x170000 if key == 'build5' else 0x180000]
+  assert manifest['write_region'] == [0, profile.region_end] == [0, 0x170000]
   assert profile.flash_program_width == 1 and manifest['boot_interface'] == 'SPIx4'
   assert (len(assets[1]) + 65535) // 65536 * 65536 == profile.region_end
 
 
-@pytest.mark.parametrize('key', ['../build3', 'BUILD3', 'build4', '', None, True, 3])
+@pytest.mark.parametrize('key', ['../build5', 'BUILD3', 'build4', '', None, True, 3])
 def test_unknown_release_never_reaches_a_device_or_becomes_an_arbitrary_path(key):
   with pytest.raises(ValueError, match='selection'):
     worker.Job(SimpleNamespace(), release_id=key)
 
 
-def test_saved_selection_is_explicit_and_missing_defaults_to_build5():
-  assert DEFAULT_RELEASE_ID == 'build5'
+def test_saved_selection_is_explicit_and_missing_defaults_to_build6():
+  assert DEFAULT_RELEASE_ID == 'build6'
   values = {}
   params = SimpleNamespace(get=values.get)
+  assert selected_release(params).build_id == 6
+  values[RELEASE_PARAM] = 'build5-restore'
   assert selected_release(params).build_id == 5
-  values[RELEASE_PARAM] = 'build3'
-  assert selected_release(params).build_id == 3
   values[RELEASE_PARAM] = 'corrupt'
   with pytest.raises(ValueError, match='selection'):
     selected_release(params)
 
 
-def test_retired_saved_build4_resolves_to_build5_without_rewriting_settings_or_accepting_old_jobs():
+def test_retired_saved_build4_resolves_to_build6_without_rewriting_settings_or_accepting_old_jobs():
   values = {RELEASE_PARAM: 'build4'}
   params = SimpleNamespace(get=values.get)
-  assert selected_release(params).id == 'build5'
+  assert selected_release(params).id == 'build6'
   assert values == {RELEASE_PARAM: 'build4'}
   with pytest.raises(ValueError, match='selection'):
     get_release('build4')
 
 
-@pytest.mark.parametrize('key,other', [('build5', 'build3'), ('build3', 'build5')])
+@pytest.mark.parametrize('key,other', [('build6', 'build5'), ('build5', 'build6')])
 def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_image(tmp_path, key, other):
   release = get_release(key)
   for name in ('manifest.json', 'defender.bin'):
@@ -69,7 +69,7 @@ def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_ima
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key,other', [('build5', 'build3'), ('build3', 'build5')])
+@pytest.mark.parametrize('key,other', [('build6', 'build5'), ('build5', 'build6')])
 def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, key, other):
   release = get_release(other)
   for name in ('manifest.json', 'defender.bin'):
@@ -78,7 +78,7 @@ def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, 
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build5', 'build3'])
+@pytest.mark.parametrize('key', ['build6', 'build5'])
 @pytest.mark.parametrize('damage', ['bit', 'truncated', 'metadata'])
 def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(tmp_path, key, damage):
   release = get_release(key)
@@ -96,7 +96,7 @@ def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(t
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build5', 'build3'])
+@pytest.mark.parametrize('key', ['build6', 'build5'])
 def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline(job_setup, key):
   factory, events, meta, assets, _ = job_setup
   job = factory()
@@ -136,7 +136,7 @@ def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline
   assert not maintenance.blocked(job.directory)
 
 
-@pytest.mark.parametrize('key,other', [('build5', 'build3'), ('build3', 'build5')])
+@pytest.mark.parametrize('key,other', [('build6', 'build5'), ('build5', 'build6')])
 def test_only_matching_fresh_identity_completes_each_release_receipt(tmp_path, key, other):
   release = get_release(key)
   assets, _, _ = worker.load_release(release_id=key)
@@ -168,39 +168,39 @@ def test_monitor_switches_target_discards_old_history_and_does_not_request_rollb
   monitor, values, clock, factory = setup_monitor(tmp_path, monkeypatch)
   monitor.update(False)
   original = monitor.receiver
-  assert monitor.view.target.build_id == 5
-  values[RELEASE_PARAM] = 'build3'
+  assert monitor.view.target.build_id == 6
+  values[RELEASE_PARAM] = 'build5-restore'
   clock[0] += 1.0
   monitor.update(False)
   assert original.stopped and monitor.receiver is not original
-  assert monitor.view.target.build_id == 3 and monitor.receiver.release_id == 'build3'
+  assert monitor.view.target.build_id == 5 and monitor.receiver.release_id == 'build5'
   clock[0] += 1.0
   monitor.update(True)
-  identity = FirmwareIdentity(*get_release('build3').identity)
+  identity = FirmwareIdentity(*get_release('build5').identity)
   monitor.receiver.events.extend(((identity, clock[0]), (identity, clock[0] + 0.5)))
   clock[0] += 0.5
   monitor.update(True, force=True)
   assert monitor.view.state == 'matching' and not monitor.view.onroad_due
-  assert monitor.receiver.saved_values[-1]['release'] == get_release('build3').image_sha256
+  assert monitor.receiver.saved_values[-1]['release'] == get_release('build5').image_sha256
   rollback_receiver = monitor.receiver
-  values[RELEASE_PARAM] = 'build5'
+  values[RELEASE_PARAM] = 'build6'
   clock[0] += 1.0
   monitor.update(False)
-  assert rollback_receiver.stopped and monitor.view.target.build_id == 5 and monitor.policy.record is None
+  assert rollback_receiver.stopped and monitor.view.target.build_id == 6 and monitor.policy.record is None
   monitor.stop()
 
 
-def test_build5_recommends_build3_upgrade_but_build3_does_not_automatically_restore_build5():
+def test_build6_recommends_build5_upgrade_but_build5_does_not_automatically_restore_build6():
   from openpilot.selfdrive.car.landrover.fpga.update_policy import classify
 
-  three = FirmwareIdentity(*get_release('build3').identity)
-  five = FirmwareIdentity(*get_release('build5').identity)
+  three = FirmwareIdentity(*get_release('build5').identity)
+  five = FirmwareIdentity(*get_release('build6').identity)
   assert classify(three, five) == 'recommended'
   assert classify(five, three) == 'different'
   assert classify(FirmwareIdentity(2, 0, 0, 999), five) == 'different'
 
 
-@pytest.mark.parametrize('key', ['build5', 'build3'])
+@pytest.mark.parametrize('key', ['build6', 'build5'])
 def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_subscription(tmp_path, monkeypatch, key):
   import time
   from openpilot.cereal import messaging
@@ -222,3 +222,12 @@ def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_su
     receiver.stop()
     receiver.thread.join(2.0)
     assert not receiver.thread.is_alive()
+
+
+@pytest.mark.parametrize('saved,target', [(None,'build6'),('build4','build6'),('build5','build6'),
+                                         ('build6','build6'),('build3','build5'),('build5-restore','build5')])
+def test_update_and_restore_selection_migration_is_read_only(saved,target):
+  values={} if saved is None else {RELEASE_PARAM:saved}
+  before=dict(values)
+  assert selected_release(SimpleNamespace(get=values.get)).id==target
+  assert values==before

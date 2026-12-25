@@ -14,7 +14,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller_tici import Scroller
-from openpilot.system.ui.sunnypilot.widgets.list_view import (ListItemSP, toggle_item_sp as toggle_item,
+from openpilot.system.ui.sunnypilot.widgets.list_view import (ListItemSP, ButtonActionSP, toggle_item_sp as toggle_item,
                                                            multiple_button_item_sp as multiple_button_item, button_item_sp as button_item)
 from openpilot.system.ui.sunnypilot.widgets.option_control import OptionControlSP
 from openpilot.system.ui.sunnypilot.lib.styles import style
@@ -53,6 +53,7 @@ class LandRoverLayout(Widget):
     self._params = Params()
     self._refresh_at = 0.
     self._external_focus = on_focus
+    self._warning_test_shown = False
     self._bindings = []
     self.items = []
 
@@ -134,6 +135,16 @@ class LandRoverLayout(Widget):
       for row in rows:
         row.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self.items.extend(rows)
+      from openpilot.selfdrive.ui.landrover.warning_test import WarningTestMenu
+      self._warning_test_menu = WarningTestMenu(self._params)
+      # Reuse the brand's always-described item so a disabled test explains why.
+      self._oem_warning_test = LanePreferenceItem(
+        title=lambda: tr("Vehicle warning test"), description=self._warning_test_menu.description,
+        action_item=ButtonActionSP(self._warning_test_menu.label, enabled=self._warning_test_menu.enabled),
+        callback=self._warning_test_menu.click,
+      )
+      self._oem_warning_test.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+      self.items.append(self._oem_warning_test)
     if FEATURES.recording:
       from openpilot.system.ui.sunnypilot.lib.screen_recorder import RecordingMode, RecordingState
       self._recording_modes = (RecordingMode.OFF, RecordingMode.ON)
@@ -177,6 +188,9 @@ class LandRoverLayout(Widget):
   def hide_event(self):
     super().hide_event()
     self._scroller.hide_event()
+    self._warning_test_shown = False
+    if FEATURES.flexray:
+      self._warning_test_menu.hide()
 
   def focus_fpga(self):
     if self._fpga_card is not None:
@@ -188,6 +202,9 @@ class LandRoverLayout(Widget):
   def show_event(self):
     super().show_event()
     self._scroller.show_event()
+    self._warning_test_shown = True
+    if FEATURES.flexray and not ui_state.is_offroad():
+      self._warning_test_menu.show()
     self._refresh_at = 0.
     self._update_state()
 
@@ -196,6 +213,13 @@ class LandRoverLayout(Widget):
     if now < self._refresh_at:
       return
     self._refresh_at = now + .5
+    if FEATURES.flexray:
+      if self._warning_test_shown and not ui_state.is_offroad():
+        if not self._warning_test_menu.visible:
+          self._warning_test_menu.show()
+        self._warning_test_menu.tick()
+      else:
+        self._warning_test_menu.hide()
     self.lane_preference_control.current_value = current_lane_preference()
     for key, item in self._bindings:
       value = self._params.get_bool(key)

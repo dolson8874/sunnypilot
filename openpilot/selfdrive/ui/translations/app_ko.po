@@ -2431,6 +2431,42 @@ msgstr "펌웨어 선택"
 msgid "Select firmware: {}"
 msgstr "펌웨어 선택: {}"
 
+msgid "Previous update record; running firmware check pending"
+msgstr "이전 업데이트 기록 · 실행 버전 확인 대기"
+
+msgid "USB connected; running firmware check pending"
+msgstr "USB 연결됨 · 실행 버전 확인 대기"
+
+msgid "Checking running firmware on CAN1"
+msgstr "CAN1 실행 버전 확인 중"
+
+msgid "USB connection and running firmware verification are separate."
+msgstr "USB 연결 상태와 실행 버전 확인은 별개입니다."
+
+msgid "Running firmware received on CAN1. USB connection and flash verification are separate."
+msgstr "CAN1에서 실행 버전을 수신했습니다. USB 연결과 기록 검증은 별개입니다."
+
+msgid "CAN1 observation in settings"
+msgstr "설정에서 확인한 CAN1 버전"
+
+msgid "Settings check complete; CAN observation stopped."
+msgstr "설정에서 버전 확인 완료 · CAN 확인 종료"
+
+msgid "Checking CAN1 firmware in settings (up to 10 seconds)."
+msgstr "설정에서 CAN1 버전을 확인하고 있습니다(최대 10초)."
+
+msgid "No CAN1 identity received. Offroad power saving can stop CAN1 reception."
+msgstr "CAN1 버전 미수신 · 오프로드 절전으로 CAN1 수신이 중지될 수 있습니다."
+
+msgid "Offroad power saving can stop CAN1. The running version is checked again at Onroad start."
+msgstr "오프로드 절전으로 CAN1 수신이 중지될 수 있습니다. 온로드 시작 시 버전을 다시 확인합니다."
+
+msgid "FPGA update reminder"
+msgstr "FPGA 업데이트 알림"
+
+msgid "Stored FPGA update reminder"
+msgstr "저장된 FPGA 업데이트 알림"
+
 msgid "Build 5 (update)"
 msgstr "build 5 (업데이트)"
 
@@ -2442,3 +2478,76 @@ msgstr "펌웨어 선택이 변경되었습니다. 업데이트를 다시 시작
 
 msgid "Select a supported FPGA firmware file."
 msgstr "지원되는 FPGA 펌웨어 파일을 선택하세요."
+
+msgid "Keep your hands on the wheel"
+msgstr "핸들을 잡으세요"
+
+msgid "Vehicle warning candidate"
+msgstr "차량 경고 후보"
+
+msgid "Vehicle warning test"
+msgstr "차량 안내 시험"
+
+msgid "Unavailable"
+msgstr "사용 불가"
+
+msgid "FPGA firmware test support is required. No vehicle test request is transmitted."
+msgstr "FPGA 펌웨어의 시험 지원이 필요합니다. 차량 시험 요청은 전송하지 않습니다."
+
+msgid "FPGA pending"
+msgstr "FPGA 대기"
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Build 6 (update)"
+msgstr "빌드 6 (업데이트)"
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Build 5 (restore)"
+msgstr "빌드 5 (복원)"
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Cancel test"
+msgstr "시험 취소"
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Start test"
+msgstr "시험 시작"
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Test request failed. Try again."
+msgstr "시험 요청 실패. 다시 시도하세요."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Warning test requested (maximum 3 seconds). Cluster text and sound require observation."
+msgstr "경고 시험 요청 중 (최대 3초). 계기판 문구와 소리는 직접 확인하세요."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Connect the vehicle and wait for the test status."
+msgstr "차량 연결 후 시험 상태를 기다리세요."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "FPGA 2.0.0/build6 must be received before testing."
+msgstr "시험 전 FPGA 2.0.0/빌드6 수신이 필요합니다."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Onroad only: park in P, stop the vehicle, and disengage steering and cruise control."
+msgstr "온로드에서 P단 정차 후 조향 및 크루즈를 해제하세요."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Request the vehicle hands-on warning for up to 3 seconds. No steering or cruise activation."
+msgstr "차량 핸들 경고를 최대 3초 요청합니다. 조향이나 크루즈를 켜지 않습니다."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Vehicle/Panda not ready. Dashcam/NO_OUTPUT cannot send tests."
+msgstr "차량/Panda 준비 중. 대시캠/NO_OUTPUT에서는 시험 송신이 불가합니다."

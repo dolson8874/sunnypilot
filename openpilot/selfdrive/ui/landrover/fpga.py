@@ -172,7 +172,7 @@ class FpgaUpdateCard(Widget):
   def choose_firmware(self):
     if not self._shown or not self.available() or not self.offroad_ready():
       return
-    options = {tr('Build 5 (update)'): 'build5', tr('Build 3 (restore)'): 'build3'}
+    options = {tr('Build 6 (update)'): 'build6', tr('Build 5 (restore)'): 'build5'}
     def choose(result):
       if result != DialogResult.CONFIRM or dialog.selection not in options:
         return
@@ -181,7 +181,7 @@ class FpgaUpdateCard(Widget):
       try:
         # Also refuse a writer outside this UI before changing the target.
         with lease(STATE_DIR / 'job.lock'):
-          self.params.put(RELEASE_PARAM, options[dialog.selection], block=True)
+          self.params.put(RELEASE_PARAM, 'build5-restore' if options[dialog.selection] == 'build5' else 'build6', block=True)
       except (OSError, BlockingIOError) as error:
         gui_app.push_widget(alert_dialog(str(error)))
         return
@@ -269,14 +269,20 @@ class FpgaUpdateCard(Widget):
     view = getattr(monitor, 'view', None)
     record = getattr(getattr(monitor, 'policy', None), 'record', None)
     boot = getattr(monitor, 'boot', None)
+    menu = bool(view is not None and getattr(view, 'observation_mode', '') == 'menu'
+                and getattr(view, 'menu_visible', False) and self._shown and self.is_visible
+                and getattr(monitor, 'menu_owner', None) is self
+                and getattr(record, 'source', None) == 'menu'
+                and ui_state.is_offroad() and selected(self.params) and not self.busy())
     if (view is None or record is None or not isinstance(boot, str) or not boot
-        or not getattr(view, 'enabled', False) or not getattr(view, 'onroad', False)
+        or not getattr(view, 'enabled', False) or not (getattr(view, 'onroad', False) or menu)
         or getattr(view, 'check_state', None) != 'complete' or getattr(view, 'bus', None) != CanBus.CAN2FLEXRAY
         or getattr(view, 'current', None) is None
         or getattr(record, 'identity', None) != getattr(view, 'current', None) or getattr(record, 'boot', None) != boot):
       return None
     age = getattr(view, 'age', None)
-    stamp, since = getattr(record, 'stamp', None), getattr(monitor, 'check_started', None)
+    stamp = getattr(record, 'stamp', None)
+    since = getattr(view, 'check_started', None) if menu else getattr(monitor, 'check_started', None)
     now = time.monotonic()
     if (not all(type(v) in (int, float) and math.isfinite(v) for v in (age, stamp, since))
         or not 0 <= age < FRESH_SECONDS or not since <= stamp <= now or now-stamp >= FRESH_SECONDS):
@@ -350,7 +356,7 @@ class FpgaUpdateCard(Widget):
     if self.runtime_timed_out():
       return tr('FPGA firmware not received')
     if phase != 'idle':
-      return tr('Previous record; current board unconfirmed')
+      return tr('Previous update record; running firmware check pending')
     if self.scan is not None:
       return tr('Searching for FPGA USB')
     if self._usb_checked:
@@ -358,6 +364,12 @@ class FpgaUpdateCard(Widget):
         return tr('Check USB connection')
       if not self._connected_devices:
         return tr('FPGA USB not connected')
+      check = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
+      if check is not None and getattr(check, 'observation_mode', '') == 'menu':
+        if check.check_state == 'checking':
+          return tr('Checking running firmware on CAN1')
+        if check.check_state == 'expired':
+          return tr('USB connected; running firmware check pending')
     return tr('Update ready')
 
   def progress_stage_text(self):
@@ -399,6 +411,8 @@ class FpgaUpdateCard(Widget):
         return tr('Check the received and file versions; retry the update while offroad.')
       if phase == 'boot_unconfirmed':
         return tr(CAN_GUIDANCE)
+      if self.received_firmware_state() == 'matching':
+        return tr('Running firmware received on CAN1. USB connection and flash verification are separate.')
       return tr(RUNTIME_GUIDANCE) if ui_state.is_offroad() else ''
     reception = self.received_firmware_state()
     if reception is not None:
@@ -406,11 +420,14 @@ class FpgaUpdateCard(Widget):
     if self.runtime_timed_out():
       return tr(CAN_GUIDANCE)
     if phase != 'idle':
-      return tr('This saved result does not verify the currently connected board.')
+      return tr('USB connection and running firmware verification are separate.')
     if self.scan is not None:
       return ''
     if self._usb_checked and not self._connected_devices:
       return tr('Connect the data cable shown above, then select Start update.')
+    check = getattr(getattr(ui_state, 'defender_fpga', None), 'view', None)
+    if check is not None and getattr(check, 'observation_mode', '') == 'menu' and check.check_state == 'expired':
+      return tr('Offroad power saving can stop CAN1. The running version is checked again at Onroad start.')
     return tr('Select Start update to begin.')
 
   def failure_summary(self):
@@ -545,12 +562,16 @@ class FpgaUpdateCard(Widget):
       self.on_focus()
 
   def observe_usb(self, present):
+    previous = self._connected_devices
     self._connected_devices = tuple(present)
     self._usb_inventory_reliable = not getattr(present, 'errors', ())
     self._usb_checked = True
     # Once continuity is lost, reconnecting the same address/serial is insufficient.
     if self._job_context and (not self._usb_inventory_reliable or len(present) != 1 or present[0].token != self._job_context['token']):
       self._job_context = None
+    monitor = getattr(ui_state, 'defender_fpga', None)
+    if previous != self._connected_devices and monitor is not None and hasattr(monitor, 'restart_menu_check'):
+      monitor.restart_menu_check(self)
 
   def available(self):
     return selected(self.params) and self.scan is None and not self.busy()
@@ -756,6 +777,9 @@ class FpgaUpdateCard(Widget):
   def hide_event(self):
     super().hide_event()
     self._shown = False
+    monitor = getattr(ui_state, 'defender_fpga', None)
+    if monitor is not None and hasattr(monitor, 'set_menu_visible'):
+      monitor.set_menu_visible(self, False)
     gui_app.remove_nav_stack_tick(self._sync_screen_hold)
     self._hold_requested = False
     self._screen_hold.update(False)
@@ -775,6 +799,11 @@ class FpgaUpdateCard(Widget):
     live_child = self.child is not None and self.child.poll() is None
     self._screen_hold.update(self._shown and self.is_visible and ui_state.is_offroad()
                              and (self._hold_requested or live_child))
+    monitor = getattr(ui_state, 'defender_fpga', None)
+    if monitor is not None and hasattr(monitor, 'set_menu_visible'):
+      on_screen = self._parent_rect is None or rl.check_collision_recs(self._rect, self._parent_rect)
+      monitor.set_menu_visible(self, self._shown and self.is_visible and ui_state.is_offroad()
+                               and on_screen and selected(self.params) and not self.busy())
 
   def _update_state(self):
     super()._update_state()

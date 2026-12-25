@@ -5,7 +5,7 @@ from pathlib import Path
 
 from opendbc.car.landrover.firmware_bundle import BUNDLE_DIR
 
-DEFAULT_RELEASE_ID = 'build5'
+DEFAULT_RELEASE_ID = 'build6'
 RELEASE_PARAM = 'DefenderFpgaFirmwareRelease'
 
 
@@ -45,12 +45,13 @@ class Release:
 
 
 RELEASES = {
-  'build5': Release(
-    'build5', 5, 1456984, '93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d', 'faf833239bc8382bdade462ec0ba7224f360a521', BUNDLE_DIR,
-    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build5-v1',
+  'build6': Release(
+    'build6', 6, 1460968, '1f9c119464004828460cd3b141cb38f7d6ece7a4f27140709ae63287f688c370', '27b2d23e017c3d4d175a5578bd6331f9b8cf3dd0', BUNDLE_DIR,
+    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build6-v1',
   ),
-  'build3': Release(
-    'build3', 3, 1542508, '6f9101d75a3f4114589ba00635d2236555443a3233709138882b49fa370ce49b', 'fe1d12378831a1622be7ae8d77bf904e0d5d10bd', BUNDLE_DIR / 'build3'
+  'build5': Release(
+    'build5', 5, 1456984, '93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d', 'faf833239bc8382bdade462ec0ba7224f360a521', BUNDLE_DIR / 'build5',
+    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build5-v1',
   ),
 }
 
@@ -63,6 +64,9 @@ def get_release(release_id=DEFAULT_RELEASE_ID):
 
 def selected_release(params):
   value = params.get(RELEASE_PARAM)
-  # Only the retired saved default is migrated. Explicit build3 and malformed
-  # choices retain their meaning. Reading this setting never installs firmware.
-  return get_release(DEFAULT_RELEASE_ID if value is None or value == 'build4' else value)
+  # Retired update choices resolve to build6. A distinct stored restore token
+  # separates new build5 restoration from the former build5 update default.
+  # The retired build3 restore choice resolves to build5. No write is started.
+  if value == 'build5-restore' or value == 'build3':
+    return get_release('build5')
+  return get_release(DEFAULT_RELEASE_ID if value is None or value in ('build4', 'build5') else value)

@@ -53,7 +53,7 @@ def test_matching_disabled_or_other_vehicle_never_show_a_notice(monkeypatch):
   notice = module.OnroadFpgaNotice(clock=lambda: 10.)
   m = monitor(True)
   for view in (NoticeView(), replace(m.view, state='matching', current=TARGET, pending=None),
-               replace(m.view, state='stale'), replace(m.view, onroad=False)):
+               replace(m.view, state='stale', pending=None), replace(m.view, onroad=False)):
     m.view = view
     notice.render(rl.Rectangle(0, 0, 2160, 1080), m)
   draw.assert_not_called()
@@ -86,7 +86,7 @@ def test_details_distinguish_current_historical_and_unknown_reception():
   view = monitor(False).view
   assert 'Last drive observation' in module.firmware_details(view)
   assert '1.1.0 / build 6' in module.firmware_details(view)
-  assert '2.0.0 / build 5' in module.firmware_details(view)
+  assert '2.0.0 / build 6' in module.firmware_details(view)
   assert 'Received firmware' in module.firmware_details(replace(view, onroad=True, historical=False))
   previous = replace(view, age=None, state='waiting')
   assert 'Previous session' in module.firmware_details(previous)

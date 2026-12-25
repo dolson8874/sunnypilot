@@ -109,6 +109,8 @@ def _run_capture(pm, socket_path: str, stop, binary: Path = CAPTURE_BINARY, capt
       pending.extend(data)
       frames = unpack_frames(pending)
       if frames:
+        if telemetry is not None:
+          telemetry.observe_frames(frames)
         state['last_valid_frame_monotonic'] = time.monotonic()
         if startup is not None:
           startup.submit(frames)

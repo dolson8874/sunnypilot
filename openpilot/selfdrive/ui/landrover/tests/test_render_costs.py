@@ -43,6 +43,7 @@ def test_actual_road_render_order_and_arguments_unchanged_when_costs_enabled(mon
   state=NS(started=True,defender_lead_markers=False,sm=sm,started_frame=1,developer_ui=road.DeveloperUiState.OFF,defender_fpga=None)
   monkeypatch.setattr(road,'ui_state',state)
   view=Probe();view._camera_metadata=NS(reset=lambda *a:None);view._lead_markers=None
+  view._oem_warning=None  # Optional overlay is disabled in this render-cost comparison.
   view._road_costs=costs.road_costs();view._camera_metadata_enabled=False
   view._switch_stream_if_needed=mark('switch');view._update_calibration=mark('calibration')
   view.model_renderer=NS(render=mark('model'));view._render_defender_leads=mark('markers')

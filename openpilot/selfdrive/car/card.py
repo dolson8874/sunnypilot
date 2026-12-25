@@ -184,6 +184,17 @@ class Car:
 
     self.v_cruise_helper = VCruiseHelper(self.CP, self.CP_SP)
 
+    self._defender_warning_test = None
+    if self.CP.carFingerprint == LANDROVER.LANDROVER_DEFENDER_2023 and not REPLAY:
+      try:
+        from openpilot.selfdrive.car.landrover.warning_test import WarningTestBridge
+        if callable(getattr(self.CI.CC, 'set_warning_test', None)):
+          self._defender_warning_test = WarningTestBridge(self.params)
+      except ModuleNotFoundError as error:
+        if error.name != 'opendbc.car.landrover.oem_warning_test':
+          raise
+        cloudlog.warning('Optional Defender warning test unavailable; synchronize opendbc')
+
     self.is_metric = self.params.get_bool("IsMetric")
     self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
 
@@ -195,6 +206,8 @@ class Car:
 
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
     can_list = can_capnp_to_list(can_strs)
+    if self._defender_warning_test is not None:
+      self._defender_warning_test.observe(can_list, time.monotonic_ns())
 
     # Update carState from CAN
     CS, CS_SP = self.CI.update(can_list)
@@ -279,6 +292,10 @@ class Car:
       # signal pandad to switch to car safety mode
       self.params.put_bool("ControlsReady", True)
 
+    warning_command = None
+    if self._defender_warning_test is not None:
+      warning_command = self._defender_warning_test.update(
+        self.CP, CS, self.sm, time.monotonic_ns(), controller_ready=self.sm.all_alive(['carControl']))
     if self.sm.all_alive(['carControl']):
       # send car controls over can
       now_nanos = self.can_log_mono_time if REPLAY else int(time.monotonic() * 1e9)
@@ -292,6 +309,8 @@ class Car:
         CC = CC.as_builder()
         CC.latActive = False
         CC = CC.as_reader()
+      if self._defender_warning_test is not None:
+        self.CI.CC.set_warning_test(warning_command, now_nanos)
       self.last_actuators_output, can_sends = self.CI.apply(CC, CC_SP, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
 
@@ -306,6 +325,8 @@ class Car:
                    self.sm.seen['onroadEvents'])
     if not self.CP.passive and initialized:
       self.controls_update(CS, self.sm['carControl'], self.sm['carControlSP'])
+    elif self._defender_warning_test is not None:
+      self._defender_warning_test.update(self.CP, CS, self.sm, time.monotonic_ns(), controller_ready=False)
 
     self.initialized_prev = initialized
     self.CS_prev = CS

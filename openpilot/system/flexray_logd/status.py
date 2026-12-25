@@ -1,6 +1,13 @@
 """Low-rate capture health; never infer valid frames from USB bytes or heartbeats."""
 import time
 
+try:
+  from opendbc.car.landrover.oem_warning import OemSteeringWarning
+except ModuleNotFoundError as error:
+  if error.name != 'opendbc.car.landrover.oem_warning':
+    raise
+  OemSteeringWarning = None
+
 from openpilot.cereal import messaging
 
 FRAME_FRESH_SECONDS = 2.0
@@ -28,8 +35,42 @@ class CaptureStatus:
     self.previous_counts = dict(self.arrival_counts)
     self.sample_at = self.clock()
     self.published_at = None
+    self.warning = None
+    self.warning_error = ''
+    self.warning_signature = None
+    if OemSteeringWarning is None:
+      self.warning_error = 'DBC_UNAVAILABLE'
+    else:
+      try:
+        self.warning = OemSteeringWarning()
+      except (KeyError, OSError, ValueError) as error:
+        self.warning_error = f'DBC_UNAVAILABLE: {type(error).__name__}'
+
+  def observe_frames(self, frames):
+    if self.warning is None:
+      return
+    stamp = int(self.clock() * 1e9)
+    try:
+      for frame in frames:
+        if frame.get('src') == 6 and frame.get('address') == self.warning.address:
+          self.warning.receive(frame['address'], frame['src'], frame['dat'], stamp)
+    except Exception:
+      # Optional display observation cannot stop capture or the raw publisher.
+      self.warning.reset()
+      self.warning_error = 'OBSERVER_ERROR'
+
+  def warning_snapshot(self, now):
+    result = self.warning.snapshot(int(now * 1e9)) if self.warning is not None else {
+      'version': 1, 'valid': False, 'requested': False, 'reason': self.warning_error}
+    if self.phase in ('starting', 'retrying', 'stopped') or self.warning_error:
+      result = dict(result, valid=False, c2Valid=False, reason=self.warning_error or self.phase.upper())
+    return result
 
   def starting(self, pid):
+    if self.warning is not None:
+      self.warning.reset(int(self.clock() * 1e9))
+    if self.warning_error == 'OBSERVER_ERROR':
+      self.warning_error = ''
     self.phase = 'starting'
     self.pid = pid
     self.last_read = self.last_frame = 0.0
@@ -94,11 +135,18 @@ class CaptureStatus:
             'src4Rate': self.rates[4] if state == 'receiving' else 0.0,
             'src6Rate': self.rates[6] if state == 'receiving' else 0.0,
             'lastError': self.last_error[:1024], 'usbDeliveredBytes': self.usb_bytes,
-            'src4ReceivedFrames': self.arrival_counts[4], 'src6ReceivedFrames': self.arrival_counts[6]} | self.logger
+            'src4ReceivedFrames': self.arrival_counts[4], 'src6ReceivedFrames': self.arrival_counts[6],
+            'oemSteeringWarning': self.warning_snapshot(now)} | self.logger
 
   def publish(self, force=False):
     now = self.clock()
-    if not force and self.published_at is not None and now - self.published_at < 1.0:
+    warning = self.warning_snapshot(now)
+    signature = tuple(warning.get(k) for k in ('valid', 'requested', 'c2Valid', 'c2M94', 'c2M95', 'c2M97', 'reason'))
+    changed = signature != self.warning_signature
+    # Keep ordinary health at 1 Hz. Active warning heartbeat and bounded state
+    # transitions use up to 10 Hz; raw packets are never duplicated in status.
+    interval = .1 if changed or (warning.get('valid') and warning.get('requested')) else 1.
+    if not force and self.published_at is not None and now - self.published_at < interval:
       return
     dt = now - self.sample_at
     if dt >= 1.0:
@@ -110,6 +158,7 @@ class CaptureStatus:
     message.flexrayStatus = self.snapshot(now)
     self.pm.send('flexrayStatus', message)
     self.published_at = now
+    self.warning_signature = signature
 
 
 def display_state(status, now, enabled=True, received_at=None):

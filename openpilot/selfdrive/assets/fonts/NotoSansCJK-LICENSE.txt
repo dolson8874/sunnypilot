@@ -1,3 +1,7 @@
+2026-12-25: Added 2 original Noto Sans CJK KR 2.004 glyphs for the bounded vehicle warning-test menu. Existing 501 outlines/metrics and font metadata, attribution and OFL text are preserved.
+
+2026-12-25: Added two original Noto Sans CJK KR 2.004 glyphs for the read-only OEM warning banner. All 499 existing codepoint outlines, horizontal/vertical metrics, name/attribution records and the OFL text were preserved.
+
 2026-12-21: Added four existing Noto Sans CJK KR 2.004 glyphs for the FPGA status and next-action guidance. The 495 existing codepoint outlines, horizontal/vertical metrics, and name/attribution records were preserved.
 
 2026-12-17: Added six existing Noto Sans CJK KR 2.004 glyphs for Blendful specification guidance. Existing glyph outlines, metrics and name/attribution records were preserved.

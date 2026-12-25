@@ -42,9 +42,9 @@ def test_history_is_not_a_current_job_or_a_request_to_drive(panel,phase):
   view, _, popen, params = panel
   view.status = {'phase':phase,'image_verified':True,'boot_verified':True}
   before = dict(view.status)
-  assert view.progress_text() == 'Previous record; current board unconfirmed'
+  assert view.progress_text() == 'Previous update record; running firmware check pending'
   assert view.progress_value() is None and not view.current_completion()
-  assert 'does not verify the currently connected board' in view.footer_text()
+  assert 'USB connection and running firmware verification are separate.' in view.footer_text()
   assert 'onroad' not in view.summary().lower()
   assert view.status == before and not params.get_bool('OffroadMode')
   popen.assert_not_called()
@@ -83,7 +83,7 @@ def test_cached_or_wrong_can_report_does_not_become_a_current_runtime_match(pane
     monitor.policy.record = replace(monitor.policy.record,identity=None)
   view.status = {'phase':'complete','image_verified':True}
   assert view.received_firmware_state() is None
-  assert view.progress_text() == 'Previous record; current board unconfirmed'
+  assert view.progress_text() == 'Previous update record; running firmware check pending'
   assert not view.current_completion()
   popen.assert_not_called()
 

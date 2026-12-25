@@ -1,4 +1,4 @@
-"""Bounded, read-only onroad CAN observation and deferred reminder storage."""
+"""Bounded drive-start/menu CAN observation and deferred reminder storage."""
 from collections import deque
 from dataclasses import dataclass, replace
 import hashlib
@@ -9,7 +9,7 @@ import threading
 import time
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, boot_id, read_status, write_json
+from openpilot.selfdrive.car.landrover.fpga.maintenance import ACTIVE_PHASES, STATE_DIR, boot_id, read_status, write_json
 from openpilot.selfdrive.car.landrover.fpga.confirmation import PENDING_PHASES, confirm_pending
 from openpilot.selfdrive.car.landrover.fpga.update_policy import UpdatePolicy, FRESH_SECONDS, classify
 from openpilot.selfdrive.car.landrover.fpga.worker import EXPECTED_RELEASE, load_release, defender_selected
@@ -39,6 +39,10 @@ class NoticeView:
   error: str = ''
   check_state: str = 'idle'
   update_phase: str = ''
+  observation_mode: str = 'onroad'
+  identity_source: str = 'onroad'
+  check_started: float = 0.
+  menu_visible: bool = False
 
 
 class IdentityReceiver:
@@ -138,7 +142,7 @@ class IdentityReceiver:
             if now-start >= .005:
               break
         elif sock is not None:
-          sock = None  # Reopen at the next drive; do not consume old offroad backlog.
+          sock = None  # Reopen for the next drive/menu check without an old backlog.
         now = time.monotonic()
         if now-last_io >= 1.:
           self._flush()
@@ -184,6 +188,25 @@ class FirmwareMonitor:
     self.check_state = 'idle'
     self.check_started = 0.
     self.release = get_release()
+    self.menu_owner = None
+    self.menu_request = 0
+    self.menu_handled = -1
+    self.menu_until = None
+    self.menu_started = 0.
+    self.menu_state = 'idle'
+
+  def set_menu_visible(self, owner, visible):
+    if visible and self.menu_owner is not owner:
+      self.menu_owner = owner
+      self.menu_request += 1
+    elif not visible and self.menu_owner is owner:
+      self.menu_owner = None
+      if self.receiver is not None and not self.view.onroad:
+        self.receiver.active = False
+
+  def restart_menu_check(self, owner):
+    if self.menu_owner is owner:
+      self.menu_request += 1
 
   def stop(self):
     if self.receiver is not None:
@@ -215,6 +238,7 @@ class FirmwareMonitor:
         self.restored, self.saved_revision = False, -1
         self.retry_at, self.retry_delay = 0., 1.
         self.check_until, self.check_state = None, 'idle'
+        self.menu_until, self.menu_state, self.menu_handled = None, 'idle', -1
       if not selected:
         self.view = NoticeView(onroad=onroad)
         return
@@ -235,9 +259,21 @@ class FirmwareMonitor:
       if onroad:
         self.policy.started_at = max(self.policy.started_at, self.check_started)
       error = worker.error if worker is not None else ''
+      menu = not onroad and self.menu_owner is not None
+      maintenance_active = worker is not None and worker.receipt.get('phase') in ACTIVE_PHASES
+      if not menu or maintenance_active:
+        self.policy.end_menu_check()
+        self.menu_until, self.menu_state = None, 'idle'
+        self.menu_handled = -1
+      elif self.menu_handled != self.menu_request:
+        self.menu_handled = self.menu_request
+        self.menu_started, self.menu_until, self.menu_state = now, now + CHECK_SECONDS, 'checking'
+        self.policy.begin_menu_check(now)
       if worker is not None:
-        worker.until = self.check_until
-        worker.active = onroad and not error and self.check_state == 'checking' and now < self.check_until
+        worker.until = self.check_until if onroad else self.menu_until
+        worker.active = not error and (
+          (onroad and self.check_state == 'checking' and now < self.check_until)
+          or (menu and self.menu_state == 'checking' and now < self.menu_until))
         for identity, stamp in worker.drain():
           if (onroad and self.check_state == 'checking' and stamp <= self.check_until
               and self.policy.accept(identity, stamp, now)):
@@ -246,6 +282,11 @@ class FirmwareMonitor:
             cloudlog.info(f'Defender FPGA drive-start check: bus={bus} firmware={identity.version} '
                           + f'build={identity.build_id} result={classify(identity, target)}')
             break
+          if (menu and self.menu_state == 'checking' and stamp <= self.menu_until
+              and self.policy.accept_menu(identity, stamp, now)):
+            self.menu_state = 'complete'
+            worker.active = False
+            break
         if worker.ready and not error:
           completed = verified_completion(worker.receipt, worker.manifest_hash, bus, self.boot, now)
           if completed is not None:
@@ -253,6 +294,10 @@ class FirmwareMonitor:
       if onroad and self.check_state == 'checking' and now >= self.check_until:
         self.check_state = 'expired'
         cloudlog.info('Defender FPGA drive-start check timed out; firmware not confirmed')
+      if menu and self.menu_state == 'checking' and now >= self.menu_until:
+        self.menu_state = 'expired'
+        if worker is not None:
+          worker.active = False
       update_phase = worker.receipt.get('phase', '') if worker is not None else ''
       if update_phase == 'complete' and worker.receipt.get('verified_identity_at', 0.) < self.check_started:
         update_phase = ''  # Do not repeat a previous drive's completion notice.
@@ -270,15 +315,21 @@ class FirmwareMonitor:
       age = now-record.stamp if record is not None and record.boot == self.boot and now >= record.stamp else None
       ready = worker is not None and worker.ready and not error
       checked = bool(ready and self.check_state == 'complete' and record is not None and record.stamp > self.policy.completed_at)
-      state = 'unavailable' if error else classify(record.identity, target) if checked else self.policy.live_state(now) if ready else 'waiting'
+      menu_checked = bool(ready and menu and self.menu_state == 'complete' and record is not None
+                          and record.source == 'menu' and record.stamp >= self.menu_started)
+      state = ('unavailable' if error else classify(record.identity, target) if checked or menu_checked
+               else self.policy.live_state(now) if ready else 'waiting')
       self.view = NoticeView(
         enabled=True, state=state, bus=bus, target=target,
         current=record.identity if record else None, pending=self.policy.pending.identity if self.policy.pending else None,
         age=age, historical=True,
-        onroad=onroad, onroad_due=bool(checked and onroad and self.policy.pending is not None and not self.policy.onroad_shown),
+        onroad=onroad, onroad_due=bool(ready and onroad and self.policy.pending is not None
+                                     and not self.policy.conflicting and not self.policy.onroad_shown),
         offroad_due=bool(ready and self.policy.offroad_due()), cycle=self.policy.cycle, error=error,
-        check_state=self.check_state,
+        check_state=self.menu_state if menu else self.check_state,
         update_phase=update_phase,
+        observation_mode='menu' if menu else 'onroad', identity_source=record.source if record else 'onroad',
+        check_started=self.menu_started if menu else self.check_started, menu_visible=menu,
       )
       self._save()
     except Exception:

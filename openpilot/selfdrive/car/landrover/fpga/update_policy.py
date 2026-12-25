@@ -13,6 +13,7 @@ UPGRADE_SOURCES_BY_TARGET = {
   (2, 0, 0, 3): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0), (2, 0, 0, 1), (2, 0, 0, 2))),
   (2, 0, 0, 4): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0), (2, 0, 0, 1), (2, 0, 0, 2), (2, 0, 0, 3))),
   (2, 0, 0, 5): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0), (2, 0, 0, 1), (2, 0, 0, 2), (2, 0, 0, 3), (2, 0, 0, 4))),
+  (2, 0, 0, 6): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), *((2, 0, 0, n) for n in range(6)))),
 }
 
 
@@ -41,9 +42,10 @@ class Observation:
   identity: FirmwareIdentity
   stamp: float
   boot: str
+  source: str = 'onroad'
 
   def as_dict(self):
-    return {'identity': list(identity_key(self.identity)), 'stamp': self.stamp, 'boot': self.boot}
+    return {'identity': list(identity_key(self.identity)), 'stamp': self.stamp, 'boot': self.boot, 'source': self.source}
 
 
 def restore_observation(value):
@@ -53,7 +55,8 @@ def restore_observation(value):
   stamp, boot = value.get('stamp'), value.get('boot')
   if identity is None or type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0 or not isinstance(boot, str):
     return None
-  return Observation(identity, stamp, boot)
+  source = value.get('source', 'onroad')
+  return Observation(identity, stamp, boot, source) if source in ('onroad', 'menu') else None
 
 
 class UpdatePolicy:
@@ -70,6 +73,7 @@ class UpdatePolicy:
     self.conflicting = False
     self.completed_at = -1.
     self.started_at = 0.
+    self.menu_since = None
     self.revision = 0
     if (isinstance(saved, dict) and saved.get('schema') == 1 and type(saved.get('bus')) is int
         and saved['bus'] == bus and parse_identity(saved.get('target')) == target):
@@ -86,6 +90,7 @@ class UpdatePolicy:
     if onroad == self.onroad:
       return
     self.onroad = onroad
+    self.menu_since = None
     if onroad:
       self.cycle += 1
       self.started_at = now
@@ -98,8 +103,28 @@ class UpdatePolicy:
     self.revision += 1
 
   def accept(self, identity, stamp, now):
-    if (not self.onroad or not math.isfinite(stamp) or not math.isfinite(now)
-        or not 0 <= now-stamp < FRESH_SECONDS or stamp < self.started_at or stamp <= max(self.candidate_stamp, self.completed_at)):
+    return self.onroad and self._accept(identity, stamp, now, self.started_at, 'onroad')
+
+  def begin_menu_check(self, since):
+    self.menu_since = since
+    self.candidate, self.candidate_count, self.candidate_stamp = None, 0, -1.
+    self.conflicting, self.conflict_until = False, 0.
+
+  def end_menu_check(self):
+    if self.menu_since is not None:
+      self.menu_since = None
+      self.candidate, self.candidate_count, self.candidate_stamp = None, 0, -1.
+      self.conflicting, self.conflict_until = False, 0.
+
+  def accept_menu(self, identity, stamp, now):
+    if self.onroad or self.menu_since is None:
+      return False
+    return self._accept(identity, stamp, now, self.menu_since, 'menu')
+
+  def _accept(self, identity, stamp, now, since, source):
+    if (not all(type(v) in (int, float) and math.isfinite(v) for v in (stamp, now, since))
+        or not 0 <= since <= stamp <= now or now-stamp >= FRESH_SECONDS
+        or stamp <= max(self.candidate_stamp, self.completed_at)):
       return False
     if identity != self.candidate:
       if self.candidate is not None and stamp-self.candidate_stamp < FRESH_SECONDS:
@@ -114,11 +139,17 @@ class UpdatePolicy:
     if self.candidate_count < 2 or now < self.conflict_until:
       return False
     previous = self.record.identity if self.record else None
-    self.record = Observation(identity, stamp, self.boot)
+    previous_source = self.record.source if self.record else None
+    previous_pending = self.pending
+    self.record = Observation(identity, stamp, self.boot, source)
     self.conflicting = False
-    self.pending = self.record if classify(identity, self.target) == 'recommended' else None
+    if classify(identity, self.target) != 'recommended':
+      self.pending = None
+    elif source == 'onroad':
+      self.pending = self.record
     if identity != previous:
       self.onroad_shown = self.offroad_dismissed = False
+    if identity != previous or source != previous_source or self.pending != previous_pending:
       self.revision += 1
     return True
 
