@@ -173,6 +173,7 @@ class FpgaUpdateCard(Widget):
     if not self._shown or not self.available() or not self.offroad_ready():
       return
     options = {tr('Build 6 (update)'): 'build6', tr('Build 5 (restore)'): 'build5',
+               tr('Build 9 (warning tests, FlexRay logging)'): 'build9-warning-cache-logging',
                tr('Build 7 (warning tests, no raw logging)'): 'build7-warning-test-nolog'}
     def choose(result):
       if result != DialogResult.CONFIRM or dialog.selection not in options:
@@ -195,6 +196,13 @@ class FpgaUpdateCard(Widget):
     dialog = MultiOptionDialog(tr('Select firmware'), list(options), '', callback=choose)
     dialog.selection = next((label for label, key in options.items() if self._release is not None and key == self._release.id), '')
     gui_app.push_widget(dialog)
+
+  def release_notice(self):
+    if self._release is not None and self._release.build_id == 9:
+      return tr('Build9 trial: reuses the prior C2 counter and state. ECU acceptance is unverified.')
+    if self._release is not None and self._release.build_id == 7:
+      return tr('Build7 adds 4 us to DADC forwarding. Vehicle timing is unverified; inline use is not recommended.')
+    return ''
 
   def firmware_summary(self):
     current, target = self.firmware_values()
@@ -730,7 +738,10 @@ class FpgaUpdateCard(Widget):
       else:
         self._hold_requested = False
         self._sync_screen_hold()
-    dialog = MaintenanceConfirmDialog(device_label(self.device), confirmed, release.label)
+    label = release.label
+    if self.release_notice():
+      label += '\n\n' + self.release_notice()
+    dialog = MaintenanceConfirmDialog(device_label(self.device), confirmed, label)
     gui_app.push_widget(dialog)
 
   def start(self, operation, *, expected_release_id=None):
@@ -876,6 +887,8 @@ class FpgaUpdateCard(Widget):
     connection = tr('USB2 -> USB-C/A adapter -> Micro USB (5-pin) data cable -> FPGA board.')
     help_lines = list(wrap_text(font, connection, 44, max(1, int(width))))
     help_lines += wrap_text(font, tr('Use a data cable; keep power and USB connected.'), 44, max(1, int(width)))
+    if self.release_notice():
+      help_lines += wrap_text(font, self.release_notice(), 44, max(1, int(width)))
     result['connection_lines'] = help_lines
     result['connection'] = rl.Rectangle(x, bottom, width, 52 * len(help_lines))
     bottom += result['connection'].height + 16

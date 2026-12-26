@@ -1073,8 +1073,8 @@ Selection alone sends nothing and never runs the list automatically. The
 selection remains in UI memory only and cannot change during a pending or
 active request. The old separate sound placeholder is consolidated into this list.
 
-Build6 supports only M70; the separate build7 warning-only trial supports all
-twelve choices after fresh, exact firmware identification. Both the request
+Build6 supports only M70; the separate build7 no-log and build9 cached-C2
+logging trials support all twelve choices after fresh, exact firmware identification. Both the request
 writer and card reader reject unsupported modes without translating them to
 M70. Build7 includes the corresponding wire operations and C2 same-frame
 checksum implementation. A selected menu entry or a bounded request is not
@@ -1087,6 +1087,8 @@ Build 7 (warning tests, no raw logging). The normal default remains build6;
 build5 restoration remains available. Build7 is a separate experimental image
 (2.0.0/build7, source 38edab76), with a 4us DADC look-ahead. Digital FPGA
 checks do not establish board I/O, network slot margin or cluster/chime behavior.
+The FPGA handoff now identifies its whole-direction 4us delay as unqualified
+for vehicle inline use; build7 is retained for historical/bench work.
 
 After fresh CAN1 identification, all twelve individually selected warning
 tests use the published DBC operations 0x11 through 0x1C. Build6 continues to
@@ -1101,7 +1103,7 @@ The collector suppresses native SPI capture/retries once card reports a fresh
 exact build7 identity. Existing recording settings are retained. Before the
 first identity observation a normal capture attempt may already have started;
 it is stopped when the trial is identified. Capture remains held after that
-identity becomes unavailable and resumes only on fresh known build5/build6
+identity becomes unavailable and resumes only on fresh known build5/build6/build9
 evidence or a new collection process. Old raw warning/BCM/RES observations
 are invalidated, while the existing vehicle CAN and CAN1 radar remain separate.
 No state is fabricated to replace absent raw packets or statistics.
@@ -1111,3 +1113,34 @@ selection, projection and readout. Raw radar observations and model leadOne
 remain unchanged. The distance basis has a new identifier/revision so old
 4.82m analyses remain distinguishable. This is the user-selected analysis
 offset, not a universal vehicle calibration.
+
+### Build9 cached-C2 logging trial image
+
+Vehicle -> Land Rover -> FPGA firmware -> Select firmware includes Build 9
+(warning tests, FlexRay logging). It is an explicit experimental choice;
+build6 remains the normal default and build5 remains the restore choice.
+Build9 identity is exactly 2.0.0/build9, source
+4dc8f1d2bb9f0415c3754309078968956b0c4aef. The bundled BIN is pinned to
+SHA-256 2b70db849f9be859cb2d1590690817dfa330308ec6f235f4a8cb45a799ff7a8c.
+Changing the file choice does not program a board or start a warning test.
+
+Build9 removes build7's whole-DADC 4us delay and restores source4/5/6 raw
+logging and CAN1 statistics. A fresh exact build9 identity can release a
+build7 capture pause without changing the user's recording settings.
+Unknown or stale identity cannot release that pause. Both twelve-mode
+trials require an explicit mode and matching fresh identity on each request;
+existing cancellation, request age, menu and transport checks remain.
+
+C2 rebuilds the ENTIRE prior qualified protected region, including its
+counter, state and unidentified bits, with the selected trial bits ORed in.
+Entry can repeat a counter and exit can skip values. ECU acceptance and
+physical vehicle/network timing remain unverified. Regenerating the internal
+CRC8 can hide errors in the replaced current region or later cache storage
+faults; outer CRC24 syndrome preservation is a separate property.
+
+Source5 records the current selected original input; source6 records actual
+output and can contain the prior C2 protected region. Do not label every
+source5/source6 byte mismatch as USB corruption or loss. Pairing still needs
+existing source/cycle/receive times and queue-drop evidence; no unique FPGA
+frame identifier or cache-age timestamp is added. Firmware identification
+is an observed manual release number, not source or bitstream attestation.

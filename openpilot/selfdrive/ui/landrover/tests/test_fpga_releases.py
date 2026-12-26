@@ -45,7 +45,7 @@ def test_saved_build4_uses_new_target_but_does_not_launch_programming(panel, mon
   dialogs = []
   monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
   view.choose_firmware()
-  assert dialogs[-1].options == ['Build 6 (update)', 'Build 5 (restore)', 'Build 7 (warning tests, no raw logging)']
+  assert dialogs[-1].options == ['Build 6 (update)', 'Build 5 (restore)', 'Build 9 (warning tests, FlexRay logging)', 'Build 7 (warning tests, no raw logging)']
   assert not params.get_bool('OffroadMode')
   popen.assert_not_called()
 
@@ -137,4 +137,20 @@ def test_malformed_selection_disables_programming_until_user_selects_an_approved
   params.put(RELEASE_PARAM, '../unapproved', block=True)
   view.refresh_release()
   assert view._release is None and not view.can_program()
+  popen.assert_not_called()
+
+
+def test_build9_is_explicit_choice_and_trial_notice_matches_selected_file(panel, monkeypatch):
+  view, _, popen, params = panel
+  choose(panel, monkeypatch, 'Build 9 (warning tests, FlexRay logging)')
+  assert params.get(RELEASE_PARAM) == 'build9-warning-cache-logging'
+  view.hide_event()
+  view.show_event()
+  assert view._release.identity == (2, 0, 0, 9)
+  assert 'prior C2 counter and state' in view.release_notice()
+  assert 'unverified' in view.release_notice()
+  choose(panel, monkeypatch, 'Build 7 (warning tests, no raw logging)')
+  assert 'inline use is not recommended' in view.release_notice()
+  choose(panel, monkeypatch, 'Build 6 (update)')
+  assert view.release_notice() == ''
   popen.assert_not_called()

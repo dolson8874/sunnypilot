@@ -44,10 +44,18 @@ class Release:
     }
     if self.id == 'build7-warning-test-nolog':
       expected.update(profile='warning_test_nolog', trial_only=True, raw_logging=False)
+    elif self.id == 'build9-warning-cache-logging':
+      expected.update(profile='warning_cache_logging', trial_only=True, raw_logging=True,
+                      raw_sources=[4, 5, 6], c2_replay_enabled=True)
     return expected
 
 
 RELEASES = {
+  'build9-warning-cache-logging': Release(
+    'build9-warning-cache-logging', 9, 1502020, '2b70db849f9be859cb2d1590690817dfa330308ec6f235f4a8cb45a799ff7a8c',
+    '4dc8f1d2bb9f0415c3754309078968956b0c4aef', BUNDLE_DIR / 'build9-warning-cache-logging',
+    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build9-trial-v1',
+  ),
   'build7-warning-test-nolog': Release(
     'build7-warning-test-nolog', 7, 588640, 'e6ffd92cac4582c8d2c265a66fa7181b55b7b08ecb1f6a80172c77420b0498d6',
     '38edab76b7451f41971069f35e90a86edc0124f8', BUNDLE_DIR / 'build7-warning-test-nolog',

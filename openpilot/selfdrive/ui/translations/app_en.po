@@ -1169,3 +1169,19 @@ msgstr[1] "{} minutes ago"
 msgid "✓ SUBSCRIBED"
 msgstr "✓ SUBSCRIBED"
 
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Build 9 (warning tests, FlexRay logging)"
+msgstr "Build 9 (warning tests, FlexRay logging)"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Build9 trial: reuses the prior C2 counter and state. ECU acceptance is unverified."
+msgstr "Build9 trial: reuses the prior C2 counter and state. ECU acceptance is unverified."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Build7 adds 4 us to DADC forwarding. Vehicle timing is unverified; inline use is not recommended."
+msgstr "Build7 adds 4 us to DADC forwarding. Vehicle timing is unverified; inline use is not recommended."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA 2.0.0/build6, build7 or build9 must be received before testing."
+msgstr "FPGA 2.0.0/build6, build7 or build9 must be received before testing."

@@ -5,7 +5,7 @@ from itertools import islice
 from opendbc.car.structs import car
 from opendbc.car.landrover.values import CAR, CanBus
 from opendbc.car.landrover.oem_warning_test import WarningTestCommand, WarningTestRequest, MAX_DURATION_NS
-from opendbc.car.landrover.warning_test_modes import Mode, BUILD6, BUILD7_TRIAL, firmware_key, mode_supported, supported_modes
+from opendbc.car.landrover.warning_test_modes import Mode, BUILD6, TRIAL_FIRMWARE, firmware_key, mode_supported, supported_modes
 from openpilot.system.flexray_logd.diagnostics import decode_firmware, FirmwareIdentity
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, lease
 from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningTestDiagnostics
@@ -156,7 +156,7 @@ class WarningTestBridge:
               self.request.cancel()
             elif (Mode(pending.get('mode', Mode.HANDS_DISPLAY)) not in modes or
                   ('firmwareIdentity' in pending and firmware_key(pending['firmwareIdentity']) != key) or
-                  (key == BUILD7_TRIAL and not {'mode', 'firmwareIdentity'} <= set(pending))):
+                  (key in TRIAL_FIRMWARE and not {'mode', 'firmwareIdentity'} <= set(pending))):
               self.request.cancel('MODE_UNSUPPORTED')
               reason = 'MODE_UNSUPPORTED'
             elif reason == 'READY':

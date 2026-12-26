@@ -1,4 +1,4 @@
-"""Build7 selection to existing controller/native safety, no live sender."""
+"""Build7/build9 selection to existing controller/native safety, no live sender."""
 from types import SimpleNamespace as NS
 import json
 import shutil
@@ -7,7 +7,7 @@ import pytest
 from opendbc.car import structs
 from opendbc.car.landrover.interface import CarInterface
 from opendbc.car.landrover.oem_warning_test import CANCEL
-from opendbc.car.landrover.warning_test_modes import Mode, BUILD6, BUILD7_TRIAL, supported_modes, operation_for_mode
+from opendbc.car.landrover.warning_test_modes import Mode, BUILD6, BUILD7_TRIAL, BUILD9_TRIAL, supported_modes, operation_for_mode
 from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.selfdrive.car.landrover.tests.test_warning_test import setup, step, NOW
 from openpilot.selfdrive.car.landrover.warning_test import enqueue, STATUS, REQUEST
@@ -16,23 +16,24 @@ from openpilot.selfdrive.car.landrover.fpga import worker
 from openpilot.selfdrive.car.landrover.fpga.releases import get_release, DEFAULT_RELEASE_ID, selected_release
 
 
-def setup7():
+def setup7(firmware=BUILD7_TRIAL):
   cp, cs, sm, params, b = setup()
   b.identity = None
   b.identity_stamp = 0
-  b.observe([(NOW, [(0x1fa, bytes.fromhex('2f02000007000000'), 1)])], NOW)
+  b.observe([(NOW, [(0x1fa, bytes((0x2f, *firmware[:3])) + firmware[3].to_bytes(4, 'little'), 1)])], NOW)
   step(cp, cs, sm, params, b, NOW)
   return cp, cs, sm, params, b
 
 
 @pytest.mark.parametrize('mode', list(Mode))
-def test_selected_mode_reaches_exact_dbc_hud_and_preserves_steering(tmp_path, mode):
-  cp, cs, sm, params, b = setup7()
+@pytest.mark.parametrize('firmware', [BUILD7_TRIAL, BUILD9_TRIAL])
+def test_selected_mode_reaches_exact_dbc_hud_and_preserves_steering(tmp_path, mode, firmware):
+  cp, cs, sm, params, b = setup7(firmware)
   menu = WarningTestMenu(params, clock=lambda: NOW + 1, directory=tmp_path)
   menu.show()
   assert menu.select(mode) and menu.enabled()
   menu.click()
-  assert params[REQUEST]['mode'] == mode.value and params[REQUEST]['firmwareIdentity'] == list(BUILD7_TRIAL)
+  assert params[REQUEST]['mode'] == mode.value and params[REQUEST]['firmwareIdentity'] == list(firmware)
   command = step(cp, cs, sm, params, b, NOW + 110_000_000)
   expected = 0x11 + list(Mode).index(mode)  # Independent published wire contract.
   assert command.operation == expected == operation_for_mode(mode)
@@ -62,20 +63,22 @@ def test_selected_mode_reaches_exact_dbc_hud_and_preserves_steering(tmp_path, mo
 
 
 @pytest.mark.parametrize('mode', list(Mode))
-def test_timeout_cancel_and_firmware_change_do_not_replay_modes(tmp_path, mode):
-  cp, cs, sm, params, b = setup7()
-  enqueue(params, 'start', NOW + 1, controller_start=NOW, directory=tmp_path, mode=mode, firmware=BUILD7_TRIAL)
+@pytest.mark.parametrize('firmware', [BUILD7_TRIAL, BUILD9_TRIAL])
+def test_timeout_cancel_and_firmware_change_do_not_replay_modes(tmp_path, mode, firmware):
+  cp, cs, sm, params, b = setup7(firmware)
+  enqueue(params, 'start', NOW + 1, controller_start=NOW, directory=tmp_path, mode=mode, firmware=firmware)
   assert step(cp, cs, sm, params, b, NOW + 110_000_000).operation == operation_for_mode(mode)
   b.observe([(NOW + 150_000_000, [(0x1fa, bytes.fromhex('2f02000006000000'), 1)])], NOW + 150_000_000)
   assert step(cp, cs, sm, params, b, NOW + 220_000_000).operation == CANCEL
-  b.observe([(NOW + 250_000_000, [(0x1fa, bytes.fromhex('2f02000007000000'), 1)])], NOW + 250_000_000)
+  b.observe([(NOW + 250_000_000, [(0x1fa, bytes((0x2f, *firmware[:3])) + firmware[3].to_bytes(4, 'little'), 1)])], NOW + 250_000_000)
   assert step(cp, cs, sm, params, b, NOW + 330_000_000).operation == CANCEL
   assert b.request.deadline is None
 
 
-def test_trial_requires_explicit_mode_and_observed_identity_not_old_ui_request():
+@pytest.mark.parametrize('firmware', [BUILD7_TRIAL, BUILD9_TRIAL])
+def test_trial_requires_explicit_mode_and_observed_identity_not_old_ui_request(firmware):
   for fields in ({}, {'mode': Mode.HANDS_DISPLAY.value}, {'mode': Mode.CLEAR_ONLY.value, 'firmwareIdentity': list(BUILD6)}):
-    cp, cs, sm, params, b = setup7()
+    cp, cs, sm, params, b = setup7(firmware)
     params[REQUEST] = dict(action='start', issuedNs=NOW + 1, request=1, controllerStartNs=NOW, **fields)
     assert step(cp, cs, sm, params, b, NOW + 110_000_000).operation == CANCEL
     assert b.request.deadline is None
@@ -108,11 +111,12 @@ def test_trial_profile_metadata_is_pinned_independently_of_image_hash(tmp_path, 
 
 
 @pytest.mark.parametrize('mode', list(Mode))
-def test_trial_expiry_cancels_once_without_restarting_same_request(tmp_path, mode):
-  cp, cs, sm, params, b = setup7()
-  enqueue(params, 'start', NOW + 1, controller_start=NOW, directory=tmp_path, mode=mode, firmware=BUILD7_TRIAL)
+@pytest.mark.parametrize('firmware', [BUILD7_TRIAL, BUILD9_TRIAL])
+def test_trial_expiry_cancels_once_without_restarting_same_request(tmp_path, mode, firmware):
+  cp, cs, sm, params, b = setup7(firmware)
+  enqueue(params, 'start', NOW + 1, controller_start=NOW, directory=tmp_path, mode=mode, firmware=firmware)
   assert step(cp, cs, sm, params, b, NOW + 110_000_000).operation == operation_for_mode(mode)
   end = b.request.deadline
-  b.observe([(end, [(0x1fa, bytes.fromhex('2f02000007000000'), 1)])], end)
+  b.observe([(end, [(0x1fa, bytes((0x2f, *firmware[:3])) + firmware[3].to_bytes(4, 'little'), 1)])], end)
   assert step(cp, cs, sm, params, b, end).operation == CANCEL
   assert step(cp, cs, sm, params, b, end + 110_000_000).operation == CANCEL

@@ -4,7 +4,7 @@ No CAN publisher/subscriber, USB access or stored setting writes. A latched
 pause prevents stale or missing identity from re-enabling clocks on a known
 no-log image. It is not fresh firmware evidence or permission to run tests.
 """
-from opendbc.car.landrover.warning_test_modes import BUILD6, BUILD7_TRIAL, firmware_key
+from opendbc.car.landrover.warning_test_modes import BUILD7_TRIAL, firmware_key, raw_logging_supported
 from openpilot.selfdrive.car.landrover.warning_test import STATUS, IDENTITY_NS
 
 
@@ -39,10 +39,9 @@ class CaptureProfile:
       return
     self.identity, self.observed, self.epoch = key, observed, epoch
     self.live_until = min(observed + IDENTITY_NS, updated + 1_500_000_000)
-    if key == BUILD7_TRIAL:
-      self.paused = True
-    elif key in (BUILD6, (2, 0, 0, 5)):
-      self.paused = False
+    raw_logging = raw_logging_supported(key)
+    if raw_logging is not None:
+      self.paused = not raw_logging
 
   def reason(self, now_ns):
     return ('NO_RAW_WARNING_TRIAL' if self.identity == BUILD7_TRIAL and now_ns < self.live_until

@@ -2751,3 +2751,19 @@ msgstr "Build 7 (경고 시험, FlexRay 기록 없음)"
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "Capture suspended"
 msgstr "수집 일시 중지"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Build 9 (warning tests, FlexRay logging)"
+msgstr "Build 9 (경고 시험, FlexRay 기록)"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Build9 trial: reuses the prior C2 counter and state. ECU acceptance is unverified."
+msgstr "Build9 시험판: 직전 C2 카운터와 상태를 사용합니다. ECU 수용 여부는 미검증입니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Build7 adds 4 us to DADC forwarding. Vehicle timing is unverified; inline use is not recommended."
+msgstr "Build7은 DADC 전달에 4 us 지연을 추가합니다. 차량 통신 시간은 미검증이며 실차 중계용으로 권장하지 않습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA 2.0.0/build6, build7 or build9 must be received before testing."
+msgstr "FPGA 2.0.0/build6 / build7 / build9 수신을 확인한 후 시험하세요."

@@ -2,7 +2,7 @@
 from types import SimpleNamespace as NS
 
 import pytest
-from opendbc.car.landrover.warning_test_modes import BUILD6, BUILD7_TRIAL
+from opendbc.car.landrover.warning_test_modes import BUILD6, BUILD7_TRIAL, BUILD9_TRIAL
 from openpilot.selfdrive.car.landrover.fpga.capture_profile import CaptureProfile
 from openpilot.selfdrive.car.landrover.warning_test import STATUS
 from openpilot.selfdrive.car.landrover.tests.test_warning_test import Store, NOW
@@ -68,7 +68,8 @@ def test_suspension_invalidates_native_warning_and_keeps_optional_can_observer_a
 
 
 @pytest.mark.parametrize('restore', [False,True])
-def test_managed_loop_does_not_start_or_retry_native_while_trial_is_known(monkeypatch, restore):
+@pytest.mark.parametrize('firmware', [BUILD6, BUILD9_TRIAL])
+def test_managed_loop_does_not_start_or_retry_native_while_trial_is_known(monkeypatch, restore, firmware):
   from openpilot.system.flexray_logd import flexrayd as module
   now = [NOW/1e9]
   params = Store(FlexrayLoggingEnabled=True);params[STATUS] = record()
@@ -85,7 +86,7 @@ def test_managed_loop_does_not_start_or_retry_native_while_trial_is_known(monkey
   sleeps=[];starts=[]
   def sleep(seconds):
     sleeps.append(seconds);now[0]+=seconds
-    if restore and len(sleeps)==2:params[STATUS]=record(BUILD6,int(now[0]*1e9))
+    if restore and len(sleeps)==2:params[STATUS]=record(firmware,int(now[0]*1e9))
     if len(sleeps)==4:handlers[module.signal.SIGTERM](None,None)
   monkeypatch.setattr(module.time,'sleep',sleep)
   def start(*args, **kwargs):
@@ -98,3 +99,33 @@ def test_managed_loop_does_not_start_or_retry_native_while_trial_is_known(monkey
   assert params['FlexrayLoggingEnabled'] is True
   states=[args[1].flexrayStatus.to_dict() for args in sent if args[0]=='flexrayStatus']
   assert any(s['state']=='suspended' for s in states) and not any(s['retryCount'] for s in states)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_build9_resume_requires_fresh_identity_and_preserves_user_recording_choice(enabled):
+  params = Store(FlexrayLoggingEnabled=enabled)
+  capture = CaptureProfile(params)
+  for n, firmware in enumerate((BUILD7_TRIAL, BUILD9_TRIAL, BUILD7_TRIAL, BUILD9_TRIAL)):
+    now = NOW + n * 4_000_000_000
+    params[STATUS] = record(firmware, now)
+    capture.poll(now)
+    assert capture.paused == (firmware == BUILD7_TRIAL)
+    assert params['FlexrayLoggingEnabled'] is enabled
+  params[STATUS] = record(BUILD7_TRIAL, NOW + 16_000_000_000)
+  capture.poll(NOW + 16_000_000_000)
+  # Old controller/new identity ordering, stale, offroad and future data cannot resume.
+  for value in (record(BUILD9_TRIAL, NOW + 15_000_000_000),
+                record(BUILD9_TRIAL, NOW + 20_000_000_000) | {'onroadDefender': False},
+                record(BUILD9_TRIAL, NOW + 21_000_000_000)):
+    params[STATUS] = value
+    capture.poll(NOW + 20_000_000_000)
+    assert capture.paused
+
+
+def test_build9_logging_profile_does_not_imply_test_support_for_other_builds():
+  from opendbc.car.landrover.warning_test_modes import raw_logging_supported, supported_modes
+  assert raw_logging_supported(BUILD9_TRIAL) is True
+  assert raw_logging_supported(BUILD7_TRIAL) is False
+  assert raw_logging_supported((2, 0, 0, 5)) is True and supported_modes((2, 0, 0, 5)) == ()
+  for unknown in ((2, 0, 0, 8), (2, 0, 0, 10), (2, 0, 1, 9), (2, 0, 0, True), None):
+    assert raw_logging_supported(unknown) is None and supported_modes(unknown) == ()

@@ -149,7 +149,7 @@ class WarningTestMenu:
       return tr('Waiting for current vehicle/Panda status. If this continues, close and reopen Vehicle settings.')
     reason = self.status.get('eligibilityReason', self.status.get('reason'))
     if reason == 'BUILD6_REQUIRED' or self.status.get('supported') is not True:
-      return tr('FPGA 2.0.0/build6 or build7 must be received before testing.')
+      return tr('FPGA 2.0.0/build6, build7 or build9 must be received before testing.')
     if not self.mode_available():
       return tr('This item requires new FPGA firmware. Build6 supports M70 only; no other test will be sent instead.')
     if reason == 'CONTROLLER_NOT_READY':

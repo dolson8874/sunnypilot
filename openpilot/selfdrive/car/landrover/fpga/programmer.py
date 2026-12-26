@@ -63,6 +63,11 @@ BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-build7-trial-v1'] = replace(
   name='flexrayGateway-xa7s50-mt25ql128-build7-trial-v1', region_end=0x90000,
 )
 
+BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-build9-trial-v1'] = replace(
+  BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-build6-v1'],
+  name='flexrayGateway-xa7s50-mt25ql128-build9-trial-v1',
+)
+
 
 @dataclass(frozen=True)
 class Device:
