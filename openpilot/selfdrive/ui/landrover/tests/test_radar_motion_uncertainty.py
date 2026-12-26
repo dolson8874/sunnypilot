@@ -26,8 +26,9 @@ def test_route03d_stable_22m_is_not_rejected_by_extrapolated_derivative(scene):
   assert select_motion_target((target,), route03d_motion(), NOW, audit=audit)[0] is target
   row = audit['candidates'][0]
   assert row['reason'] == 'ELIGIBLE' and abs(row['motion_residual_m']) < .01
-  assert row['corrected_distance_m'] == pytest.approx(17.18)
-  assert row['uncertainty_envelope_m'] == pytest.approx(.709202417180528)
+  assert row['corrected_distance_m'] == pytest.approx(17.92)
+  # The unchanged curvature-error formula uses the new corrected range.
+  assert row['uncertainty_envelope_m'] == pytest.approx(.7400580192128176)
   assert audit['corridor']['uncertainty_motion_age_s'] == pytest.approx(.045662083)
   assert tuple(target) == original
   scene.widget._snapshot = snapshot((target,))
@@ -38,7 +39,7 @@ def test_route03d_stable_22m_is_not_rejected_by_extrapolated_derivative(scene):
   scene.widget.draw(scene.rect, scene.renderer, scene.sm)
   record = bounded_record(scene.widget._journal_pending)
   radar = next(i for i in record['render']['latest']['items'] if i['role'] == 'radar')
-  assert radar['triangle'][0] and radar['numbers'][2] == '17.2'
+  assert radar['triangle'][0] and radar['numbers'][2] == '17.9'
   assert radar['target'] == target._asdict()
   assert scene.sm['radarState'].leadOne.dRel == original_green
 

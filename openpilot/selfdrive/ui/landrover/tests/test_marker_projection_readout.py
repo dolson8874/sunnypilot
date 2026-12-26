@@ -21,7 +21,7 @@ def test_fresh_qualified_numbers_are_independent_of_marker_projection(scene, rea
   radar = next(i for i in p['latest']['items'] if i['role'] == 'radar')
   assert radar['target']['time_ns'] == scene.target.time_ns
   assert radar['target']['distance'] == 30.
-  assert radar['numbers'][:3] == [True, None, '25.2']
+  assert radar['numbers'][:3] == [True, None, '25.9']
   assert not radar['triangle'][0] and radar['triangle'][1] == reason
   assert scene.widget._emphasis.report['count'] == 2
   assert scene.widget._highlighted is None

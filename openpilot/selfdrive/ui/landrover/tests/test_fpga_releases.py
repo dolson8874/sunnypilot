@@ -45,8 +45,24 @@ def test_saved_build4_uses_new_target_but_does_not_launch_programming(panel, mon
   dialogs = []
   monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
   view.choose_firmware()
-  assert dialogs[-1].options == ['Build 6 (update)', 'Build 5 (restore)']
+  assert dialogs[-1].options == ['Build 6 (update)', 'Build 5 (restore)', 'Build 7 (warning tests, no raw logging)']
   assert not params.get_bool('OffroadMode')
+  popen.assert_not_called()
+
+
+def test_build7_trial_is_explicit_persistent_choice_and_can_return_to_product(panel, monkeypatch):
+  view, _, popen, params = panel
+  choose(panel, monkeypatch, 'Build 7 (warning tests, no raw logging)')
+  assert params.get(RELEASE_PARAM) == 'build7-warning-test-nolog'
+  view.hide_event()
+  view.show_event()
+  assert view._release.id == 'build7-warning-test-nolog'
+  assert view.firmware_values()[1] == '2.0.0 / build 7'
+  popen.assert_not_called()
+  choose(panel, monkeypatch, 'Build 6 (update)')
+  assert view._release.id == 'build6'
+  choose(panel, monkeypatch, 'Build 5 (restore)')
+  assert view._release.id == 'build5'
   popen.assert_not_called()
 
 

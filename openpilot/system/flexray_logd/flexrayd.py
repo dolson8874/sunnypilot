@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 
 from openpilot.selfdrive.car.landrover.fpga.maintenance import blocked, lease
+from openpilot.selfdrive.car.landrover.fpga.capture_profile import CaptureProfile
+from openpilot.selfdrive.car.landrover.stock_acc_observer import StockAccReceiver, stock_acc_supported
 from openpilot.cereal import messaging
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
@@ -192,14 +194,30 @@ def main() -> None:
   pm = messaging.PubMaster(['flexray', 'flexrayStatus'])
   telemetry = CaptureStatus(pm)
   params = Params()
+  profile = CaptureProfile(params)
   override = os.environ.get('FLEXRAY_RECORD_SOURCE5')
   record_source5 = not params.get_bool('FlexraySkipSource5Recording') if override is None else override != '0'
   cloudlog.info(f'FlexRay source5 recording enabled={int(record_source5)}')
   startup = LoggerStartup(pm, params, telemetry, record_source5=record_source5)
   startup.poll()
   inventory = start_usb_inventory()
+  next_stock_check = 0.
 
   def observe():
+    nonlocal next_stock_check
+    now = time.monotonic()
+    profile.poll(int(now * 1e9))
+    if profile.paused:
+      reason = profile.reason(int(now * 1e9))
+      if telemetry.phase != 'suspended' or telemetry.last_error != reason:
+        telemetry.suspend_capture(reason)
+    if telemetry.stock_acc is None and now >= next_stock_check:
+      next_stock_check = now + 1.
+      if stock_acc_supported(params):
+        try:
+          telemetry.stock_acc = StockAccReceiver(params)
+        except (OSError, RuntimeError):
+          cloudlog.exception('Defender stock ACC observation unavailable; capture continues')
     startup.poll()
     telemetry.publish()
     if inventory is not None:
@@ -207,22 +225,38 @@ def main() -> None:
 
   try:
     retries = 0
+    paused_publish = 0.
     while not stopped:
+      observe()
+      if profile.paused:
+        reason = profile.reason(time.monotonic_ns())
+        if telemetry.phase != 'suspended' or telemetry.last_error != reason:
+          telemetry.suspend_capture(reason)
+        if time.monotonic() - paused_publish >= 1.:
+          pm.send('flexray', frame_message([]))
+          paused_publish = time.monotonic()
+        time.sleep(.1)
+        continue
       try:
         # Each child gets its own socket, so retries never consume a different collector's data.
         with tempfile.TemporaryDirectory(prefix='flexray-') as directory:
-          run_capture(pm, str(Path(directory) / 'capture.sock'), lambda: stopped, observe=observe, telemetry=telemetry, startup=startup)
+          run_capture(pm, str(Path(directory) / 'capture.sock'), lambda: stopped or profile.paused,
+                      observe=observe, telemetry=telemetry, startup=startup)
       except (OSError, RuntimeError, ValueError) as error:
+        if profile.paused:
+          continue
         retries += 1
         telemetry.retrying(error)
         cloudlog.error(f"FlexRay capture state=retrying retry_count={retries} last_actual_error={error}; retrying in 5 seconds")
         pm.send('flexray', frame_message([]))
         deadline = time.monotonic() + 5
-        while not stopped and time.monotonic() < deadline:
+        while not stopped and not profile.paused and time.monotonic() < deadline:
           observe()
           time.sleep(0.1)
 
   finally:
+    if telemetry.stock_acc is not None:
+      telemetry.stock_acc.close()
     try:
       if inventory is not None:
         inventory.report()

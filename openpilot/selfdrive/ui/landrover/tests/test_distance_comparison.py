@@ -12,7 +12,7 @@ from openpilot.selfdrive.ui.onroad.defender_radar import Target, SlotLifecycle
 scene = marker_scene
 
 
-@pytest.mark.parametrize('raw,expected', [(23.6,18.78),(22.8,17.98),(22.4,17.58),(16.6,11.78),(2.2,-2.62)])
+@pytest.mark.parametrize('raw,expected', [(23.6,19.52),(22.8,18.72),(22.4,18.32),(16.6,12.52),(2.2,-1.88)])
 def test_diagnostic_arithmetic_is_separate_and_preserves_negative_values(raw,expected):
   assert candidate_distance(raw) == pytest.approx(expected)
   assert candidate_text(raw,True) == f'{expected:.1f}'
@@ -163,9 +163,9 @@ def test_experiment_header_and_gzip_roundtrip_keep_revision_and_scalar_separate(
   journal._accept(scene.widget._journal_pending)
   journal._finish_file(True)
   rows=[json.loads(line) for line in gzip.open(next((tmp_path/ROUTE).glob('*.jsonl.gz')),'rt')]
-  assert rows[0]['schema_version']==1 and rows[0]['distance_candidate_experiment']['offset_m']==4.82
+  assert rows[0]['schema_version']==1 and rows[0]['distance_candidate_experiment']['offset_m']==4.08
   sample=next(r for r in rows if r['kind']=='sample')
-  assert sample['distance_candidate_comparison']['candidate_distance_m']==pytest.approx(scene.target.distance-4.82)
+  assert sample['distance_candidate_comparison']['candidate_distance_m']==pytest.approx(scene.target.distance-4.08)
   assert sample['render']['latest']['items'][1]['target']['distance']==scene.target.distance
   assert journal.profile.queue_size==8 and rows[-1]['complete']
 
@@ -240,6 +240,6 @@ def test_large_imperial_distance_has_no_prefix_and_keeps_minimum_font(scene):
   bounds=scene.widget._readout_bounds(scene.rect)
   layout=scene.widget._readout_layout(bounds,None,radar,metric=False,unconfirmed=True)
   cells=layout['cells'];distance,speed=cells[2:4]
-  assert distance[3]=='9826.7' and distance[7] is None and distance[5]>=40.
+  assert distance[3]=='9829.1' and distance[7] is None and distance[5]>=40.
   assert speed[6][0]-sum((distance[6][0],distance[6][2]))>=12.-1e-4
   assert distance[6][0]==cells[0][6][0]

@@ -558,6 +558,7 @@ struct FlexrayStatus @0x9ccdc8676701b412 {
   src4ReceivedFrames @16 :UInt64;
   src6ReceivedFrames @17 :UInt64;
   oemSteeringWarning @18 :OemSteeringWarning;
+  stockAccObservation @19 :StockAccObservation;
 }
 
 struct CruiseAnalysis @0xc2243c65e0340384 {
@@ -610,4 +611,56 @@ struct OemSteeringWarning @0xef006b938861043e {
   cycle @11 :UInt8;
   c2Cycle @12 :UInt8;
   source @13 :UInt8;
+  c2M96 @14 :Bool;
+  c2RawVersion @15 :UInt16;  # 0 means M96 unknown; 1 supports raw M96 when c2Valid.
+}
+
+# Optional display/history observations, never an ECU or host control permission.
+struct StockAccObservation @0xacbc394f15db6098 {
+  version @0 :UInt16;
+  enabled @1 :Bool;
+  sourceEpoch @2 :UInt64;
+  snapshotMonoTime @3 :UInt64;
+  observedMonoTime @4 :UInt64;
+  validMask @5 :UInt16;  # HUD/front/rear/gas/pedal/brake/brakeRaw/button/BCM/prompt.
+  inputMonoTimes @6 :List(UInt64);
+  hudTuple @7 :List(UInt8);
+  wheelRaw @8 :List(UInt16);
+  gasBinary @9 :UInt8;
+  pedalRaw @10 :UInt16;
+  brakeBinary @11 :Bool;
+  brakeRaw @12 :UInt16;
+  buttonCode @13 :UInt8;
+  bcmRaw @14 :List(UInt8);
+  restartPromptRaw @15 :List(UInt8);
+  accState @16 :Text;
+  motionState @17 :Text;
+  historyState @18 :Text;
+  historyStartMonoTime @19 :UInt64;
+  historyEndMonoTime @20 :UInt64;
+  historyComplete @21 :Bool;
+  historyInputMask @22 :UInt16;
+  resFirstMonoTime @23 :UInt64;
+  resLastMonoTime @24 :UInt64;
+  gasFirstMonoTime @25 :UInt64;
+  cancelFirstMonoTime @26 :UInt64;
+  departureKind @27 :Text;
+  departureReason @28 :Text;
+  classifiedMonoTime @29 :UInt64;
+  transitionCount @30 :UInt64;
+  invalidFrames @31 :UInt64;
+  lateFrames @32 :UInt64;
+  duplicateFrames @33 :UInt64;
+  sequenceGaps @34 :UInt64;  # Observation counter jumps, not an inferred wire-loss count.
+  historyReason @35 :Text;
+  queueDrops @36 :UInt64;
+  receiverError @37 :Text;
+  departureStartMonoTime @38 :UInt64;
+  departureEndMonoTime @39 :UInt64;
+  departureInputMask @40 :UInt16;
+  departureHistoryComplete @41 :Bool;
+  departureResFirstMonoTime @42 :UInt64;
+  departureResLastMonoTime @43 :UInt64;
+  historyInitialInputMask @44 :UInt16;  # Already observed at stop start; not a new request edge.
+  departureInitialInputMask @45 :UInt16;
 }

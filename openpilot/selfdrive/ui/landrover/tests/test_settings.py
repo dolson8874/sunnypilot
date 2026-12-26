@@ -309,3 +309,42 @@ def test_vehicle_warning_test_is_defender_only_and_cannot_transmit_before_fpga_s
   assert not item.action_item.enabled
   after = stored(state.params)
   assert {k: v for k, v in before.items() if k != 'CarPlatformBundle'} == {k: v for k, v in after.items() if k != 'CarPlatformBundle'}
+
+
+def test_warning_mode_selector_replaces_sound_button_without_sending(panel, monkeypatch):
+  view, state = panel
+  if not FEATURES.flexray:
+    return
+  from opendbc.car.landrover.warning_test_modes import Mode
+  selector = view._warning_mode_selector
+  assert not hasattr(view, '_oem_sound_test')
+  assert selector is not view._oem_warning_test
+  assert selector.action_item.enabled
+  before = stored(state.params)
+  dialogs = []
+
+  def dialog(title, options, current, callback):
+    item = SimpleNamespace(title=title, options=options, selection=current, callback=callback)
+    dialogs.append(item)
+    return item
+
+  monkeypatch.setattr(module, 'MultiOptionDialog', dialog)
+  monkeypatch.setattr(module.gui_app, 'push_widget', lambda widget: None)
+  view._choose_warning_test()
+  assert len(dialogs[-1].options) == 12
+  for mode, label in view._warning_test_menu.choices():
+    dialogs[-1].selection = label
+    dialogs[-1].callback(module.DialogResult.CONFIRM)
+    assert view._warning_test_menu.mode == mode
+    assert not view._oem_warning_test.action_item.enabled  # No fresh onroad status.
+  dialogs[-1].selection = dialogs[-1].options[0]
+  dialogs[-1].callback(module.DialogResult.CANCEL)
+  assert view._warning_test_menu.mode == Mode.CLEAR_ONLY
+  for platform in (CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017, 'OTHER_CAR'):
+    state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
+    assert selector.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)
+  view._choose_warning_test()
+  assert len(dialogs) == 1  # Other vehicle cannot open the selector.
+  state.params.put('CarPlatformBundle', {'platform': CAR.LANDROVER_DEFENDER_2023}, block=True)
+  assert {k: v for k, v in stored(state.params).items() if k != 'CarPlatformBundle'} == {
+    k: v for k, v in before.items() if k != 'CarPlatformBundle'}

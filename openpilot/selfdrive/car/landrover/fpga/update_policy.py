@@ -14,6 +14,8 @@ UPGRADE_SOURCES_BY_TARGET = {
   (2, 0, 0, 4): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0), (2, 0, 0, 1), (2, 0, 0, 2), (2, 0, 0, 3))),
   (2, 0, 0, 5): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0), (2, 0, 0, 1), (2, 0, 0, 2), (2, 0, 0, 3), (2, 0, 0, 4))),
   (2, 0, 0, 6): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), *((2, 0, 0, n) for n in range(6)))),
+  # Only selected explicitly; the normal default remains build6.
+  (2, 0, 0, 7): frozenset(((2, 0, 0, 5), (2, 0, 0, 6))),
 }
 
 

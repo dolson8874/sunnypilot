@@ -2591,3 +2591,163 @@ msgstr "Panda 오류: {}. 시험 전 오류 상태를 확인하세요."
 #: openpilot/selfdrive/ui/landrover/warning_test.py
 msgid "Panda safety configuration or CAN reception is not ready."
 msgstr "Panda 안전 설정/CAN 수신 상태를 확인하세요."
+
+#: ../landrover/stock_acc.py
+msgid "ACC active"
+msgstr "ACC 활성"
+
+#: ../landrover/stock_acc.py
+msgid "ACC override"
+msgstr "ACC 오버라이드"
+
+#: ../landrover/stock_acc.py
+msgid "ACC inactive"
+msgstr "ACC 비활성"
+
+#: ../landrover/stock_acc.py
+msgid "ACC unconfirmed"
+msgstr "ACC 미확인"
+
+#: ../landrover/stock_acc.py
+msgid "Moving"
+msgstr "이동"
+
+#: ../landrover/stock_acc.py
+msgid "Wheel transition"
+msgstr "휠 상태 전이"
+
+#: ../landrover/stock_acc.py
+msgid "Motion unconfirmed"
+msgstr "이동 상태 미확인"
+
+#: ../landrover/stock_acc.py
+msgid "Restart history pending"
+msgstr "재이동 이력 확인 중"
+
+#: ../landrover/stock_acc.py
+msgid "Recording stop inputs"
+msgstr "정차 입력 기록 중"
+
+#: ../landrover/stock_acc.py
+msgid "Partial stop history"
+msgstr "정차 이력 일부 미확인"
+
+#: ../landrover/stock_acc.py
+msgid "RES history"
+msgstr "RES 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Pedal history"
+msgstr "페달 이력"
+
+#: ../landrover/stock_acc.py
+msgid "No observed input"
+msgstr "입력 미관측"
+
+#: ../landrover/stock_acc.py
+msgid "Multiple input history"
+msgstr "복수 입력 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Mixed ACC history"
+msgstr "ACC 복수 상태 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Other input history"
+msgstr "다른 입력 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Last restart"
+msgstr "최근 재이동"
+
+#: ../landrover/stock_acc.py
+msgid "Partial history"
+msgstr "부분 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Restart history unconfirmed"
+msgstr "재이동 이력 미확인"
+
+#: ../landrover/stock_acc.py
+msgid "Stop: multiple input history"
+msgstr "정차 중 복수 입력 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Stop: RES history"
+msgstr "정차 중 RES 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Stop: pedal history"
+msgstr "정차 중 페달 이력"
+
+#: ../landrover/stock_acc.py
+msgid "Driver brake observed"
+msgstr "운전자 브레이크 관측"
+
+#: ../landrover/stock_acc.py
+msgid "Pedal observed"
+msgstr "페달 관측"
+
+#: ../landrover/stock_acc.py
+msgid "Restart prompt candidate"
+msgstr "재출발 표시 후보"
+
+#: ../landrover/stock_acc.py
+msgid "No restart observed"
+msgstr "재이동 관측 전"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Vehicle CAN reception is not ready."
+msgstr "차량 CAN 수신을 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Vehicle sound test"
+msgstr "경고음 시험"
+
+#: openpilot/selfdrive/ui/landrover/settings.py
+msgid "Sound testing awaits FPGA integration. With build6, use the warning test."
+msgstr "경고음 시험은 새 FPGA 모드 적용 후 사용합니다. build6에서는 안내 시험을 사용하세요."
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Warning test item"
+msgstr "경고 시험 선택"
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Hands warning, then end with M94"
+msgstr "핸들 경고 후 M94 포함 종료"
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Hands warning, then end without M94"
+msgstr "핸들 경고 후 M94 없이 종료"
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "M70 + M95 + M97, then M94 + M95 + M97. One manual test; no automatic sequence of other tests."
+msgstr "M70 + M95 + M97 후 M94 + M95 + M97로 종료합니다. 한 시험만 시험하며 다른 시험을 자동 실행하지 않습니다."
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "M70 + M95 + M97, then M95 + M97 without M94. One manual test; no automatic sequence of other tests."
+msgstr "M70 + M95 + M97 후 M94 없이 M95 + M97로 종료합니다. 한 시험만 시험하며 다른 시험을 자동 실행하지 않습니다."
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "Select one item, then press Start test. Selection alone sends nothing. Field meanings remain under validation."
+msgstr "하나를 선택한 후 시험 시작을 누르세요. 선택만으로는 실행하지 않습니다. 신호 의미는 검증 중입니다."
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "This item requires new FPGA firmware. Build6 supports M70 only; no other test will be sent instead."
+msgstr "이 시험은 새 FPGA 펌웨어가 필요합니다. build6는 M70만 지원하며 다른 시험으로 대신 실행하지 않습니다."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "FPGA 2.0.0/build6 or build7 must be received before testing."
+msgstr "FPGA 2.0.0/build6 / build7 수신을 확인한 후 시험하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Request the selected warning test for up to 3 seconds. Cluster text and sound require observation."
+msgstr "선택한 경고 시험을 최대 3초 요청합니다. 계기판 문구와 소리는 직접 확인하세요."
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Build 7 (warning tests, no raw logging)"
+msgstr "Build 7 (경고 시험, FlexRay 기록 없음)"
+
+#: openpilot/selfdrive/ui/landrover/fpga.py
+msgid "Capture suspended"
+msgstr "수집 일시 중지"

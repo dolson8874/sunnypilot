@@ -96,7 +96,15 @@ void Panda::set_ir_pwr(uint16_t ir_pwr) {
 std::optional<health_t> Panda::get_state() {
   health_t health {0};
   int err = handle->control_read(0xd2, 0, 0, (unsigned char*)&health, sizeof(health));
+  if (err == sizeof(health)) can_irq_diagnostics.observe_uptime(health.uptime_pkt);
   return err == sizeof(health) ? std::make_optional(health) : std::nullopt;
+}
+
+void Panda::poll_can_irq_diagnostics(uint64_t now) {
+  if (hw_type != cereal::PandaState::PandaType::DOS) return;
+  can_irq_diagnostics.poll(now,
+    [this](uint16_t index, uint8_t *data, uint16_t length) { return handle->can_irq_diagnostic_read(index, data, length); },
+    [](const std::string &line) { LOGW("%s", line.c_str()); });
 }
 
 std::optional<can_health_t> Panda::get_can_state(uint16_t can_number) {

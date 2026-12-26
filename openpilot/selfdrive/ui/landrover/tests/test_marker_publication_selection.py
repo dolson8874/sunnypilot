@@ -62,8 +62,8 @@ def test_publication_authority_cannot_keep_invalid_observations(change, reason):
 
 def choose(history, i, *, side=3., other_distance=30., gen=1, stamp=None):
   stamp = stamp or NOW+i*PERIOD
-  lead, snap = observation(stamp, 6+i, distance=54.82, slot=4, generation=gen)
-  other, other_snap = observation(stamp, 6+i, distance=other_distance+4.82, lateral=side, slot=5, generation=gen)
+  lead, snap = observation(stamp, 6+i, distance=54.08, slot=4, generation=gen)
+  other, other_snap = observation(stamp, 6+i, distance=other_distance+4.08, lateral=side, slot=5, generation=gen)
   motion = Motion(time_ns=stamp, car_ns=stamp, speed=20., curvature_error=.005, reason=None)
   decision = {}
   candidate, _ = select_motion_target((lead, other), motion, stamp, decision=decision,
@@ -79,7 +79,7 @@ def test_shared_path_trial_needs_three_distinct_actual_scans_not_repeated_draws(
   assert max(v[3] for v in history.rows.values()) == 1
   assert choose(history, 1)[0] is None
   target, decision = choose(history, 2)
-  assert target.slot == 4 and target.distance == 54.82 and target.lateral == 0.
+  assert target.slot == 4 and target.distance == 54.08 and target.lateral == 0.
   assert decision['selection_reason'] == 'TRIAL_SHARED_CURVATURE_PATH_CANDIDATE'
   assert decision['selection_status'] == 'trial'
   assert decision['shared_path_evidence']['uncertainty_values_changed'] is False
@@ -115,7 +115,7 @@ def test_generic_body_can_separate_from_green_without_moving_projected_tip(scene
   p = draw(scene, show_surrounding=True)
   ordinary = next(i for i in p['latest']['items'] if i['role'] == 'surrounding')
   assert ordinary['triangle'][0]
-  expected = scene.renderer.project_defender_lead(scene.target.distance-4.82+1.52, scene.target.lateral)
+  expected = scene.renderer.project_defender_lead(scene.target.distance-4.08+1.52, scene.target.lateral)
   assert ordinary['triangle'][3] == list(expected)
   detailed = next(i for i in scene.widget._render_pending[1][0][8] if i.role == 'surrounding')
   assert detailed.projection['marker_top_offset_px'] != 0.

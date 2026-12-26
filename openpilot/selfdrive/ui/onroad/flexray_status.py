@@ -26,6 +26,7 @@ LABELS = {
   'stopped': tr_noop('Stopped'),
   'disabled': tr_noop('Logging disabled'),
   'unavailable': tr_noop('Status unavailable'),
+  'suspended': tr_noop('Capture suspended'),
 }
 COLORS = {
   'receiving': rl.Color(100, 230, 140, 255),
@@ -36,6 +37,7 @@ COLORS = {
   'stopped': rl.Color(180, 180, 180, 255),
   'disabled': rl.Color(180, 180, 180, 255),
   'unavailable': rl.Color(255, 160, 100, 255),
+  'suspended': rl.Color(180, 180, 180, 255),
 }
 
 

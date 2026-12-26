@@ -127,7 +127,7 @@ def test_profile_hashes_scope_and_unapproved_width(tmp_path):
               replace(profile, flash_program_width=4), replace(profile, frequency=0)):
     with pytest.raises(ValueError):
       p.validate_profile(bad, manifest())
-  assert set(p.BOARD_PROFILES) == {'flexrayGateway-xa7s50-mt25ql128-v1', 'flexrayGateway-xa7s50-mt25ql128-build5-v1', 'flexrayGateway-xa7s50-mt25ql128-build6-v1'}
+  assert set(p.BOARD_PROFILES) == {'flexrayGateway-xa7s50-mt25ql128-v1', 'flexrayGateway-xa7s50-mt25ql128-build5-v1', 'flexrayGateway-xa7s50-mt25ql128-build6-v1', 'flexrayGateway-xa7s50-mt25ql128-build7-trial-v1'}
   installed = p.BOARD_PROFILES['flexrayGateway-xa7s50-mt25ql128-v1']
   assert installed.board == 'flexrayGateway' and installed.flash_program_width == 1
   assert installed.idcode == 0x362f093 and installed.jedec == 0x20ba18

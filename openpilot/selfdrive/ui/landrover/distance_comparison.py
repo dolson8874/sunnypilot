@@ -1,13 +1,13 @@
 """Shared fixed-offset radar analysis distance; received Targets stay raw."""
 import math
 
-REVISION = 1
-OFFSET_M = 4.82
-EXPERIMENT_ID = '009-last-tape-display-4.82m-v1'
+REVISION = 2
+OFFSET_M = 4.08
+EXPERIMENT_ID = '057-front-tape-display-4.08m-v2'
 
 
 def distance_basis():
-  return {'revision': 1, 'id': 'radar-raw-minus-4.82m', 'offset_m': OFFSET_M,
+  return {'revision': 2, 'id': 'radar-raw-minus-4.08m', 'offset_m': OFFSET_M,
           'algorithm': 'raw_radar_distance_minus_offset_once', 'unit': 'm',
           'scope': 'analysis_selection_projection_and_readout',
           'nonpositive': 'retained_in_audit_but_not_a_forward_candidate',
@@ -16,7 +16,7 @@ def distance_basis():
 
 def experiment_metadata():
   return {'revision': REVISION, 'id': EXPERIMENT_ID, 'offset_m': OFFSET_M,
-          'algorithm': 'subtract_fixed_offset_after_selection', 'status': 'single_point_diagnostic_not_vehicle_calibration',
+          'algorithm': 'subtract_fixed_offset_after_selection', 'status': 'user_selected_fixed_offset_not_vehicle_calibration',
           'activation': 'sample.distance_candidate_comparison.enabled', 'time_extrapolation': 'none'}
 
 

@@ -169,6 +169,42 @@ def make_interface(monkeypatch):
   return interface, cp, cp_sp
 
 
+@pytest.mark.parametrize('raw_pedal', [0, 63, 64, 127, 128, 129, 154, 255])
+def test_raw_pedal_width_does_not_replace_driver_inputs_or_cruise_state(monkeypatch, raw_pedal):
+  from opendbc.can.dbc import DBC
+  from opendbc.can.packer import CANPacker
+  interface, _, _ = make_interface(monkeypatch)
+  dbc = DBC('landrover_defender_2023')
+  packer = CANPacker('landrover_defender_2023')
+  overwritten = {dbc.name_to_msg[name].address for name in ('GasPedal', 'GasPedal_ON', 'StopAndGo')}
+  base = [frame for frame in DEFENDER_CAN0 if frame[0] not in overwritten]
+  address = dbc.name_to_msg['CRUISE_HUD_FLEXRAY_TO_OP'].address
+  for counter, (gas, brake) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1))):
+    frames = base + [
+      packer.make_can_msg('GasPedal', 0, {'GasPedalPos': raw_pedal}),
+      packer.make_can_msg('GasPedal_ON', 0, {'GasPedalDriver': gas}),
+      packer.make_can_msg('StopAndGo', 0, {'BrakeDriver': brake}),
+      (address, hud(0x30, 3, counter), 1),
+    ]
+    state, sp = interface.update(decode_can(1_000_000_000 + counter * 50_000_000, frames))
+    assert state.gasPressed == bool(gas)
+    assert state.brakePressed == bool(brake)
+    assert state.deprecated.gas == 0  # Raw data does not define a normalized pedal value.
+    assert state.cruiseState.enabled and sp.stockCruiseGap == 3
+
+
+def test_normal_override_and_return_keep_selected_gap_and_active_session(monkeypatch):
+  from opendbc.can.dbc import DBC
+  interface, _, _ = make_interface(monkeypatch)
+  address = DBC('landrover_defender_2023').name_to_msg['CRUISE_HUD_FLEXRAY_TO_OP'].address
+  for counter, (flags, mode) in enumerate(((0xc0, 0), (0x30, 3), (0xb0, 6), (0x30, 3))):
+    state, sp = interface.update(decode_can(1_000_000_000 + counter * 50_000_000,
+                                          DEFENDER_CAN0 + [(address, hud(flags, mode, counter), 1)]))
+    assert state.cruiseState.enabled == (counter > 0)
+    assert sp.stockCruiseGap == (3 if counter else 0)
+    assert state.blockPcmEnable == (counter != 1)
+
+
 def unit_frame(imperial, bus=0):
   from opendbc.can.packer import CANPacker
   return CANPacker('landrover_defender_2023').make_can_msg('DisplayUnits', bus, {'DISPLAY_UNIT_IMPERIAL_RAW': imperial})
@@ -181,6 +217,7 @@ def test_vehicle_unit_normalizes_all_cruise_speeds_before_ui_conversion(monkeypa
   from openpilot.common.constants import CV
   from openpilot.selfdrive.car.cruise import VCruiseHelper
   from openpilot.selfdrive.ui.onroad import hud_renderer
+  from openpilot.selfdrive.ui.ui_state import UIState
   interface, cp, cp_sp = make_interface(monkeypatch)
   data = hud(0x30, 3, 0, 35, metadata=metadata)
   frames = DEFENDER_CAN0 + [unit_frame(imperial), (0x1FB, data, 1)]
@@ -201,6 +238,8 @@ def test_vehicle_unit_normalizes_all_cruise_speeds_before_ui_conversion(monkeypa
   class Streams(dict):
     recv_frame = {'carState': 1}
   ui = SimpleNamespace(is_metric=metric_ui, started_frame=0, sm=Streams(carState=state, controlsState=controls))
+  ui._started_frame = ui.started_frame
+  ui.received_since_started = UIState.received_since_started.__get__(ui)
   monkeypatch.setattr(hud_renderer, 'ui_state', ui)
   renderer = hud_renderer.HudRenderer.__new__(hud_renderer.HudRenderer)
   renderer.v_ego_cluster_seen = False

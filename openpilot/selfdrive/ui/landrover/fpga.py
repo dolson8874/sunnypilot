@@ -172,7 +172,8 @@ class FpgaUpdateCard(Widget):
   def choose_firmware(self):
     if not self._shown or not self.available() or not self.offroad_ready():
       return
-    options = {tr('Build 6 (update)'): 'build6', tr('Build 5 (restore)'): 'build5'}
+    options = {tr('Build 6 (update)'): 'build6', tr('Build 5 (restore)'): 'build5',
+               tr('Build 7 (warning tests, no raw logging)'): 'build7-warning-test-nolog'}
     def choose(result):
       if result != DialogResult.CONFIRM or dialog.selection not in options:
         return
@@ -181,7 +182,8 @@ class FpgaUpdateCard(Widget):
       try:
         # Also refuse a writer outside this UI before changing the target.
         with lease(STATE_DIR / 'job.lock'):
-          self.params.put(RELEASE_PARAM, 'build5-restore' if options[dialog.selection] == 'build5' else 'build6', block=True)
+          choice = options[dialog.selection]
+          self.params.put(RELEASE_PARAM, 'build5-restore' if choice == 'build5' else choice, block=True)
       except (OSError, BlockingIOError) as error:
         gui_app.push_widget(alert_dialog(str(error)))
         return

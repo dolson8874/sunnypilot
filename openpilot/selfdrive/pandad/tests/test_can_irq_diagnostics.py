@@ -1,0 +1,39 @@
+"""Real diagnostic monitor and optional USB read against deterministic mocks."""
+from pathlib import Path
+import os
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def function(source, signature):
+  start = source.index(signature)
+  pos = source.index("{", start) + 1
+  depth = 1
+  while depth:
+    depth += (source[pos] == "{") - (source[pos] == "}")
+    pos += 1
+  return source[start:pos]
+
+
+@pytest.fixture(scope="module")
+def native(tmp_path_factory):
+  path = tmp_path_factory.mktemp("can-irq-reader")
+  source = (ROOT / "openpilot/selfdrive/pandad/panda_usb.cc").read_text()
+  (path / "usb_diagnostic_under_test.h").write_text(function(source, "int PandaUsbHandle::can_irq_diagnostic_read("))
+  binary = path / "test"
+  build = subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                          "-fsanitize=undefined", "-fno-sanitize-recover=undefined", "-I", str(path),
+                          "-I", str(ROOT), "-I", str(ROOT / "openpilot"),
+                          str(Path(__file__).with_name("test_can_irq_diagnostics.cc")), "-o", str(binary)],
+                         text=True, capture_output=True)
+  assert build.returncode == 0, build.stderr
+  return binary
+
+
+@pytest.mark.parametrize("case", range(17))
+def test_optional_diagnostic_retention_reader_bounds_failure_isolation_and_reset(native, case):
+  run = subprocess.run([str(native), str(case)], text=True, capture_output=True)
+  assert run.returncode == 0, run.stderr

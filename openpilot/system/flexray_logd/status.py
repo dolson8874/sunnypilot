@@ -15,9 +15,10 @@ STATUS_FRESH_SECONDS = 3.0
 
 
 class CaptureStatus:
-  def __init__(self, pm, clock=time.monotonic):
+  def __init__(self, pm, clock=time.monotonic, *, stock_acc=None):
     self.pm = pm
     self.clock = clock
+    self.stock_acc = stock_acc
     self.phase = 'starting'
     self.pid = 0
     self.retry_count = 0
@@ -47,6 +48,10 @@ class CaptureStatus:
         self.warning_error = f'DBC_UNAVAILABLE: {type(error).__name__}'
 
   def observe_frames(self, frames):
+    if self.phase == 'suspended':
+      return
+    if self.stock_acc is not None:
+      self.stock_acc.submit_flexray(frames, int(self.clock() * 1e9))
     if self.warning is None:
       return
     stamp = int(self.clock() * 1e9)
@@ -62,11 +67,23 @@ class CaptureStatus:
   def warning_snapshot(self, now):
     result = self.warning.snapshot(int(now * 1e9)) if self.warning is not None else {
       'version': 1, 'valid': False, 'requested': False, 'reason': self.warning_error}
-    if self.phase in ('starting', 'retrying', 'stopped') or self.warning_error:
+    if self.phase in ('starting', 'retrying', 'stopped', 'suspended') or self.warning_error:
       result = dict(result, valid=False, c2Valid=False, reason=self.warning_error or self.phase.upper())
     return result
 
+  def suspend_capture(self, reason):
+    if self.stock_acc is not None:
+      self.stock_acc.invalidate_native(reason)
+    if self.warning is not None:
+      self.warning.reset(int(self.clock() * 1e9))
+    self.phase, self.last_error = 'suspended', reason
+    self.last_read = self.last_frame = 0.
+    self.rates = {4: 0., 6: 0.}
+    self.publish(force=True)
+
   def starting(self, pid):
+    if self.stock_acc is not None:
+      self.stock_acc.invalidate_native('CAPTURE_STARTING')
     if self.warning is not None:
       self.warning.reset(int(self.clock() * 1e9))
     if self.warning_error == 'OBSERVER_ERROR':
@@ -98,7 +115,7 @@ class CaptureStatus:
         self.counts[src] += count
         if count:
           self.last_frame = max(self.last_frame, received_at)
-    if self.phase not in ('retrying', 'stopped'):
+    if self.phase not in ('retrying', 'stopped', 'suspended'):
       self.phase = 'waiting'
 
   def logger_state(self, ready, frames, byte_count, dropped_frames, dropped_bytes):
@@ -116,18 +133,20 @@ class CaptureStatus:
       self.phase = 'waiting'
 
   def retrying(self, error):
+    if self.stock_acc is not None:
+      self.stock_acc.invalidate_native('CAPTURE_RETRYING')
     self.phase = 'retrying'
     self.retry_count += 1
     self.last_error = self.last_error or str(error)
     self.rates = {4: 0.0, 6: 0.0}
     self.publish(force=True)
 
-  def snapshot(self, now=None):
+  def snapshot(self, now=None, *, stock_acc_snapshot=None):
     now = self.clock() if now is None else now
     state = self.phase
-    if state not in ('retrying', 'stopped') and not self.logger['loggerReady'] and self.logger['startupBufferedFrames']:
+    if state not in ('retrying', 'stopped', 'suspended') and not self.logger['loggerReady'] and self.logger['startupBufferedFrames']:
       state = 'buffering'
-    elif state not in ('retrying', 'stopped') and self.last_frame and 0 <= now - self.last_frame < FRAME_FRESH_SECONDS:
+    elif state not in ('retrying', 'stopped', 'suspended') and self.last_frame and 0 <= now - self.last_frame < FRAME_FRESH_SECONDS:
       state = 'receiving'
     return {'state': state, 'pid': self.pid, 'retryCount': self.retry_count,
             'lastReadMonoTime': int(self.last_read * 1e9), 'lastFrameMonoTime': int(self.last_frame * 1e9),
@@ -136,16 +155,21 @@ class CaptureStatus:
             'src6Rate': self.rates[6] if state == 'receiving' else 0.0,
             'lastError': self.last_error[:1024], 'usbDeliveredBytes': self.usb_bytes,
             'src4ReceivedFrames': self.arrival_counts[4], 'src6ReceivedFrames': self.arrival_counts[6],
-            'oemSteeringWarning': self.warning_snapshot(now)} | self.logger
+            'oemSteeringWarning': self.warning_snapshot(now),
+            'stockAccObservation': (stock_acc_snapshot if stock_acc_snapshot is not None else
+                                    self.stock_acc.snapshot(int(now * 1e9)) if self.stock_acc is not None else
+                                    {'version': 0, 'enabled': False})} | self.logger
 
   def publish(self, force=False):
     now = self.clock()
     warning = self.warning_snapshot(now)
-    signature = tuple(warning.get(k) for k in ('valid', 'requested', 'c2Valid', 'c2M94', 'c2M95', 'c2M97', 'reason'))
+    signature = tuple(warning.get(k) for k in ('valid', 'requested', 'c2Valid', 'c2M94', 'c2M95', 'c2M97',
+                                              'c2M96', 'c2RawVersion', 'reason'))
     changed = signature != self.warning_signature
     # Keep ordinary health at 1 Hz. Active warning heartbeat and bounded state
     # transitions use up to 10 Hz; raw packets are never duplicated in status.
-    interval = .1 if changed or (warning.get('valid') and warning.get('requested')) else 1.
+    stock = self.stock_acc.snapshot(int(now * 1e9)) if self.stock_acc is not None else {}
+    interval = .1 if changed or (warning.get('valid') and warning.get('requested')) or stock.get('enabled') else 1.
     if not force and self.published_at is not None and now - self.published_at < interval:
       return
     dt = now - self.sample_at
@@ -155,7 +179,7 @@ class CaptureStatus:
       self.sample_at = now
     message = messaging.new_message('flexrayStatus')
     message.valid = True
-    message.flexrayStatus = self.snapshot(now)
+    message.flexrayStatus = self.snapshot(now, stock_acc_snapshot=stock or {'version': 0, 'enabled': False})
     self.pm.send('flexrayStatus', message)
     self.published_at = now
     self.warning_signature = signature
@@ -167,7 +191,7 @@ def display_state(status, now, enabled=True, received_at=None):
     return 'disabled'
   if status is None or received_at is None or not 0 <= now - received_at < STATUS_FRESH_SECONDS:
     return 'unavailable'
-  if status.state in ('retrying', 'stopped', 'buffering'):
+  if status.state in ('retrying', 'stopped', 'buffering', 'suspended'):
     return status.state
   last_frame = status.lastFrameMonoTime / 1e9
   if last_frame > 0 and 0 <= now - last_frame < FRAME_FRESH_SECONDS:

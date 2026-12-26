@@ -1,13 +1,14 @@
 """Defender-only menu test bridge. Uses card's existing CAN input and sender."""
-import math
 import time
 from itertools import islice
 
 from opendbc.car.structs import car
 from opendbc.car.landrover.values import CAR, CanBus
 from opendbc.car.landrover.oem_warning_test import WarningTestCommand, WarningTestRequest, MAX_DURATION_NS
+from opendbc.car.landrover.warning_test_modes import Mode, BUILD6, BUILD7_TRIAL, firmware_key, mode_supported, supported_modes
 from openpilot.system.flexray_logd.diagnostics import decode_firmware, FirmwareIdentity
 from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR, lease
+from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningTestDiagnostics
 
 REQUEST = 'DefenderWarningTestRequest'
 STATUS = 'DefenderWarningTestStatus'
@@ -20,30 +21,34 @@ REQUEST_NS = 500_000_000
 
 
 def eligibility(cp, cs, cc, pandas, panda_stamp, control_stamp, now, *, onroad, supported):
-  if cp is None or cp.carFingerprint != CAR.LANDROVER_DEFENDER_2023 or cp.passive or not onroad:
+  """Check a live supported sender, without test-only driving-state policy."""
+  if cp is None or cp.carFingerprint != CAR.LANDROVER_DEFENDER_2023 or not onroad:
     return 'ONROAD_DEFENDER_REQUIRED'
+  if cp.passive:
+    return 'CONTROLLER_NOT_READY'
   if not supported:
     return 'BUILD6_REQUIRED'
   if not all(type(t) is int and 0 <= now - t < FRESH_NS for t in (panda_stamp, control_stamp)):
     return 'STALE_STATE'
-  if not cs.canValid or not cs.standstill or not math.isfinite(cs.vEgo) or abs(cs.vEgo) > .05 or cs.gearShifter != car.CarState.GearShifter.park:
-    return 'PARK_REQUIRED'
-  if cs.cruiseState.enabled or cc.enabled or cc.latActive or cc.longActive:
-    return 'DISENGAGE_REQUIRED'
-  if len(pandas) != 1 or len(cp.safetyConfigs) != 1:
+  if not cs.canValid:
+    return 'CAN_NOT_READY'
+  if len(pandas) != 1:
     return 'PANDA_NOT_READY'
-  p, config = pandas[0], cp.safetyConfigs[0]
-  if (p.safetyModel != car.CarParams.SafetyModel.landrover or p.safetyModel != config.safetyModel or
-      p.safetyParam != config.safetyParam or p.alternativeExperience != cp.alternativeExperience or
-      p.safetyRxChecksInvalid or p.heartbeatLost or p.controlsAllowed or p.controlsAllowedLateral or len(p.faults)):
+  # NO_OUTPUT cannot deliver the existing HUD packet. Do not change Panda modes
+  # to make this optional action available. Faults remain diagnostic state.
+  if pandas[0].safetyModel != car.CarParams.SafetyModel.landrover:
     return 'PANDA_NOT_READY'
   return 'READY'
 
 
-def enqueue(params, action, now, *, controller_start, directory=STATE_DIR):
+def enqueue(params, action, now, *, controller_start, directory=STATE_DIR, mode=Mode.HANDS_DISPLAY, firmware=None):
   """UI only: persist just the next sequence, never an executable START state."""
   if action not in ('start', 'cancel') or type(now) is not int or now < controller_start:
     raise ValueError('Invalid warning test request')
+  selected = Mode(mode)
+  key = firmware_key(firmware) if firmware is not None else BUILD6
+  if action == 'start' and not mode_supported(selected, key):
+    raise ValueError('Selected warning test requires FPGA support')
   with lease(directory / 'warning-test.lock'):
     last = params.get(SEQUENCE)
     if last is None:
@@ -55,6 +60,10 @@ def enqueue(params, action, now, *, controller_start, directory=STATE_DIR):
       if params.put(SEQUENCE, sequence, block=True) not in (None, 0):
         raise OSError('Cannot save warning test sequence')
     value = {'action': action, 'issuedNs': now, 'request': sequence, 'controllerStartNs': controller_start}
+    if action == 'start':
+      value['mode'] = selected.value
+      if firmware is not None:
+        value['firmwareIdentity'] = list(key)
     if params.put(REQUEST, value, block=True) not in (None, 0):
       raise OSError('Cannot send warning test request')
   return value
@@ -75,6 +84,7 @@ class WarningTestBridge:
     self.last_status = None
     self.published = 0
     self.reason = 'STARTING'
+    self.diagnostics = WarningTestDiagnostics('card_bridge')
 
   def observe(self, packets, now):
     # Small read-only observation, with no additional subscriber or CAN copy.
@@ -91,23 +101,31 @@ class WarningTestBridge:
           if stamp > self.identity_stamp:
             if self.identity is not None and identity != self.identity:
               self.request.cancel('FIRMWARE_CHANGED')
+              self.invalid_before = max(self.invalid_before, stamp)
             self.identity, self.identity_stamp = identity, stamp
           return
 
   def update(self, cp, cs, sm, now, *, controller_ready=True):
-    supported = self.identity == SUPPORTED and 0 <= now - self.identity_stamp < IDENTITY_NS
+    key = ((self.identity.major, self.identity.minor, self.identity.patch, self.identity.build_id)
+           if self.identity is not None else None)
+    modes = supported_modes(key) if 0 <= now - self.identity_stamp < IDENTITY_NS else ()
+    supported = bool(modes)
     reason = 'STALE_STATE'
     io_error = False
     menu_visible = False
     panda_faults = []
+    stage = 'offroad_read'
     try:
       if now >= self.poll_at:
         self.poll_at = now + 100_000_000
         self.onroad = self.params.get('IsOffroad') is False
+        stage = 'menu_heartbeat_read'
         self.menu_stamp = self.params.get(MENU_TIME) or 0
+        stage = 'request_read'
         pending = self.params.get(REQUEST)
       else:
         pending = None
+      stage = 'eligibility_check'
       if sm.all_checks(['pandaStates', 'carControl']):
         if len(sm['pandaStates']) == 1:
           panda_faults = [str(fault) for fault in islice(sm['pandaStates'][0].faults, 3)]
@@ -122,39 +140,57 @@ class WarningTestBridge:
         self.request.cancel(reason)
         self.invalid_before = max(self.invalid_before, now)
       if pending is not None:
-        if (not isinstance(pending, dict) or set(pending) != {'action', 'issuedNs', 'request', 'controllerStartNs'} or
+        stage = 'request_validate'
+        required = {'action', 'issuedNs', 'request', 'controllerStartNs'}
+        if (not isinstance(pending, dict) or not required <= set(pending) <= required | {'mode', 'firmwareIdentity'} or
             type(pending['issuedNs']) is not int or type(pending['request']) is not int or
             not 0 <= pending['request'] <= 255 or type(pending['controllerStartNs']) is not int or
             pending['action'] not in ('start', 'cancel')):
           raise ValueError('Invalid warning test request')
         issued = pending['issuedNs']
+        stage = 'request_apply'
         if self.last_issued < issued and self.invalid_before < issued <= now and pending['controllerStartNs'] == self.started:
           self.last_issued = issued
           if self.started <= issued <= now and now - issued < REQUEST_NS:
             if pending['action'] == 'cancel':
               self.request.cancel()
+            elif (Mode(pending.get('mode', Mode.HANDS_DISPLAY)) not in modes or
+                  ('firmwareIdentity' in pending and firmware_key(pending['firmwareIdentity']) != key) or
+                  (key == BUILD7_TRIAL and not {'mode', 'firmwareIdentity'} <= set(pending))):
+              self.request.cancel('MODE_UNSUPPORTED')
+              reason = 'MODE_UNSUPPORTED'
             elif reason == 'READY':
               self.request.start(now, supported=True, allowed=True, request_number=pending['request'],
-                                 deadline_ns=issued + MAX_DURATION_NS)
+                                 deadline_ns=issued + MAX_DURATION_NS, mode=Mode(pending.get('mode', Mode.HANDS_DISPLAY)))
+      stage = 'command_build'
       command = self.request.command(now, supported=supported, allowed=reason == 'READY')
-    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as error:
+      self.diagnostics.failed(stage, error, now)
       self.request.cancel('REQUEST_ERROR')
       self.invalid_before = max(self.invalid_before, now)
       reason, io_error = 'REQUEST_ERROR', True
       command = WarningTestCommand()
     self.reason = reason
     status = {'controllerStartNs': self.started, 'supported': supported, 'eligible': reason == 'READY' and not io_error,
+              'supportedModes': [mode.value for mode in modes],
+              'activeMode': self.request.mode.value if self.request.deadline is not None else None,
+              'firmwareIdentity': list(key) if key is not None else None, 'firmwareObservedNs': self.identity_stamp,
+              'onroadDefender': self.onroad and cp is not None and cp.carFingerprint == CAR.LANDROVER_DEFENDER_2023,
               'eligibilityReason': reason,
               'pandaFaults': panda_faults,
               'reason': reason if reason != 'READY' else self.request.reason, 'active': self.request.deadline is not None,
               'deadlineNs': self.request.deadline or 0, 'request': self.request.request, 'issuedNs': self.last_issued}
     if status != self.last_status or (menu_visible and now - self.published >= 500_000_000):
       try:
-        self.params.put(STATUS, dict(status, updatedNs=now))
+        if self.params.put(STATUS, dict(status, updatedNs=now)) not in (None, 0):
+          raise OSError('Cannot publish warning test status')
         self.last_status, self.published = status, now
-      except (OSError, RuntimeError, ValueError):
+      except (OSError, RuntimeError, ValueError) as error:
+        self.diagnostics.failed('status_write', error, now)
         # Optional test failure must not interrupt card or alter vehicle controls.
         self.request.cancel('STATUS_ERROR')
         self.invalid_before = max(self.invalid_before, now)
         return None
+      if not io_error:
+        self.diagnostics.recovered(now)
     return command if supported and not io_error else None

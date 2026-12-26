@@ -57,7 +57,7 @@ def load_release(directory=None, trusted=None, profiles=None, *, release_id=DEFA
   assets = verify_bundle(directory, fingerprint if trusted is None else trusted)
   manifest = bundle_manifest(assets)
   expected = EXPECTED_RELEASE if release_id == DEFAULT_RELEASE_ID else release.expected_manifest
-  if any(manifest.get(key) != value for key, value in expected.items()):
+  if any(type(manifest.get(key)) is not type(value) or manifest[key] != value for key, value in expected.items()):
     raise ValueError('FPGA manifest does not match the host-pinned release metadata')
   profile = (BOARD_PROFILES if profiles is None else profiles).get(manifest['programmer_profile'])
   if profile is None:

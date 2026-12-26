@@ -17,8 +17,8 @@ def test_old_ccm_state_cannot_restore_calculations_or_change_corrected_values(sc
   record = bounded_record(scene.widget._journal_pending)
   assert 'ccm_primary_comparison' not in record and 'ccm_primary_comparison' not in record['context']
   assert not hasattr(scene.widget, '_ccm_comparison')
-  assert record['radar_distance_basis']['offset_m'] == 4.82
-  assert next(c for c in record['context']['readout_cells'] if c['role']=='radar' and c['quantity']=='distance')['text']=='25.2'
+  assert record['radar_distance_basis']['offset_m'] == 4.08
+  assert next(c for c in record['context']['readout_cells'] if c['role']=='radar' and c['quantity']=='distance')['text']=='25.9'
 
 
 def test_old_setting_is_preserved_but_no_menu_reads_or_updates_it(panel):

@@ -5,6 +5,7 @@ from openpilot.common.hardware import HARDWARE
 from opendbc.car.landrover.values import CAR
 from openpilot.selfdrive.ui.onroad.defender_lead_markers import DefenderLeadMarkers
 from openpilot.selfdrive.ui.onroad.defender_gear import DefenderGearReadout
+from openpilot.selfdrive.ui.landrover.stock_acc import StockAccRenderer
 from openpilot.selfdrive.ui.landrover.fpga_notice import OnroadFpgaNotice
 from openpilot.selfdrive.ui.landrover.oem_warning import OemWarningRenderer
 from openpilot.selfdrive.ui.landrover.camera_metadata import CameraFrameMetadata
@@ -72,6 +73,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._gear_readout = DefenderGearReadout() if HARDWARE.get_device_type() == "tici" else None
     self._fpga_notice = OnroadFpgaNotice()
     self._oem_warning = OemWarningRenderer() if HARDWARE.get_device_type() == "tici" else None
+    self._stock_acc = StockAccRenderer() if HARDWARE.get_device_type() == "tici" else None
     self._hud_renderer = HudRenderer()
     self._flexray_status_renderer = FlexrayStatusRenderer()
     self.alert_renderer = AlertRenderer()
@@ -153,6 +155,12 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self._oem_warning.render(self._content_rect,
                                allowed=(alert is None or alert.size == 0)
                                        and not (self._lane_preference and self._lane_preference.is_open))
+    stock_acc = getattr(self, '_stock_acc', None)
+    if stock_acc is not None:
+      stock_acc.render(self._content_rect,
+                       allowed=(alert is None or alert.size == 0
+                                or (gui_app.sunnypilot_ui() and is_low_speed_notice(alert.alert_type, alert.size)))
+                               and not (self._lane_preference and self._lane_preference.is_open))
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds

@@ -12,7 +12,8 @@ from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preferenc
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_PARAM
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
-from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets import Widget, DialogResult
+from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.sunnypilot.widgets.list_view import (ListItemSP, ButtonActionSP, toggle_item_sp as toggle_item,
                                                            multiple_button_item_sp as multiple_button_item, button_item_sp as button_item)
@@ -162,6 +163,14 @@ class LandRoverLayout(Widget):
       self.items.extend(rows)
       from openpilot.selfdrive.ui.landrover.warning_test import WarningTestMenu
       self._warning_test_menu = WarningTestMenu(self._params)
+      self._warning_mode_selector = LanePreferenceItem(
+        title=lambda: tr('Warning test item') + ': ' + self._warning_test_menu.selection_label(),
+        description=self._warning_test_menu.mode_description,
+        action_item=ButtonActionSP(lambda: tr('Select'), enabled=self._warning_test_menu.selection_enabled),
+        callback=self._choose_warning_test,
+      )
+      self._warning_mode_selector.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+      self.items.append(self._warning_mode_selector)
       # Reuse the brand's always-described item so a disabled test explains why.
       self._oem_warning_test = WarningTestItem(
         menu=self._warning_test_menu,
@@ -199,6 +208,19 @@ class LandRoverLayout(Widget):
       self.items.append(self._fpga_card)
     self._scroller = Scroller(self.items, line_separator=True, spacing=0)
     self._update_state()
+
+  def _choose_warning_test(self):
+    if selected_platform(ui_state) != CAR.LANDROVER_DEFENDER_2023 or not self._warning_test_menu.selection_enabled():
+      return
+    options = {label: mode for mode, label in self._warning_test_menu.choices()}
+
+    def choose(result):
+      if (result == DialogResult.CONFIRM and dialog.selection in options and
+          selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023):
+        self._warning_test_menu.select(options[dialog.selection])
+
+    dialog = MultiOptionDialog(tr('Warning test item'), list(options), self._warning_test_menu.selection_label(), callback=choose)
+    gui_app.push_widget(dialog)
 
   def _render(self, rect):
     self._scroller.render(rect)

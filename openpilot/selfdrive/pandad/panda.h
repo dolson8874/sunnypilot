@@ -14,6 +14,7 @@
 #include "panda/board/health.h"
 #include "panda/board/can.h"
 #include "selfdrive/pandad/panda_comms.h"
+#include "selfdrive/pandad/can_irq_diagnostics.h"
 
 #define USB_TX_SOFT_LIMIT   (0x100U)
 #define USBPACKET_MAX_SIZE  (0x40)
@@ -46,6 +47,7 @@ struct can_frame {
 class Panda {
 private:
   std::unique_ptr<PandaCommsHandle> handle;
+  CanIrqDiagnostics can_irq_diagnostics;
 
 public:
   explicit Panda(std::string serial, bool external_red = false);
@@ -68,6 +70,7 @@ public:
   uint16_t get_fan_speed();
   void set_ir_pwr(uint16_t ir_pwr);
   std::optional<health_t> get_state();
+  void poll_can_irq_diagnostics(uint64_t now);
   std::optional<can_health_t> get_can_state(uint16_t can_number);
   void set_loopback(bool loopback);
   std::optional<std::vector<uint8_t>> get_firmware_version();

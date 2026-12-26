@@ -8,7 +8,7 @@ from openpilot.selfdrive.ui.landrover.tests.test_marker_stability import NOW, PE
 def observation(*args, **kwargs):
   # This module's trajectories are expressed in analysis coordinates. Construct
   # a raw sensor observation so the unchanged geometry tests retain that scene.
-  kwargs['distance'] = kwargs.get('distance',30.)+4.82
+  kwargs['distance'] = kwargs.get('distance',30.)+4.08
   return raw_observation(*args, **kwargs)
 
 

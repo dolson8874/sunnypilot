@@ -33,6 +33,48 @@ def test_observation_publish_roundtrip_expiry_and_no_new_publisher():
   assert all(name == 'flexrayStatus' for name, _ in sent)
 
 
+def test_m96_only_transitions_use_existing_bounded_status_and_schema():
+  t, clock, sent = setup()
+  t.phase = 'receiving'
+  t.observe_frames([{'address': t.warning.address, 'src': 6, 'dat': frame(2, c2_m96=True)}])
+  clock[0] += .11
+  t.publish()
+  with messaging.log.Event.from_bytes(sent[-1][1]) as event:
+    w = event.flexrayStatus.oemSteeringWarning
+    assert w.version == 1 and w.c2RawVersion == 1 and w.c2Valid and w.c2M96
+    assert not w.valid and not w.requested
+  count = len(sent)
+  clock[0] += .01
+  t.observe_frames([{'address': t.warning.address, 'src': 6, 'dat': frame(10, c2_m96=False)}])
+  t.publish()
+  assert len(sent) == count  # New raw transitions cannot exceed the existing 10 Hz bound.
+  clock[0] += .10
+  t.publish()
+  assert len(sent) == count + 1
+  with messaging.log.Event.from_bytes(sent[-1][1]) as event:
+    w = event.flexrayStatus.oemSteeringWarning
+    assert w.c2RawVersion == 1 and w.c2Valid and not w.c2M96
+  t.phase = 'stopped'
+  t.publish(force=True)
+  assert not t.snapshot()['oemSteeringWarning']['c2Valid']
+  assert all(name == 'flexrayStatus' for name, _ in sent)
+
+
+def test_old_record_m96_is_unknown_and_unsupported_raw_version_does_not_hide_c1():
+  from openpilot.selfdrive.ui.landrover.oem_warning import warning_active
+  event = messaging.new_message('flexrayStatus')
+  event.flexrayStatus.oemSteeringWarning = {
+    'version': 1, 'source': 6, 'sourceEpoch': 9_000_000_000, 'valid': True,
+    'requested': True, 'observedMonoTime': 10_000_000_000, 'c2Valid': True,
+  }
+  decoded = messaging.log_from_bytes(event.to_bytes())
+  w = decoded.flexrayStatus.oemSteeringWarning
+  assert w.c2RawVersion == 0 and not w.c2M96
+  assert warning_active(decoded.flexrayStatus, 10_100_000_000, 10_100_000_000)
+  event.flexrayStatus.oemSteeringWarning.c2RawVersion = 99
+  assert warning_active(event.flexrayStatus, 10_100_000_000, 10_100_000_000)
+
+
 def test_stopping_and_restarting_never_reuse_old_warning():
   t, clock, sent = setup()
   frames = [{'address': t.warning.address, 'src': 6, 'dat': frame()}]

@@ -31,7 +31,7 @@ class Release:
 
   @property
   def expected_manifest(self):
-    return {
+    expected = {
       'firmware_version': self.firmware_version,
       'build_id': self.build_id,
       'image_bytes': self.image_bytes,
@@ -42,9 +42,17 @@ class Release:
       'board_model': 'flexrayGateway',
       'board_revision': None,
     }
+    if self.id == 'build7-warning-test-nolog':
+      expected.update(profile='warning_test_nolog', trial_only=True, raw_logging=False)
+    return expected
 
 
 RELEASES = {
+  'build7-warning-test-nolog': Release(
+    'build7-warning-test-nolog', 7, 588640, 'e6ffd92cac4582c8d2c265a66fa7181b55b7b08ecb1f6a80172c77420b0498d6',
+    '38edab76b7451f41971069f35e90a86edc0124f8', BUNDLE_DIR / 'build7-warning-test-nolog',
+    write_region_end=0x90000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build7-trial-v1',
+  ),
   'build6': Release(
     'build6', 6, 1460968, '1f9c119464004828460cd3b141cb38f7d6ece7a4f27140709ae63287f688c370', '27b2d23e017c3d4d175a5578bd6331f9b8cf3dd0', BUNDLE_DIR,
     write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build6-v1',

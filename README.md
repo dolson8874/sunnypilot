@@ -962,7 +962,7 @@ Motion polls never count as new scans or promote another lead.
 
 The numeric panel has two fixed rows: green model distance and relative speed
 above cyan radar candidate distance and relative speed. The radar analysis
-uses **raw distance minus 4.82 m**, exactly once, for candidate geometry,
+uses **raw distance minus 4.08 m**, exactly once, for candidate geometry,
 marker projection and distance readout. Raw radar observations and relative speed stay unchanged. Nonpositive
 corrected ranges remain in the audit but are not forward candidates or markers.
 The fixed offset was selected by the user from the earlier one-point experiment;
@@ -1012,5 +1012,102 @@ sampling, expiry and source-generation rules remain in force.
 
 CCM H+/H- and vertical comparison calculations and their menu have been removed.
 Raw CAN/DBC data and older recorded JSON remain available for analysis; the
-shared raw-minus-4.82 m radar analysis range remains active. Restart all services
+shared raw-minus-4.08 m radar analysis range remains active. Restart all services
 after rebuilding so the UI and observer use the same implementation.
+
+### Defender stock ACC observation (C3 FlexRay WIP)
+
+With FlexRay logging enabled on an identified Defender, the optional read-only observer
+combines CAN1 cruise HUD, CAN0 wheel/pedal observations and native FlexRay switch
+history. Existing Developer UI enables its two-line onroad display; other warnings
+and the lane preference editor take precedence. Stop history retains observed RES
+or pedal input until movement, and distinguishes incomplete input history from
+no observed input. A recorded RES history is not a current launch request.
+
+The existing `flexrayStatus.stockAccObservation` rlog field records per-input receipt
+times, validity, raw observations, stop intervals and classification times at up to
+10 Hz. It uses the existing status publisher; there is no extra video capture or
+raw CAN file. With capture disabled, missing native inputs, or an old schema,
+observations remain unavailable or partial. These diagnostic classifications do
+not authorize launch, brake hold, MADS, or vehicle control.
+
+### Offline warning validation fixtures
+
+The C3 FlexRay WIP includes a PC-only envelope-copy tool for reviewing the
+M70/M94/M95/M96/M97/M120 warning hypotheses. These mode names are not FPGA
+opcodes. Only the existing M70 warning test is supported by build6; the copy
+tool does not enable other tests on a device or send packets.
+
+```bash
+python -m openpilot.selfdrive.car.landrover.warning_bench_cli --list
+python -m openpilot.selfdrive.car.landrover.warning_bench_cli --template hands_end_with_m94 > /tmp/warning-plan.json
+python -m openpilot.selfdrive.car.landrover.warning_bench_cli --input /tmp/warning-plan.json --output /tmp/warning-copies.jsonl --simulate
+```
+
+Without `--simulate`, frames remain unchanged. Templates are synthetic; they
+contain no original driving data. Outputs retain original/derived envelopes,
+mode, phase, source epoch, receive/evaluation times and input identifiers.
+A complete result ends with `offline_fixture_end`; a file without this footer
+is incomplete. This footer establishes file completeness, not trial success or
+physical output. Unchecked CRC fields are null, including default passthrough. Existing output and input files are never overwritten.
+
+With fixture simulation active, the tool validates CRCs, preserves unrelated
+bytes, and stops changes on a
+received warning among the six selected fields, invalid/stale input, reset,
+cancel or the fixed three-second deadline. Other warning encodings remain
+unknown. No UI worker, vehicle control, Panda permission, firmware image or
+live transport is added. Separate cluster-bench validation and explicit device
+execution are required before any additional physical test mode is used.
+
+Complete-copy validation does not establish cut-through FPGA timing. The C2
+inner checksum precedes its protected data; the PC tests include equal-prefix
+inputs that require different early output checksums. No buffering, CDC,
+command layout or additional live firmware mode is implemented by this tool.
+
+### C3 warning test selection
+
+Vehicle -> Land Rover now has one Warning test item selector and a shared
+Start test / Cancel test action. Choose one of the eleven single/combined
+experiments or the additional M94-only experiment (twelve choices total).
+Selection alone sends nothing and never runs the list automatically. The
+selection remains in UI memory only and cannot change during a pending or
+active request. The old separate sound placeholder is consolidated into this list.
+
+Build6 supports only M70; the separate build7 warning-only trial supports all
+twelve choices after fresh, exact firmware identification. Both the request
+writer and card reader reject unsupported modes without translating them to
+M70. Build7 includes the corresponding wire operations and C2 same-frame
+checksum implementation. A selected menu entry or a bounded request is not
+evidence of an actual cluster message, sound, or ECU completion.
+
+### Build7 warning-only trial image
+
+Vehicle -> Land Rover -> FPGA firmware -> Select firmware now includes
+Build 7 (warning tests, no raw logging). The normal default remains build6;
+build5 restoration remains available. Build7 is a separate experimental image
+(2.0.0/build7, source 38edab76), with a 4us DADC look-ahead. Digital FPGA
+checks do not establish board I/O, network slot margin or cluster/chime behavior.
+
+After fresh CAN1 identification, all twelve individually selected warning
+tests use the published DBC operations 0x11 through 0x1C. Build6 continues to
+support M70 only. No selection starts a test automatically. Unknown/stale
+identity, changing firmware, closing the menu or losing current guards stops
+the request; recovery alone cannot replay it. Cleanup modes run internally
+for nominally 0.990-1.000s then at most three valid C2 observations; the device
+reports the bounded request, not an FPGA/ECU completion acknowledgement.
+
+Build7 provides no raw source4/5/6 stream or eight-page logging statistics.
+The collector suppresses native SPI capture/retries once card reports a fresh
+exact build7 identity. Existing recording settings are retained. Before the
+first identity observation a normal capture attempt may already have started;
+it is stopped when the trial is identified. Capture remains held after that
+identity becomes unavailable and resumes only on fresh known build5/build6
+evidence or a new collection process. Old raw warning/BCM/RES observations
+are invalidated, while the existing vehicle CAN and CAN1 radar remain separate.
+No state is fabricated to replace absent raw packets or statistics.
+
+The shared radar analysis range now subtracts **4.08m**, exactly once, for
+selection, projection and readout. Raw radar observations and model leadOne
+remain unchanged. The distance basis has a new identifier/revision so old
+4.82m analyses remain distinguishable. This is the user-selected analysis
+offset, not a universal vehicle calibration.
