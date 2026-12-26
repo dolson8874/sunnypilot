@@ -29,6 +29,32 @@ class LanePreferenceItem(ListItemSP):
       self._rect.height = self.get_item_height(self._font, max(0, int(self._rect.width - 2 * style.ITEM_PADDING)))
 
 
+class WarningTestItem(LanePreferenceItem):
+  """Own the menu heartbeat in Vehicle's existing item lifecycle."""
+  def __init__(self, *args, menu, **kwargs):
+    super().__init__(*args, **kwargs)
+    self._menu = menu
+    self._shown = False
+
+  def show_event(self):
+    super().show_event()
+    self._shown = True
+    self.refresh()
+
+  def hide_event(self):
+    self._shown = False
+    self._menu.hide()
+    super().hide_event()
+
+  def refresh(self):
+    if self._shown and self.is_visible and not ui_state.is_offroad():
+      if not self._menu.visible:
+        self._menu.show()
+      self._menu.tick()
+    else:
+      self._menu.hide()
+
+
 def rr2017_selected():
   return selected_platform(ui_state) == CAR.RANGEROVER_VOGUE_2017
 
@@ -53,7 +79,6 @@ class LandRoverLayout(Widget):
     self._params = Params()
     self._refresh_at = 0.
     self._external_focus = on_focus
-    self._warning_test_shown = False
     self._bindings = []
     self.items = []
 
@@ -138,7 +163,8 @@ class LandRoverLayout(Widget):
       from openpilot.selfdrive.ui.landrover.warning_test import WarningTestMenu
       self._warning_test_menu = WarningTestMenu(self._params)
       # Reuse the brand's always-described item so a disabled test explains why.
-      self._oem_warning_test = LanePreferenceItem(
+      self._oem_warning_test = WarningTestItem(
+        menu=self._warning_test_menu,
         title=lambda: tr("Vehicle warning test"), description=self._warning_test_menu.description,
         action_item=ButtonActionSP(self._warning_test_menu.label, enabled=self._warning_test_menu.enabled),
         callback=self._warning_test_menu.click,
@@ -188,9 +214,6 @@ class LandRoverLayout(Widget):
   def hide_event(self):
     super().hide_event()
     self._scroller.hide_event()
-    self._warning_test_shown = False
-    if FEATURES.flexray:
-      self._warning_test_menu.hide()
 
   def focus_fpga(self):
     if self._fpga_card is not None:
@@ -202,9 +225,6 @@ class LandRoverLayout(Widget):
   def show_event(self):
     super().show_event()
     self._scroller.show_event()
-    self._warning_test_shown = True
-    if FEATURES.flexray and not ui_state.is_offroad():
-      self._warning_test_menu.show()
     self._refresh_at = 0.
     self._update_state()
 
@@ -214,12 +234,7 @@ class LandRoverLayout(Widget):
       return
     self._refresh_at = now + .5
     if FEATURES.flexray:
-      if self._warning_test_shown and not ui_state.is_offroad():
-        if not self._warning_test_menu.visible:
-          self._warning_test_menu.show()
-        self._warning_test_menu.tick()
-      else:
-        self._warning_test_menu.hide()
+      self._oem_warning_test.refresh()
     self.lane_preference_control.current_value = current_lane_preference()
     for key, item in self._bindings:
       value = self._params.get_bool(key)

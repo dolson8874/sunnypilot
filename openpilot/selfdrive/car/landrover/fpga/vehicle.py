@@ -2,6 +2,7 @@
 import time
 import math
 from dataclasses import dataclass, field
+from itertools import islice
 
 
 @dataclass
@@ -42,6 +43,27 @@ class LiveGuard:
     self.unknown_panda = log.PandaState.PandaType.unknown
     self.sm = messaging.SubMaster(['deviceState', 'managerState', 'pandaStates', 'peripheralState'])
     self.last_evidence = None
+
+  def observe_panda(self) -> dict:
+    """Read existing telemetry only; absence/staleness never changes update gates."""
+    self.sm.update(0)
+    now = time.monotonic()
+    stamp = self.sm.logMonoTime['pandaStates'] / 1e9
+    sample = {'captured_at': now, 'sample_at': stamp if stamp > 0 else None,
+              'age_seconds': now - stamp if 0 < stamp <= now else None,
+              'valid': bool(self.sm.valid['pandaStates']), 'alive': bool(self.sm.alive['pandaStates']), 'pandas': []}
+    for panda in islice(self.sm['pandaStates'], 2):
+      item = {'panda_type': str(getattr(panda, 'pandaType', 'unknown'))[:64],
+              'uptime': getattr(panda, 'uptime', None),
+              'safety_model': str(getattr(panda, 'safetyModel', 'unknown'))[:64],
+              'faults': [str(fault)[:64] for fault in islice(getattr(panda, 'faults', ()), 8)], 'can': []}
+      for name in ('canState0', 'canState1', 'canState2'):
+        can = getattr(panda, name, None)
+        item['can'].append({key: getattr(can, key, None) for key in (
+          'totalErrorCnt', 'totalTxLostCnt', 'totalRxLostCnt', 'canCoreResetCnt',
+          'irq0CallRate', 'irq1CallRate', 'irq2CallRate')})
+      sample['pandas'].append(item)
+    return sample
 
   def check(self) -> None:
     self.sm.update(0)

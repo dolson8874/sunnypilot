@@ -30,6 +30,7 @@ class WarningTestMenu:
     except (OSError, RuntimeError, ValueError):
       self.error = True
     self.visible = False
+    self.status = None
 
   def tick(self):
     if not self.visible:
@@ -39,7 +40,9 @@ class WarningTestMenu:
       return
     self.last_poll = now
     try:
-      self.params.put(MENU_TIME, now)
+      # Do not leave a queued heartbeat that can overwrite hide()'s zero later.
+      # This runs only while the device menu is open, at the existing poll rate.
+      self.params.put(MENU_TIME, now, block=True)
       value = self.params.get(STATUS)
       self.status = value if (isinstance(value, dict) and type(value.get('updatedNs')) is int
                               and 0 <= now - value['updatedNs'] < 1_000_000_000
@@ -80,15 +83,31 @@ class WarningTestMenu:
   def description(self):
     if self.error:
       return tr('Test request failed. Try again.')
+    if not self.visible:
+      return tr('Open this menu onroad to check test readiness.')
     if self.pending is not None or self.active():
       return tr('Warning test requested (maximum 3 seconds). Cluster text and sound require observation.')
-    if self.status is None:
-      return tr('Connect the vehicle and wait for the test status.')
-    reason = self.status.get('reason')
+    if not self.fresh():
+      return tr('Waiting for current vehicle/Panda status. If this continues, close and reopen Vehicle settings.')
+    reason = self.status.get('eligibilityReason', self.status.get('reason'))
     if reason == 'BUILD6_REQUIRED' or self.status.get('supported') is not True:
       return tr('FPGA 2.0.0/build6 must be received before testing.')
-    if reason in ('CONTROLLER_NOT_READY', 'PANDA_NOT_READY'):
+    if reason == 'CONTROLLER_NOT_READY':
       return tr('Vehicle/Panda not ready. Dashcam/NO_OUTPUT cannot send tests.')
+    if reason == 'PANDA_NOT_READY':
+      faults = self.status.get('pandaFaults')
+      if isinstance(faults, list) and faults and all(isinstance(fault, str) for fault in faults[:3]):
+        names = ', '.join(fault[:64] for fault in faults[:3])
+        return tr('Panda fault: {}. Check Panda before testing.').format(names)
+      return tr('Panda safety configuration or CAN reception is not ready.')
+    if reason == 'STALE_STATE':
+      return tr('Vehicle/Panda status expired. Wait for current data before testing.')
+    if reason == 'PARK_REQUIRED':
+      return tr('Stop in P with valid vehicle CAN reception.')
+    if reason == 'DISENGAGE_REQUIRED':
+      return tr('Turn off steering assistance and cruise control before testing.')
+    if reason in ('MENU_CLOSED', 'REQUEST_ERROR'):
+      return tr('Test status unavailable. Close and reopen Vehicle settings.')
     if self.status.get('eligible') is not True:
       return tr('Onroad only: park in P, stop the vehicle, and disengage steering and cruise control.')
     return tr('Request the vehicle hands-on warning for up to 3 seconds. No steering or cruise activation.')

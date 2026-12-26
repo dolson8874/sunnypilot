@@ -51,6 +51,56 @@ def test_live_offroad_guard_initializes_without_can_subscription_or_vehicle_dbc(
   assert guard.last_evidence['offroad'] and guard.last_evidence['voltage_mV'] == 0
 
 
+def test_panda_update_observation_is_bounded_read_only_and_marks_age(live_guard):
+  guard, now, _ = live_guard
+  sample = SimpleNamespace(pandaType=log.PandaState.PandaType.dos, uptime=925,
+                           safetyModel='noOutput',
+                           faults=['interruptRateCan2'] * 50,
+                           canState1=SimpleNamespace(totalErrorCnt=66252, irq1CallRate=2500))
+  guard.sm['pandaStates'] = [sample] * 10
+  observation = guard.observe_panda()
+  assert len(observation['pandas']) == 2 and len(observation['pandas'][0]['faults']) == 8
+  assert observation['pandas'][0]['uptime'] == 925
+  assert observation['pandas'][0]['can'][1]['totalErrorCnt'] == 66252
+  assert observation['valid'] is False and observation['alive'] is False
+  assert observation['sample_at'] == 9.9 and observation['age_seconds'] == pytest.approx(.1)
+  now[0] = 13.
+  assert guard.observe_panda()['age_seconds'] == pytest.approx(3.1)
+  assert sample.faults == ['interruptRateCan2'] * 50
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_program_records_before_after_panda_without_new_gates_or_boot_confirmation(job_setup, fails):
+  factory, events, *_ = job_setup
+  job = factory()
+  previous_factory = job.guard_factory
+  source = {'sample_at': 10., 'pandas': [{'faults': []}]}
+  observations = []
+  def observe():
+    if fails:
+      raise RuntimeError('injected telemetry failure')
+    source['pandas'][0]['faults'] = [] if not observations else ['interruptRateCan2']
+    observations.append(True)
+    return source
+  def new_guard(params):
+    guard = previous_factory(params)
+    guard.observe_panda = observe
+    return guard
+  job.guard_factory = new_guard
+  job.run('program', '1-2', programmer.Device('1-2', 'test', 1, 3).token)
+  status = maintenance.read_status(job.directory)
+  assert status['phase'] == 'awaiting_onroad' and status['boot_verified'] is False
+  evidence = status['panda_update_diagnostics']
+  assert set(evidence) == {'before_helper', 'after_helper', 'after_reboot'}
+  if fails:
+    assert all(value['available'] is False for value in evidence.values())
+  else:
+    assert evidence['before_helper']['pandas'][0]['faults'] == []
+    assert evidence['after_helper']['pandas'][0]['faults'] == ['interruptRateCan2']
+    assert evidence['after_reboot']['sample_at'] == evidence['before_helper']['sample_at']
+  assert [event for event in events if event != 'guard'] == ['probe', 'program', 'verify', 'reboot']
+
+
 @pytest.mark.parametrize('change', ['flag', 'started', 'device_invalid', 'device_stale', 'manager_stale', 'process', 'controls'])
 def test_live_guard_rechecks_offroad_and_processes_during_work(live_guard, change):
   guard, _, flags = live_guard

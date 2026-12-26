@@ -1,6 +1,7 @@
 """Defender-only menu test bridge. Uses card's existing CAN input and sender."""
 import math
 import time
+from itertools import islice
 
 from opendbc.car.structs import car
 from opendbc.car.landrover.values import CAR, CanBus
@@ -98,6 +99,7 @@ class WarningTestBridge:
     reason = 'STALE_STATE'
     io_error = False
     menu_visible = False
+    panda_faults = []
     try:
       if now >= self.poll_at:
         self.poll_at = now + 100_000_000
@@ -107,6 +109,8 @@ class WarningTestBridge:
       else:
         pending = None
       if sm.all_checks(['pandaStates', 'carControl']):
+        if len(sm['pandaStates']) == 1:
+          panda_faults = [str(fault) for fault in islice(sm['pandaStates'][0].faults, 3)]
         reason = eligibility(cp, cs, sm['carControl'], sm['pandaStates'], sm.logMonoTime['pandaStates'],
                              sm.logMonoTime['carControl'], now, onroad=self.onroad, supported=supported)
       menu_visible = type(self.menu_stamp) is int and 0 < self.menu_stamp <= now and now - self.menu_stamp < 1_000_000_000
@@ -140,6 +144,8 @@ class WarningTestBridge:
       command = WarningTestCommand()
     self.reason = reason
     status = {'controllerStartNs': self.started, 'supported': supported, 'eligible': reason == 'READY' and not io_error,
+              'eligibilityReason': reason,
+              'pandaFaults': panda_faults,
               'reason': reason if reason != 'READY' else self.request.reason, 'active': self.request.deadline is not None,
               'deadlineNs': self.request.deadline or 0, 'request': self.request.request, 'issuedNs': self.last_issued}
     if status != self.last_status or (menu_visible and now - self.published >= 500_000_000):

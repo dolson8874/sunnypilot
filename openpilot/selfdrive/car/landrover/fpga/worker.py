@@ -10,6 +10,7 @@ import tempfile
 import time
 import re
 from collections import deque
+from copy import deepcopy
 from pathlib import Path
 
 from opendbc.car.landrover.firmware_bundle import ASSET_NAMES, verify_bundle, bundle_manifest
@@ -225,6 +226,15 @@ class Job:
       if evidence is not None:
         self.meta['maintenance_evidence'] = evidence
 
+  def observe_panda(self, guard, phase):
+    """Bounded before/after evidence, without configuring/resetting the Panda."""
+    try:
+      observe = getattr(guard, 'observe_panda', None)
+      value = observe() if observe is not None else {'available': False}
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+      value = {'available': False, 'error': 'Panda observation unavailable'}
+    self.meta.setdefault('panda_update_diagnostics', {})[phase] = deepcopy(value)
+
   def wait_for_idle(self, guard):
     deadline = time.monotonic() + 4.
     while True:
@@ -311,9 +321,11 @@ class Job:
         profile = replace(profile, tool=work / 'programmer', bridge=work / 'bridge.bit')
         programmer = self._programmer = self.programmer_factory(profile, selected[0], check)
         self.overall.prepare_done()
+        self.observe_panda(guard, 'before_helper')
         token, programmer.progress = self.progress_callback('probing', 'probe')
         self.report('probing', operation=operation)
         programmer.probe(work)
+        self.observe_panda(guard, 'after_helper')
         self.overall.end(token)
         if operation in ('program', 'verify'):
           if operation == 'program':
@@ -343,6 +355,7 @@ class Job:
         after = time.monotonic()
         programmer.progress = None
         programmer.reboot()
+        self.observe_panda(guard, 'after_reboot')
         self.overall.end(token)
         self.meta['reboot_result'] = 'passed'
         # Do not change Panda power saving or safety settings to receive CAN

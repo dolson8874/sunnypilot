@@ -80,6 +80,81 @@ def test_each_guard_blocks_the_test(bad):
                      onroad=onroad, supported=True) != 'READY'
 
 
+@pytest.mark.parametrize('reason,text', [
+  ('STALE_STATE', 'status expired'), ('PARK_REQUIRED', 'Stop in P'),
+  ('DISENGAGE_REQUIRED', 'Turn off steering'), ('MENU_CLOSED', 'Close and reopen'),
+  ('REQUEST_ERROR', 'Close and reopen'), ('BUILD6_REQUIRED', 'build6'),
+  ('CONTROLLER_NOT_READY', 'Dashcam/NO_OUTPUT'), ('PANDA_NOT_READY', 'safety configuration'),
+])
+def test_menu_explains_current_eligibility_separately_from_prior_request(reason, text):
+  params = Store()
+  menu = WarningTestMenu(params, clock=lambda: NOW)
+  menu.show()
+  menu.status = {'updatedNs': NOW, 'controllerStartNs': NOW, 'supported': True,
+                 'eligible': False, 'reason': 'NOT_ALLOWED', 'eligibilityReason': reason}
+  assert text in menu.description()
+  assert not menu.enabled()
+
+
+def test_panda_fault_is_displayed_without_changing_eligibility():
+  cp, cs, sm, params, bridge = setup()
+  sm['pandaStates'][0].faults = ['interruptRateCan2']
+  bridge.update(cp, cs, sm, NOW)
+  assert params[STATUS]['pandaFaults'] == ['interruptRateCan2']
+  assert params[STATUS]['eligibilityReason'] == 'PANDA_NOT_READY'
+  assert not params[STATUS]['eligible']
+  menu = WarningTestMenu(params, clock=lambda: NOW)
+  menu.show()
+  assert 'interruptRateCan2' in menu.description() and not menu.enabled()
+  assert 'NO_OUTPUT' not in menu.description()
+  assert REQUEST not in params
+
+
+def test_panda_fault_text_is_bounded_and_invalid_diagnostics_do_not_enable_test():
+  menu = WarningTestMenu(Store(), clock=lambda: NOW)
+  menu.show()
+  menu.status = {'updatedNs': NOW, 'controllerStartNs': NOW, 'supported': True, 'eligible': False,
+                 'eligibilityReason': 'PANDA_NOT_READY', 'pandaFaults': ['x' * 10000] * 1000}
+  assert len(menu.description()) < 300 and not menu.enabled()
+  menu.status['pandaFaults'] = [None]
+  assert 'safety configuration' in menu.description() and not menu.enabled()
+
+
+def test_menu_distinguishes_closed_missing_and_expired_status():
+  params = Store()
+  menu = WarningTestMenu(params, clock=lambda: NOW)
+  assert 'onroad' in menu.description()
+  menu.show()
+  assert 'Waiting for current' in menu.description() and not menu.enabled()
+  menu.status = {'updatedNs': NOW - 1_000_000_000, 'controllerStartNs': NOW,
+                 'supported': True, 'eligible': True}
+  assert 'Waiting for current' in menu.description() and not menu.enabled()
+  menu.hide()
+  assert menu.status is None
+
+
+def test_delayed_param_writer_cannot_restore_a_closed_menu_heartbeat():
+  class DelayedStore(Store):
+    def __init__(self):
+      super().__init__()
+      self.queued = []
+
+    def put(self, key, value, *, block=False):
+      if block:
+        super().put(key, value)
+      else:
+        self.queued.append((key, value))
+
+  params = DelayedStore()
+  menu = WarningTestMenu(params, clock=lambda: NOW)
+  menu.show()
+  menu.hide()
+  for key, value in params.queued:
+    params[key] = value
+  assert params[MENU_TIME] == 0
+  assert REQUEST not in params
+
+
 @pytest.mark.parametrize('body,bus,address', [('2f02000005000000',1,0x1fa), ('2f01010006000000',1,0x1fa),
  ('2f02000007000000',1,0x1fa), ('2f02000006000000',0,0x1fa), ('2f02000006000000',1,0x800001fa),
  ('2002000006000000',1,0x1fa), ('2f020000060000',1,0x1fa)])

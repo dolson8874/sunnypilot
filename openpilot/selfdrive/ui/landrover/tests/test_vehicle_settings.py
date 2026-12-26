@@ -1,5 +1,6 @@
 """Vehicle hosts the existing items; viewing/selecting must not alter settings."""
 from pathlib import Path
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -51,6 +52,106 @@ def context(tmp_path, monkeypatch):
 
 def stored(params):
   return {p.name:p.read_bytes() for p in Path(params.get_param_path()).iterdir() if p.is_file()}
+
+
+def wait_param(params, key, predicate):
+  deadline = time.monotonic() + 1
+  while not predicate(value := params.get(key)):
+    assert time.monotonic() < deadline, key
+    time.sleep(.005)
+  return value
+
+
+@pytest.mark.parametrize('selection', ['manual', 'automatic'])
+def test_embedded_warning_menu_opens_without_request_and_closes(context, tmp_path, selection):
+  from openpilot.selfdrive.car.landrover.tests.test_warning_test import setup, NOW
+  from openpilot.selfdrive.car.landrover.warning_test import MENU_TIME, STATUS, REQUEST
+  params, state = context
+  state.is_offroad = lambda: False
+  state.CP = car.CarParams(brand='landrover', carFingerprint=CAR.LANDROVER_DEFENDER_2023)
+  if selection == 'manual':
+    params.put('CarPlatformBundle', {'brand': 'landrover', 'platform': CAR.LANDROVER_DEFENDER_2023}, block=True)
+  else:
+    state.CP = car.CarParams(brand='landrover', carFingerprint=CAR.LANDROVER_DEFENDER_2023)
+  params.put_bool('IsOffroad', False, block=True)
+  view = vehicle.VehicleLayout()
+  view._update_state()
+  menu = view._brand_settings.panel._warning_test_menu
+  now = [NOW]
+  menu.clock = lambda: now[0]
+  menu.directory = tmp_path
+  assert not menu.visible and params.get(MENU_TIME) is None
+  view.show_event()
+  wait_param(params, MENU_TIME, lambda value: value == NOW)
+  cp, cs, sm, _, bridge = setup()
+  bridge.params = params
+  bridge.update(cp, cs, sm, NOW)
+  wait_param(params, STATUS, lambda value: isinstance(value, dict) and value['eligible'])
+  now[0] += 210_000_000
+  menu.tick()
+  assert menu.enabled() and menu.status['eligibilityReason'] == 'READY'
+  assert params.get(REQUEST) is None  # Viewing must never start a test.
+  view.hide_event()
+  assert not menu.visible and params.get(MENU_TIME) == 0
+  assert params.get(REQUEST) is None
+  view.show_event()
+  assert view._brand_settings.panel._warning_test_menu is menu and menu.visible
+  view.hide_event()
+
+
+@pytest.mark.parametrize('leave', ['close', 'other_brand', 'rr2017', 'offroad'])
+def test_warning_menu_exit_cancels_and_does_not_resume(context, tmp_path, leave):
+  from openpilot.selfdrive.car.landrover.tests.test_warning_test import NOW
+  from openpilot.selfdrive.car.landrover.warning_test import MENU_TIME, REQUEST
+  params, state = context
+  state.is_offroad = lambda: False
+  state.CP = car.CarParams(brand='landrover', carFingerprint=CAR.LANDROVER_DEFENDER_2023)
+  params.put('CarPlatformBundle', {'brand': 'landrover', 'platform': CAR.LANDROVER_DEFENDER_2023}, block=True)
+  view = vehicle.VehicleLayout()
+  view._update_state()
+  panel = view._brand_settings.panel
+  menu = panel._warning_test_menu
+  menu.clock = lambda: NOW
+  menu.directory = tmp_path
+  view.show_event()
+  wait_param(params, MENU_TIME, lambda value: value == NOW)
+  menu.status = {'updatedNs': NOW, 'controllerStartNs': NOW, 'active': True, 'deadlineNs': NOW + 3_000_000_000}
+  if leave == 'close':
+    view.hide_event()
+  else:
+    if leave == 'offroad':
+      state.is_offroad = lambda: True
+    elif leave == 'rr2017':
+      state.CP = car.CarParams(brand='landrover', carFingerprint=CAR.RANGEROVER_VOGUE_2017)
+      params.put('CarPlatformBundle', {'brand': 'landrover', 'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
+    else:
+      params.put('CarPlatformBundle', {'brand': 'other', 'platform': 'OTHER'}, block=True)
+    panel._refresh_at = 0
+    view._update_state()
+  assert not menu.visible and params.get(MENU_TIME) == 0
+  assert params.get(REQUEST)['action'] == 'cancel'
+  # A fresh view cannot restore the old active status or issue a new START.
+  assert menu.status is None and not menu.enabled()
+
+
+def test_warning_menu_offroad_to_onroad_and_standalone_lifecycle(context):
+  from openpilot.selfdrive.car.landrover.tests.test_warning_test import NOW
+  from openpilot.selfdrive.car.landrover.warning_test import MENU_TIME, REQUEST
+  params, state = context
+  state.CP = car.CarParams(brand='landrover', carFingerprint=CAR.LANDROVER_DEFENDER_2023)
+  params.put('CarPlatformBundle', {'brand': 'landrover', 'platform': CAR.LANDROVER_DEFENDER_2023}, block=True)
+  panel = settings.LandRoverLayout()
+  menu = panel._warning_test_menu
+  menu.clock = lambda: NOW
+  panel.show_event()
+  assert not menu.visible and params.get(MENU_TIME) is None
+  state.is_offroad = lambda: False
+  panel._refresh_at = 0
+  panel._update_state()
+  wait_param(params, MENU_TIME, lambda value: value == NOW)
+  assert menu.visible and not menu.enabled() and params.get(REQUEST) is None
+  panel.hide_event()
+  assert not menu.visible and params.get(MENU_TIME) == 0
 
 
 @pytest.mark.parametrize('platform', [CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017])
