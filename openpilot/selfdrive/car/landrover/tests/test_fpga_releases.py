@@ -1,4 +1,4 @@
-"""Both approved images, rollback receipts and target changes; no USB access."""
+"""Default/restore build6 and explicit trial build10; no USB access."""
 
 import hashlib
 import json
@@ -17,7 +17,7 @@ from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 job_setup = _job_setup
 
 
-@pytest.mark.parametrize('key', ['build6', 'build5', 'build9-warning-cache-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
 def test_each_approved_image_has_independent_metadata_hash_and_release_specific_flash_bounds(key):
   release = get_release(key)
   assets, manifest, profile = worker.load_release(release_id=key)
@@ -35,13 +35,13 @@ def test_unknown_release_never_reaches_a_device_or_becomes_an_arbitrary_path(key
     worker.Job(SimpleNamespace(), release_id=key)
 
 
-def test_saved_selection_is_explicit_and_missing_defaults_to_build6():
+def test_trial_selection_is_explicit_and_missing_defaults_to_build6():
   assert DEFAULT_RELEASE_ID == 'build6'
   values = {}
   params = SimpleNamespace(get=values.get)
   assert selected_release(params).build_id == 6
-  values[RELEASE_PARAM] = 'build5-restore'
-  assert selected_release(params).build_id == 5
+  values[RELEASE_PARAM] = 'build10-warning-counter-logging'
+  assert selected_release(params).build_id == 10
   values[RELEASE_PARAM] = 'corrupt'
   with pytest.raises(ValueError, match='selection'):
     selected_release(params)
@@ -56,7 +56,7 @@ def test_retired_saved_build4_resolves_to_build6_without_rewriting_settings_or_a
     get_release('build4')
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build5'), ('build5', 'build6')])
+@pytest.mark.parametrize('key,other', [('build6', 'build10-warning-counter-logging'), ('build10-warning-counter-logging', 'build6')])
 def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_image(tmp_path, key, other):
   release = get_release(key)
   for name in ('manifest.json', 'defender.bin'):
@@ -69,7 +69,7 @@ def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_ima
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build5'), ('build5', 'build6')])
+@pytest.mark.parametrize('key,other', [('build6', 'build10-warning-counter-logging'), ('build10-warning-counter-logging', 'build6')])
 def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, key, other):
   release = get_release(other)
   for name in ('manifest.json', 'defender.bin'):
@@ -78,7 +78,7 @@ def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, 
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build5', 'build9-warning-cache-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
 @pytest.mark.parametrize('damage', ['bit', 'truncated', 'metadata'])
 def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(tmp_path, key, damage):
   release = get_release(key)
@@ -96,7 +96,7 @@ def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(t
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build5', 'build9-warning-cache-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
 def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline(job_setup, key):
   factory, events, meta, assets, _ = job_setup
   job = factory()
@@ -136,7 +136,7 @@ def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline
   assert not maintenance.blocked(job.directory)
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build5'), ('build5', 'build6')])
+@pytest.mark.parametrize('key,other', [('build6', 'build10-warning-counter-logging'), ('build10-warning-counter-logging', 'build6')])
 def test_only_matching_fresh_identity_completes_each_release_receipt(tmp_path, key, other):
   release = get_release(key)
   assets, _, _ = worker.load_release(release_id=key)
@@ -169,38 +169,38 @@ def test_monitor_switches_target_discards_old_history_and_does_not_request_rollb
   monitor.update(False)
   original = monitor.receiver
   assert monitor.view.target.build_id == 6
-  values[RELEASE_PARAM] = 'build5-restore'
+  values[RELEASE_PARAM] = 'build10-warning-counter-logging'
   clock[0] += 1.0
   monitor.update(False)
   assert original.stopped and monitor.receiver is not original
-  assert monitor.view.target.build_id == 5 and monitor.receiver.release_id == 'build5'
+  assert monitor.view.target.build_id == 10 and monitor.receiver.release_id == 'build10-warning-counter-logging'
   clock[0] += 1.0
   monitor.update(True)
-  identity = FirmwareIdentity(*get_release('build5').identity)
+  identity = FirmwareIdentity(*get_release('build10-warning-counter-logging').identity)
   monitor.receiver.events.extend(((identity, clock[0]), (identity, clock[0] + 0.5)))
   clock[0] += 0.5
   monitor.update(True, force=True)
   assert monitor.view.state == 'matching' and not monitor.view.onroad_due
-  assert monitor.receiver.saved_values[-1]['release'] == get_release('build5').image_sha256
-  rollback_receiver = monitor.receiver
+  assert monitor.receiver.saved_values[-1]['release'] == get_release('build10-warning-counter-logging').image_sha256
+  trial_receiver = monitor.receiver
   values[RELEASE_PARAM] = 'build6'
   clock[0] += 1.0
   monitor.update(False)
-  assert rollback_receiver.stopped and monitor.view.target.build_id == 6 and monitor.policy.record is None
+  assert trial_receiver.stopped and monitor.view.target.build_id == 6 and monitor.policy.record is None
   monitor.stop()
 
 
-def test_build6_recommends_build5_upgrade_but_build5_does_not_automatically_restore_build6():
+def test_upgrade_to_trial_is_explicit_and_restore_is_not_an_automatic_recommendation():
   from openpilot.selfdrive.car.landrover.fpga.update_policy import classify
 
-  three = FirmwareIdentity(*get_release('build5').identity)
-  five = FirmwareIdentity(*get_release('build6').identity)
-  assert classify(three, five) == 'recommended'
-  assert classify(five, three) == 'different'
-  assert classify(FirmwareIdentity(2, 0, 0, 999), five) == 'different'
+  normal = FirmwareIdentity(*get_release('build6').identity)
+  trial = FirmwareIdentity(*get_release('build10-warning-counter-logging').identity)
+  assert classify(normal, trial) == 'recommended'
+  assert classify(trial, normal) == 'different'
+  assert classify(FirmwareIdentity(2, 0, 0, 999), trial) == 'different'
 
 
-@pytest.mark.parametrize('key', ['build6', 'build5', 'build9-warning-cache-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
 def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_subscription(tmp_path, monkeypatch, key):
   import time
   from openpilot.cereal import messaging
@@ -224,10 +224,13 @@ def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_su
     assert not receiver.thread.is_alive()
 
 
-@pytest.mark.parametrize('saved,target', [(None,'build6'),('build4','build6'),('build5','build6'),
-                                         ('build6','build6'),('build3','build5'),('build5-restore','build5')])
-def test_update_and_restore_selection_migration_is_read_only(saved,target):
-  values={} if saved is None else {RELEASE_PARAM:saved}
-  before=dict(values)
-  assert selected_release(SimpleNamespace(get=values.get)).id==target
-  assert values==before
+@pytest.mark.parametrize('saved', [None, 'build3', 'build4', 'build5', 'build5-restore',
+                                    'build6', 'build7-warning-test-nolog', 'build9-warning-cache-logging'])
+def test_retired_saved_selections_default_to_build6_read_only_and_old_jobs_are_rejected(saved):
+  values = {} if saved is None else {RELEASE_PARAM: saved}
+  before = dict(values)
+  assert selected_release(SimpleNamespace(get=values.get)).id == 'build6'
+  assert values == before
+  if saved not in (None, 'build6'):
+    with pytest.raises(ValueError, match='selection'):
+      worker.Job(SimpleNamespace(), release_id=saved)

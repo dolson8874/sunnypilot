@@ -172,9 +172,8 @@ class FpgaUpdateCard(Widget):
   def choose_firmware(self):
     if not self._shown or not self.available() or not self.offroad_ready():
       return
-    options = {tr('Build 6 (update)'): 'build6', tr('Build 5 (restore)'): 'build5',
-               tr('Build 9 (warning tests, FlexRay logging)'): 'build9-warning-cache-logging',
-               tr('Build 7 (warning tests, no raw logging)'): 'build7-warning-test-nolog'}
+    options = {tr('Build 6 (default / restore)'): 'build6',
+               tr('Build 10 (counter trial, FlexRay logging)'): 'build10-warning-counter-logging'}
     def choose(result):
       if result != DialogResult.CONFIRM or dialog.selection not in options:
         return
@@ -184,7 +183,7 @@ class FpgaUpdateCard(Widget):
         # Also refuse a writer outside this UI before changing the target.
         with lease(STATE_DIR / 'job.lock'):
           choice = options[dialog.selection]
-          self.params.put(RELEASE_PARAM, 'build5-restore' if choice == 'build5' else choice, block=True)
+          self.params.put(RELEASE_PARAM, choice, block=True)
       except (OSError, BlockingIOError) as error:
         gui_app.push_widget(alert_dialog(str(error)))
         return
@@ -198,10 +197,8 @@ class FpgaUpdateCard(Widget):
     gui_app.push_widget(dialog)
 
   def release_notice(self):
-    if self._release is not None and self._release.build_id == 9:
-      return tr('Build9 trial: reuses the prior C2 counter and state. ECU acceptance is unverified.')
-    if self._release is not None and self._release.build_id == 7:
-      return tr('Build7 adds 4 us to DADC forwarding. Vehicle timing is unverified; inline use is not recommended.')
+    if self._release is not None and self._release.build_id == 10:
+      return tr('Build10 trial: predicts the current C2 counter with the prior body. A phase change can mispredict; ECU acceptance is unverified.')
     return ''
 
   def firmware_summary(self):

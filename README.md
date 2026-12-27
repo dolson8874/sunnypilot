@@ -377,28 +377,28 @@ The FPGA owner's source is local-only. This build adds the bounded vehicle
 hands-on warning test and retains existing steering, ACC, logging and wire formats.
 
 While **Offroad**, open **Settings → Vehicle → Land Rover → FPGA Update** and
-select **Build 6 (update)** or **Build 5 (restore)**, then **Start update**.
+select **Build 6 (default / restore)** or **Build 10 (counter trial, FlexRay logging)**,
+then **Start update**. Build6 is both the default and the manual restoration image.
 The confirmed file/USB board is frozen for erase, write, verify, readback and reboot.
 Both choices use independently pinned hashes and an exclusive erase end of 0x170000.
 This is an explicit single-image rewrite, not an automatic rollback or boot-slot switch.
 
-Build 5 is preserved byte for byte in `opendbc/car/landrover/fpga/build5/`:
-source `faf833239bc8382bdade462ec0ba7224f360a521`, BIN 1,456,984 bytes, SHA-256
-`93b2b6c2445df69e11a719d0d8100893a82e2a108ad1a9fe3185f621300b645d`.
-Old build4/build5 update choices resolve to build6. A retired build3 restore
-choice resolves to build5. New build5 restoration stores a distinct
-`build5-restore` choice so rebooting cannot reinterpret it as the old update default.
-File selection and migration never start programming. Fresh CAN1 identity is
-required for runtime confirmation; USB/readback or a saved result alone is insufficient.
+Build9 is removed from the selectable releases and its bundle is removed from
+this tree. Retired build3/4/5/7/9 saved choices, including the old build5 restore
+token, resolve read-only to build6. File selection and migration never start
+programming. Old job IDs cannot silently program a different image. Fresh
+CAN1 identity is required for runtime confirmation; USB/readback or a saved
+result alone is insufficient.
 
-**Vehicle warning test** is device-only in the same Land Rover menu. It requires
-normal Onroad operation, fresh exact FPGA 2.0.0/build6 identity, P/standstill,
-steering and cruise disengaged, valid vehicle input and the existing Panda mode.
+**Vehicle warning test** is device-only in the same Land Rover menu. It uses
+normal Onroad operation, a fresh exact build6 or build10 identity, valid vehicle
+CAN reception, current control/Panda status and the existing Land Rover sender.
 The request uses the existing 25Hz CAN1 HUD publisher. Closing the menu, loss
 of eligibility, cancellation, or the non-refreshable 3-second limit ends the test.
 Only the last allocated request number persists; an executable request never resumes.
-Build5 restoration disables this test. A sent request or received warning bit does
-not prove cluster text or sound, and an original vehicle warning is never cleared.
+Build6 supports M70; build10 supports all twelve individually selected tests.
+Retired trial identities do not authorize a warning test. A sent request or received
+warning bit does not prove cluster text or sound, and an original warning is never cleared.
 No sunnylink command, steering/ACC activation, or Panda mode switch is added.
 Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
 linked and ships with its sources/licenses; no Windows or target-side build is
@@ -1073,74 +1073,50 @@ Selection alone sends nothing and never runs the list automatically. The
 selection remains in UI memory only and cannot change during a pending or
 active request. The old separate sound placeholder is consolidated into this list.
 
-Build6 supports only M70; the separate build7 no-log and build9 cached-C2
-logging trials support all twelve choices after fresh, exact firmware identification. Both the request
-writer and card reader reject unsupported modes without translating them to
-M70. Build7 includes the corresponding wire operations and C2 same-frame
-checksum implementation. A selected menu entry or a bounded request is not
-evidence of an actual cluster message, sound, or ECU completion.
+Build6 supports only M70. The build10 counter trial supports all twelve choices
+after fresh, exact firmware identification. Both the request writer and card
+reader reject unsupported modes without translating them to M70. A selected
+entry or bounded request is not evidence of a cluster message, sound, ECU
+completion or counter-prediction confidence.
 
-### Build7 warning-only trial image
+### Build10 independent-counter logging trial image
 
-Vehicle -> Land Rover -> FPGA firmware -> Select firmware now includes
-Build 7 (warning tests, no raw logging). The normal default remains build6;
-build5 restoration remains available. Build7 is a separate experimental image
-(2.0.0/build7, source 38edab76), with a 4us DADC look-ahead. Digital FPGA
-checks do not establish board I/O, network slot margin or cluster/chime behavior.
-The FPGA handoff now identifies its whole-direction 4us delay as unqualified
-for vehicle inline use; build7 is retained for historical/bench work.
+Vehicle -> Land Rover -> FPGA firmware -> Select firmware contains exactly
+two choices: Build 6 (default / restore) and Build 10 (counter trial, FlexRay logging).
+Build10 is an explicit trial choice. It uses firmware2.0.0/build10, source
+`ea053a8b2e47228e9f7d32352c81fc75b8c11ea6`, BIN1,457,180 bytes,
+SHA-256 `0958fda6038ac23cca5e53f61a645557983dc26ba754bbcbe8dd19576775e6af`.
+Changing the file choice does not program the board or start a test.
 
-After fresh CAN1 identification, all twelve individually selected warning
-tests use the published DBC operations 0x11 through 0x1C. Build6 continues to
-support M70 only. No selection starts a test automatically. Unknown/stale
-identity, changing firmware, closing the menu or losing current guards stops
-the request; recovery alone cannot replay it. Cleanup modes run internally
-for nominally 0.990-1.000s then at most three valid C2 observations; the device
-reports the bounded request, not an FPGA/ECU completion acknowledgement.
+C2 learns its own cycle+8/counter+2 relationship from two qualified originals
+and checks every later qualified completion. It predicts the next counter,
+retains the prior protected body and prepares CRC8 before the frame. A mismatch
+or loss of confidence selects subsequent original forwarding and relearning;
+learning does not extend the existing lease or absolute test deadline. There is
+no whole-DADC4us delay. Existing steering/HUD and source4/5/6 logging are retained.
 
-Build7 provides no raw source4/5/6 stream or eight-page logging statistics.
-The collector suppresses native SPI capture/retries once card reports a fresh
-exact build7 identity. Existing recording settings are retained. Before the
-first identity observation a normal capture attempt may already have started;
-it is stopped when the trial is identified. Capture remains held after that
-identity becomes unavailable and resumes only on fresh known build5/build6/build9
-evidence or a new collection process. Old raw warning/BCM/RES observations
-are invalidated, while the existing vehicle CAN and CAN1 radar remain separate.
-No state is fabricated to replace absent raw packets or statistics.
-
-The shared radar analysis range now subtracts **4.08m**, exactly once, for
-selection, projection and readout. Raw radar observations and model leadOne
-remain unchanged. The distance basis has a new identifier/revision so old
-4.82m analyses remain distinguishable. This is the user-selected analysis
-offset, not a universal vehicle calibration.
-
-### Build9 cached-C2 logging trial image
-
-Vehicle -> Land Rover -> FPGA firmware -> Select firmware includes Build 9
-(warning tests, FlexRay logging). It is an explicit experimental choice;
-build6 remains the normal default and build5 remains the restore choice.
-Build9 identity is exactly 2.0.0/build9, source
-4dc8f1d2bb9f0415c3754309078968956b0c4aef. The bundled BIN is pinned to
-SHA-256 2b70db849f9be859cb2d1590690817dfa330308ec6f235f4a8cb45a799ff7a8c.
-Changing the file choice does not program a board or start a warning test.
-
-Build9 removes build7's whole-DADC 4us delay and restores source4/5/6 raw
-logging and CAN1 statistics. A fresh exact build9 identity can release a
-build7 capture pause without changing the user's recording settings.
-Unknown or stale identity cannot release that pause. Both twelve-mode
-trials require an explicit mode and matching fresh identity on each request;
-existing cancellation, request age, menu and transport checks remain.
-
-C2 rebuilds the ENTIRE prior qualified protected region, including its
-counter, state and unidentified bits, with the selected trial bits ORed in.
-Entry can repeat a counter and exit can skip values. ECU acceptance and
-physical vehicle/network timing remain unverified. Regenerating the internal
-CRC8 can hide errors in the replaced current region or later cache storage
+This is prediction, not same-frame counter copying. A sudden counter-phase
+change with normal header spacing can produce one incorrect predicted frame
+before completion reveals the mismatch. New-counter/old-body ECU acceptance,
+physical timing and cluster/chime effects remain unverified. Regenerating
+internal CRC8 can hide errors in the replaced region or later cache storage
 faults; outer CRC24 syndrome preservation is a separate property.
 
-Source5 records the current selected original input; source6 records actual
-output and can contain the prior C2 protected region. Do not label every
-source5/source6 byte mismatch as USB corruption or loss. Pairing still needs
-existing source/cycle/receive times and queue-drop evidence; no unique FPGA
-frame identifier or cache-age timestamp is added. Firmware identification
-is an observed manual release number, not source or bitstream attestation.
+All twelve tests retain explicit mode and matching fresh firmware identity,
+request-age/menu/transport checks, cancellation and the3s absolute limit.
+Retired build7/build9 cannot start a test. Their identities are still observed:
+known no-log build7 holds native capture, and fresh logging-capable build5/6/9/10
+can release that pause without changing the user's recording settings.
+Unknown or stale identity cannot release the pause. Missing raw data is not
+replaced by fabricated packets/statistics.
+
+Source5 is the current selected original input. Source6 can contain a predicted
+current counter with the prior C2 body. Do not treat every byte mismatch as
+USB corruption or loss. Pairing needs existing source/cycle/receive times and
+queue-drop evidence; no unique FPGA frame identifier/cache-age timestamp or
+new prediction-confidence ACK is added. Firmware identity is a manual release
+number, not source/bitstream attestation.
+
+The shared radar analysis range subtracts **4.08m**, exactly once, for selection,
+projection and readout. Raw radar observations and model leadOne stay unchanged.
+This user-selected analysis offset is not a universal vehicle calibration.
