@@ -275,7 +275,7 @@ class WarningTestMenu(LegacyWarningTestMenu):
   def mode_description(self):
     if self.mode == self.ADAS:
       return tr('ADAS is disabled in build11. A separate supported FPGA image is required.')
-    return tr('Stop in P and disengage. One icon trial lasts up to 2 seconds; observe the cluster.')
+    return tr('C1 icon request only (up to 2 seconds). No chime is requested; observe the cluster.')
 
   def description(self):
     if self.error or self.status_error:
@@ -284,15 +284,44 @@ class WarningTestMenu(LegacyWarningTestMenu):
       return self.mode_description()
     if not self.fresh():
       return tr('Waiting for current vehicle/Panda status. If this continues, close and reopen Vehicle settings.')
-    reason = self.status.get('reason')
+    reason = self.status.get('eligibilityReason', self.status.get('reason'))
     if not self.status.get('supported'):
       return tr('FPGA build11 must be received. Build6 and build10 cannot run the new tests.')
     if self.pending is not None or self.active():
       return tr('Request sent; cluster output is not confirmed. Cancel or wait for the 2-second limit.')
-    if reason == 'VEHICLE_NOT_READY':
+    if reason in ('STALE_STATE', 'STATE_CHECKS_INVALID'):
+      # A retained fault name is not evidence of current Panda communication.
+      return tr('Vehicle/Panda status expired. Wait for current data before testing.')
+    if reason == 'PANDA_FAULT':
+      faults = self.fault_description()
+      if faults:
+        return faults
+    if reason in ('VEHICLE_NOT_READY', 'CONTROLLER_NOT_READY'):
       return tr('Vehicle/Panda not ready. Dashcam/NO_OUTPUT cannot send tests.')
-    if reason == 'WARNING_OR_SOURCE_PREEMPTED' or self.status.get('kind') == 0x30:
+    if reason in ('PANDA_CONFIG_INVALID', 'PANDA_COUNT_INVALID'):
+      return tr('Panda safety configuration or CAN reception is not ready.')
+    if reason == 'PANDA_RX_INVALID':
+      return tr('Panda CAN safety reception is invalid. Check CAN reception.')
+    if reason == 'PANDA_HEARTBEAT_LOST':
+      return tr('Panda heartbeat was lost. Wait for normal communication.')
+    if reason == 'CAN_NOT_READY':
+      return tr('Vehicle CAN reception is not ready.')
+    if reason == 'ONROAD_DEFENDER_REQUIRED':
+      return tr('Open this menu onroad to check test readiness.')
+    if reason == 'PARK_REQUIRED':
+      return tr('Stop in P with valid vehicle CAN reception.')
+    if reason == 'GEAR_NOT_FRESH':
+      return tr('Current P-gear CAN data is missing or expired.')
+    if reason == 'PEDAL_PRESSED':
+      return tr('Icon testing requires P, no pedal input, and disengaged assistance.')
+    if reason == 'DISENGAGE_REQUIRED':
+      return tr('Turn off steering assistance and cruise control before testing.')
+    if reason == 'WARNING_SOURCE_INVALID':
+      return tr('Warning input is missing or expired. Wait for current data.')
+    if reason == 'NEUTRAL_REARM':
+      return tr('Checking the current FPGA session. Please wait.')
+    if reason in ('WARNING_OR_SOURCE_PREEMPTED', 'WARNING_PRIORITY') or self.status.get('kind') == 0x30:
       return tr('A current warning takes priority. This trial will not run later automatically.')
     if not self.status.get('eligible'):
-      return tr('Stop in P and disengage. One icon trial lasts up to 2 seconds; observe the cluster.')
-    return tr('Ready. Start the selected item; select it again for another trial.')
+      return tr('Test status unavailable. Close and reopen Vehicle settings.')
+    return tr('Ready for a C1 icon request. Automatic warnings and chimes are separate.')

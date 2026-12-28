@@ -65,7 +65,7 @@ int main(int argc,char**argv) {
   assert(length==64 && slot<9);
   if(test==5 && slot==1)return 7; // must not starve later slots
   can_irq_snapshot_t r{};
-  if(test==2||test==5||test==6||test==7||test==8)if(slot==4) {
+  if(test==2||test==5||test==6||test==7||test==8||test>=17)if(slot==4) {
    r=record(slot);
    if(reset)r.uptime_s=2;
    if(test==7)r.index=5;
@@ -76,6 +76,11 @@ int main(int argc,char**argv) {
  };
  auto report=[&](const std::string &line){assert(line.size()<640);lines.push_back(line);};
  for(uint64_t second=1;second<=40;second++) {
+  if(test>=17) {
+   // The offroad capture was already reported before this route opened.
+   monitor.observe_onroad(second>=12 && (test!=19 || second<25 || second>=30));
+   if(test==18 && second==20){monitor.observe_uptime(1);reset=true;}
+  }
   for(unsigned duplicate=0;duplicate<20;duplicate++) monitor.poll(second*1000000000ULL,read,report);
   if(test==6 && second==20){monitor.observe_uptime(1);reset=true;}
  }
@@ -96,5 +101,12 @@ int main(int argc,char**argv) {
  if(test==3)assert(reads==40 && errors==2 && captures==0);
  if(test==6)assert(capabilities==2 && captures==2);
  if(test==7||test==8||test==16)assert(captures==0 && errors>=1 && errors<=2);
+ if(test==17)assert(captures==2 && capabilities==1 && errors==0);
+ if(test==18)assert(captures==3 && capabilities==2 && errors==0);
+ if(test==19)assert(captures==3 && capabilities==1 && errors==0);
+ if(test>=17) {
+  assert(lines.front().find("host_onroad=0")!=std::string::npos);
+  assert(lines.back().find("host_onroad=1")!=std::string::npos);
+ }
  return 0;
 }

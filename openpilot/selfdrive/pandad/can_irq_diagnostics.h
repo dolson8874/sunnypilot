@@ -11,6 +11,16 @@
 // One optional 8/64-byte read per second. No health ABI or safety state changes.
 class CanIrqDiagnostics {
 public:
+  void observe_onroad(bool onroad) {
+    if (onroad && !was_onroad) {
+      // A capture may have been logged before loggerd opened the new route.
+      // Re-read within the existing 1 Hz budget. This is the same retained MCU
+      // event, with its original uptime/timer, not a new interrupt or fault.
+      records = {};
+    }
+    was_onroad = onroad;
+  }
+
   void observe_uptime(uint32_t uptime) {
     if (have_uptime && uptime < last_uptime) {
       discovered = false;
@@ -64,10 +74,11 @@ public:
     records[slot] = record;
     char line[640];
     snprintf(line, sizeof(line),
-      "Panda CAN IRQ retained v=1 host_session_ns=%llu host_observed_ns=%llu phase=before_handler "
+      "Panda CAN IRQ retained v=1 host_session_ns=%llu host_observed_ns=%llu host_onroad=%u phase=before_handler "
       "can_controller_index=%u irq=%u fault=0x%08x count=%u limit=%u window=%u mcu_uptime_s=%u mcu_timer_us=%u "
       "ier=0x%08x rf0r=0x%08x msr=0x%08x esr=0x%08x nvic_enabled=%u nvic_pending=%u power_save=%u flipped=%u",
       static_cast<unsigned long long>(session_ns), static_cast<unsigned long long>(now),
+      unsigned(was_onroad),
       record.can_number, record.irq, record.fault, record.count, record.limit, record.window,
       record.uptime_s, record.timer_us, record.ier, record.rf0r, record.msr, record.esr,
       record.nvic_enabled, record.nvic_pending,
@@ -86,6 +97,7 @@ private:
     report(std::string(line));
   }
   bool have_uptime = false, discovered = false, unsupported = false;
+  bool was_onroad = false;
   uint32_t last_uptime = 0;
   uint8_t index = 0;
   uint64_t next_read_ns = 0, next_error_ns = 0, session_ns = 0;

@@ -432,7 +432,7 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
 
     // Retained MCU diagnostics survive debug-ring rollover and offroad periods.
     // The optional reader internally caps work to one small USB request/second.
-    peripherals->poll_can_irq_diagnostics(nanos_since_boot());
+    peripherals->poll_can_irq_diagnostics(nanos_since_boot(), is_onroad);
 
     // Forward logs from panda to cloudlog if available
     std::string log = panda->serial_read();

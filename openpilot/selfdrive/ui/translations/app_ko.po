@@ -2779,3 +2779,27 @@ msgstr "build 11 (경고 시험, ADAS 미지원)"
 
 msgid "Build11 trial: new warning runtime and C1 icon tests; ADAS disabled. Cluster output and sound require observation."
 msgstr "build11 시험: 새 경고 및 C1 표시 시험. ADAS 미지원. 계기판 출력 및 소리를 확인하세요."
+
+msgid "C1 icon request only (up to 2 seconds). No chime is requested; observe the cluster."
+msgstr "C1 표시만 요청합니다(최대 2초). 경고음 요청은 없습니다. 계기판을 확인하세요."
+
+msgid "Ready for a C1 icon request. Automatic warnings and chimes are separate."
+msgstr "C1 표시 시험 준비 완료. 자동 조향 경고 및 경고음과 별도 시험입니다."
+
+msgid "Panda CAN safety reception is invalid. Check CAN reception."
+msgstr "Panda CAN 안전 수신 검사 실패. CAN 수신 상태를 확인하세요."
+
+msgid "Panda heartbeat was lost. Wait for normal communication."
+msgstr "Panda heartbeat가 끊겼습니다. 정상 통신을 기다리세요."
+
+msgid "Current P-gear CAN data is missing or expired."
+msgstr "현재 P단 CAN 데이터가 없거나 만료되었습니다."
+
+msgid "Icon testing requires P, no pedal input, and disengaged assistance."
+msgstr "표시 시험은 P단, 페달 미조작, 조향 및 크루즈 해제 상태에서 가능합니다."
+
+msgid "Warning input is missing or expired. Wait for current data."
+msgstr "경고 입력이 없거나 만료되었습니다. 현재 데이터 수신을 기다리세요."
+
+msgid "Checking the current FPGA session. Please wait."
+msgstr "현재 FPGA 상태를 확인 중입니다. 기다리세요."

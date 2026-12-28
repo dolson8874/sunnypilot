@@ -4,6 +4,7 @@ No executable request is restored after restart. Old test Params are never read.
 Token consumption means a host output attempt, not FPGA/cluster acknowledgement.
 """
 import time
+from itertools import islice
 
 from opendbc.car.structs import car
 from opendbc.can.dbc import DBC
@@ -11,7 +12,7 @@ from opendbc.car.landrover.values import CAR
 from opendbc.car.landrover.warning_runtime import WarningProposal, Sound
 from opendbc.car.landrover.warning_runtime_can import RuntimeCommand, supported, BOUND_NS
 from openpilot.selfdrive.car.landrover.warning_runtime import WarningInputPreparation
-from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningTestDiagnostics
+from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningTestDiagnostics, WarningStateDiagnostics
 
 REQUEST = 'DefenderVehicleTrialRequest'
 STATUS = 'DefenderVehicleTrialStatus'
@@ -21,6 +22,9 @@ FRESH_NS = 250_000_000
 IDENTITY_NS = 3_000_000_000
 REQUEST_NS = 500_000_000
 NEUTRAL_NS = 200_000_000  # Existing receiver lease; not a stale-queue flush ACK.
+# These retained CAN IRQ flags are diagnostic history, not warning-test gates.
+# Current receive validity/freshness and every other Panda fault still apply.
+CAN_IRQ_FAULTS = frozenset(('interruptRateCan1', 'interruptRateCan2', 'interruptRateCan3'))
 
 
 class VehicleWarningBridge:
@@ -46,6 +50,7 @@ class VehicleWarningBridge:
     self.reason = 'NEW_FIRMWARE_REQUIRED'
     self.last_status = None
     self.diagnostics = WarningTestDiagnostics('vehicle_warning')
+    self.state_diagnostics = WarningStateDiagnostics()
 
   def observe(self, packets, now):
     count = 0
@@ -76,9 +81,44 @@ class VehicleWarningBridge:
     self.reason = reason
 
   def _manual_ready(self, cs, cc, p, now):
-    return (cs.gearShifter == car.CarState.GearShifter.park and self._park_fresh(now) and cs.standstill
-            and not (cs.gasPressed or cs.brakePressed or cs.cruiseState.enabled or cc.enabled or cc.latActive or cc.longActive
-                     or p.controlsAllowed or p.controlsAllowedLateral))
+    return self._manual_reason(cs, cc, p, now) == 'READY'
+
+  def _manual_reason(self, cs, cc, p, now):
+    if cs.gearShifter != car.CarState.GearShifter.park or not cs.standstill:
+      return 'PARK_REQUIRED'
+    if not self._park_fresh(now):
+      return 'GEAR_NOT_FRESH'
+    if cs.gasPressed or cs.brakePressed:
+      return 'PEDAL_PRESSED'
+    if cs.cruiseState.enabled or cc.enabled or cc.latActive or cc.longActive or p.controlsAllowed or p.controlsAllowedLateral:
+      return 'DISENGAGE_REQUIRED'
+    return 'READY'
+
+  def _vehicle_reason(self, cp, cs, sm, now, onroad, controller_ready):
+    if not onroad or cp.carFingerprint != CAR.LANDROVER_DEFENDER_2023:
+      return 'ONROAD_DEFENDER_REQUIRED'
+    if cp.passive or not controller_ready:
+      return 'CONTROLLER_NOT_READY'
+    if not cs.canValid:
+      return 'CAN_NOT_READY'
+    if len(sm['pandaStates']) != 1:
+      return 'PANDA_COUNT_INVALID'
+    if not all(type(t) is int and self.started <= t <= now and now - t < FRESH_NS
+               for t in (sm.logMonoTime['carControl'], sm.logMonoTime['pandaStates'])):
+      return 'STALE_STATE'
+    if not sm.all_checks(['carControl', 'pandaStates']):
+      return 'STATE_CHECKS_INVALID'
+    p = sm['pandaStates'][0]
+    if (not cp.safetyConfigs or p.safetyModel != car.CarParams.SafetyModel.landrover or p.safetyParam != cp.safetyConfigs[0].safetyParam
+        or p.alternativeExperience != cp.alternativeExperience):
+      return 'PANDA_CONFIG_INVALID'
+    if p.safetyRxChecksInvalid:
+      return 'PANDA_RX_INVALID'
+    if p.heartbeatLost:
+      return 'PANDA_HEARTBEAT_LOST'
+    if any(str(fault) not in CAN_IRQ_FAULTS for fault in p.faults):
+      return 'PANDA_FAULT'
+    return 'READY'
 
   def _token(self):
     # This is the sole successor allocator across manual and automatic kinds.
@@ -119,6 +159,8 @@ class VehicleWarningBridge:
     ready = False
     menu_visible = False
     p = None
+    eligibility_reason, warning_reason = 'NEW_FIRMWARE_REQUIRED', 'NOT_EVALUATED'
+    panda_faults = []
     try:
       if self.profile != (identity if available else None):
         self.profile = identity if available else None
@@ -130,24 +172,21 @@ class VehicleWarningBridge:
         self.cancel(now, 'NEW_FIRMWARE_REQUIRED')
       else:
         onroad = self.params.get('IsOffroad') is False
-        ready = (onroad and cp.carFingerprint == CAR.LANDROVER_DEFENDER_2023 and not cp.passive and cs.canValid
-                 and controller_ready and sm.all_checks(['carControl', 'pandaStates'])
-                 and all(type(t) is int and self.started <= t <= now and now - t < FRESH_NS
-                         for t in (sm.logMonoTime['carControl'], sm.logMonoTime['pandaStates']))
-                 and len(sm['pandaStates']) == 1)
-        if ready:
+        if len(sm['pandaStates']) == 1:
           p = sm['pandaStates'][0]
-          ready = (p.safetyModel == car.CarParams.SafetyModel.landrover
-                   and p.safetyParam == cp.safetyConfigs[0].safetyParam
-                   and p.alternativeExperience == cp.alternativeExperience
-                   and not p.safetyRxChecksInvalid and not p.heartbeatLost and not p.faults)
+          panda_faults = [str(fault)[:64] for fault in islice(p.faults, 8)]
+        eligibility_reason = self._vehicle_reason(cp, cs, sm, now, onroad, controller_ready)
+        ready = eligibility_reason == 'READY'
         sources = self._sources(sm)
         prepared = self.preparation.prepare(sources, now, source_epoch=self.started, onroad=bool(ready))
+        warning_reason = prepared.reason
         alert = sources['selfdriveState'].alertType
         current = self.params.get(MENU_TIME)
         menu_visible = type(current) is int and self.started <= current <= now and now - current < 1_000_000_000
         if not ready or now < self.neutral_until:
           self.cancel(now, 'VEHICLE_NOT_READY' if not ready else 'NEUTRAL_REARM')
+          if ready:
+            eligibility_reason = 'NEUTRAL_REARM'
         else:
           warning = prepared.warning
           if not menu_visible:
@@ -211,9 +250,18 @@ class VehicleWarningBridge:
             if command is not None and command.kind != 0x30:
               command = None
               self.reason = 'PARK_DISENGAGED_REQUIRED'
+          if command is not None:
+            eligibility_reason = 'WARNING_PRIORITY' if command.kind == 0x30 else 'MANUAL_ACTIVE'
+          elif self.reason == 'WARNING_OR_SOURCE_PREEMPTED':
+            eligibility_reason = 'WARNING_PRIORITY' if alert else 'WARNING_SOURCE_INVALID'
+          elif not menu_visible:
+            eligibility_reason = 'MENU_CLOSED'
+          else:
+            eligibility_reason = self._manual_reason(cs, sm['carControl'], p, now)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as error:
       self.cancel(now, 'REQUEST_OR_STATE_ERROR')
       ready = False
+      eligibility_reason = 'REQUEST_OR_STATE_ERROR'
       self.diagnostics.failed('successor_update', error, now)
       command = None
     manual_eligible = (available and ready and self.reason == 'READY' and menu_visible
@@ -222,6 +270,7 @@ class VehicleWarningBridge:
                   supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22] if available else [],
                   adasSupported=False, active=command is not None, kind=command.kind if command else None,
                   token=command.token if command else None, reason=self.reason,
+                  eligibilityReason=eligibility_reason, pandaFaults=panda_faults, warningReason=warning_reason,
                   deadlineNs=self.manual_until if self.manual is not None else 0,
                   issuedNs=self.last_issued, completion='HOST_REQUEST_ONLY_NO_ECU_ACK')
     if status != self.last_status or now - self.published >= 500_000_000:
@@ -233,4 +282,5 @@ class VehicleWarningBridge:
         self.cancel(now, 'STATUS_ERROR')
         self.diagnostics.failed('successor_status', error, now)
         return None
+    self.state_diagnostics.observe(status, now)
     return command

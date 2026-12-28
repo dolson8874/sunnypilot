@@ -70,7 +70,7 @@ public:
   uint16_t get_fan_speed();
   void set_ir_pwr(uint16_t ir_pwr);
   std::optional<health_t> get_state();
-  void poll_can_irq_diagnostics(uint64_t now);
+  void poll_can_irq_diagnostics(uint64_t now, bool onroad);
   std::optional<can_health_t> get_can_state(uint16_t can_number);
   void set_loopback(bool loopback);
   std::optional<std::vector<uint8_t>> get_firmware_version();

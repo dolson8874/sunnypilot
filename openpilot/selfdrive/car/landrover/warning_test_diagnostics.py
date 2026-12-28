@@ -45,3 +45,38 @@ class WarningTestDiagnostics:
       # Diagnostic transport failure cannot interrupt card or the settings UI.
       pass
     return True
+
+
+class WarningStateDiagnostics:
+  """Coalesce optional warning readiness changes; never log every card tick."""
+  INTERVAL_NS = 5_000_000_000
+
+  def __init__(self, *, logger=None):
+    self.logger = cloudlog.event if logger is None else logger
+    self.last = self.pending = self.first_pending = None
+    self.next_report = 0
+    self.transitions = self.coalesced = 0
+
+  def observe(self, status, now):
+    # Fixed state labels, fault enums and command provenance only. No Params,
+    # exception messages, raw CAN or device identifiers enter this record.
+    state = (status['reason'], status['eligibilityReason'], tuple(status['pandaFaults']),
+             status['warningReason'], status['kind'], status['token'], status['eligible'])
+    if state != self.last:
+      record = dict(reason=state[0], eligibilityReason=state[1], pandaFaults=list(state[2]),
+                    warningReason=state[3], kind=state[4], token=state[5], eligible=state[6], observedNs=now)
+      if self.pending is not None:
+        self.coalesced += 1
+      else:
+        self.first_pending = record
+      self.transitions += 1
+      self.last, self.pending = state, record
+    if self.pending is not None and now >= self.next_report:
+      self.next_report = now + self.INTERVAL_NS
+      try:
+        self.logger('defender_vehicle_warning_state', first=self.first_pending, latest=self.pending,
+                    transitions=self.transitions, coalesced=self.coalesced,
+                    completion='HOST_STATE_NOT_ECU_ACK')
+      except Exception:
+        pass  # Logging cannot affect vehicle control or optional warning output.
+      self.pending = self.first_pending = None

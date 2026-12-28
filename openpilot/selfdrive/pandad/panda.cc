@@ -100,8 +100,9 @@ std::optional<health_t> Panda::get_state() {
   return err == sizeof(health) ? std::make_optional(health) : std::nullopt;
 }
 
-void Panda::poll_can_irq_diagnostics(uint64_t now) {
+void Panda::poll_can_irq_diagnostics(uint64_t now, bool onroad) {
   if (hw_type != cereal::PandaState::PandaType::DOS) return;
+  can_irq_diagnostics.observe_onroad(onroad);
   can_irq_diagnostics.poll(now,
     [this](uint16_t index, uint8_t *data, uint16_t length) { return handle->can_irq_diagnostic_read(index, data, length); },
     [](const std::string &line) { LOGW("%s", line.c_str()); });
