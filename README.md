@@ -1065,51 +1065,38 @@ inner checksum precedes its protected data; the PC tests include equal-prefix
 inputs that require different early output checksums. No buffering, CDC,
 command layout or additional live firmware mode is implemented by this tool.
 
-### C3 build11 warning runtime and device tests
+### C3 build13 warning runtime and device trials
 
-Build6 remains the default/restoration image. Select the separate **Build11
-(warning runtime, ADAS disabled)** trial in Vehicle -> Land Rover -> FPGA
-firmware only when deliberately testing the new receiver. Build10 stays available.
-The bundle pins the delivered BIN1,490,908 bytes/SHA-256
-`c6aa064a5620a2824a19e025099f228110d3d92e11fb33699d07a04d27e6e297`.
-Flash address0, erase-end0x170000, compressed SPIx4, raw sources4/5/6 remain.
+Build6 is the default/restoration image. The only additional firmware choice is
+**Build13 (warning and ADAS hold trial)** in Vehicle -> Land Rover -> FPGA.
+Build10/11 choices and payloads are retired; old saved selections resolve to
+build6 without starting an update. The build13 BIN is1,490,908 bytes/SHA-256
+`f34ca0ca753477c064fb201e40e6cf7f9c7e9d2e97e17a40095b82470646c77f`.
+SPIx4/address0/erase end0x170000 and raw sources4/5/6 remain.
 
-Exact live2.0.0/build11 enables the two C1 manual icon probes in Vehicle ->
-Land Rover -> Warning test item. Stop in P, disengage steering and cruise, and
-release pedals. Select one item and Start test; Cancel/menu close, lost state,
-warning priority or the fixed2-second bound withdraws it. Repeat by explicitly
-starting again. A displayed request is not an FPGA/cluster completion ACK.
-The ADAS restart choice is visible with a disabled reason: **build11 has ADAS
-OFF**. It cannot be enabled by a saved setting or by choosing a different test.
-The preserved semantic ADAS release/press core is still PC-only. The new image
-has no independent original-M63-zero guard; vehicle restart semantics and an
-ADAS-enabled image/profile remain unqualified.
+Exact live2.0.0/build13 supports the two C1 icon probes. Stop in P, disengage
+steering and cruise and release pedals. Select one item and Start test;
+Cancel/menu close, stale input, warning priority or2s withdraws it.
+C1 requests no additional chime; cluster response requires observation.
 
-The existing single25Hz HUD sender carries the successor fields; no second
-CAN publisher or ADAS/RES button transmitter is added. Only exact livebuild11
-maps selected belowSteerSpeed/warning and the reviewed driverDistracted1..3 /
-driverUnresponsive1..3 permanent alerts. A low-speed episode adds one bounded
-2-second display/audio request, then stays quiet until genuinely cleared.
-DM display follows fresh selected evidence; audio attempts have a separate
-2-second budget. Build11 ONE/THREE/REPEAT are logical OR-window starts using
-30ms pulse/20ms quiet/cap3, **not verified physical beep counts**.
+The separate ADAS hold trial requires D, active stock ACC, all four wheels
+stopped, no pedal input and inactive openpilot lateral/longitudinal control.
+Choose ADAS and Prepare; after the neutral interval release and press the
+physical ADAS button. One event token is held through the existing single25Hz
+HUD sender. Movement, pedal input, ACC disengagement, warning priority,
+missing input, menu close or Cancel ends the request. Recovery never resumes
+an old hold: explicitly prepare again and make a new release/press.
+This tests an M63 context hypothesis, not a proven launch permission or RES
+button transmitter. No automatic flash or control activation is added.
 
-Token allocation is common across the new kinds, reserved before output and
-retained across cancel/restart. Source/event ages and an initial200ms neutral
-period are checked; this is not proof that an old upstream neutral+active queue
-has been flushed across FPGA reset. No uncertain sound is automatically retried.
-Panda additionally checks successor CRC/flags/fresh HUD and stationary/disengaged
-manual conditions; type40 and unknown successor types remain blocked. Its existing
-mandatory RX list, steering limits and MADS/stock ACC policy are unchanged.
-
-Old twelve-mode executable requests are retired and never migrated into new
-requests. Historical offline fixtures and immutable6/10 images remain available
-as evidence. New request/status/heartbeat Params are cleared on manager/onroad/
-offroad transitions; only the non-executable token history persists. No sunnylink
-remote action, FPGA programming, physical output verification or deployment is
-implied by the PC checks. App/opendbc must be updated together, Params rebuilt,
-Panda firmware rebuilt from the new external safety header, and all services
-restarted before an explicitly authorized device test.
+The reviewed low-speed/driver-monitoring warning mapping remains. C1/sound
+requests use2s bounds; fresh LEVEL display and same-token ADAS hold have their
+own lease policies. Logical pulse windows do not prove physical beep counts.
+CAN IRQ history is retained for diagnosis and does not itself block optional
+warning trials; other faults and current receive/safety checks remain.
+Host/Panda/FPGA must match and all device services must restart after updating.
+Real cluster/audio/ECU effects and cold-boot stale-queue exclusion remain
+unverified. Device programming is a separate explicit action.
 
 ### Build10 independent-counter logging trial image
 

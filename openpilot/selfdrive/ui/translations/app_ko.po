@@ -2803,3 +2803,27 @@ msgstr "경고 입력이 없거나 만료되었습니다. 현재 데이터 수�
 
 msgid "Checking the current FPGA session. Please wait."
 msgstr "현재 FPGA 상태를 확인 중입니다. 기다리세요."
+
+msgid "Build 13 (warning and ADAS hold trial)"
+msgstr "빌드 13 (경고 및 ADAS 유지 시험)"
+
+msgid "Build13 trial: C1 icons, automatic warnings and ADAS hold. Vehicle output requires observation."
+msgstr "빌드13 시험: C1 표시, 자동 경고 및 ADAS 유지. 차량 동작을 확인하세요."
+
+msgid "Prepare ADAS trial"
+msgstr "ADAS 시험 준비"
+
+msgid "Build13 ADAS trial: prepare in D with ACC active and stopped, then release and press ADAS. Cancel or movement stops the request."
+msgstr "빌드13 ADAS 시험: D단, 순정 ACC 활성 및 정차 상태에서 준비한 뒤 ADAS 버튼을 해제한 뒤 누르세요. 취소하거나 출발하면 요청이 해제됩니다."
+
+msgid "FPGA build13 must be received. Build6 cannot run the new tests."
+msgstr "FPGA 빌드13 수신이 필요합니다. 빌드6에서는 새 시험을 실행할 수 없습니다."
+
+msgid "ADAS trial prepared. Release and press ADAS; the request remains while stopped. Cancel to stop. Vehicle response is not confirmed."
+msgstr "ADAS 시험 준비됨. ADAS 버튼을 해제한 뒤 누르세요. 정차 중 요청이 유지됩니다. 취소하면 해제됩니다. 차량 응답은 확인되지 않았습니다."
+
+msgid "ADAS vehicle inputs are missing or expired. Wait for current data."
+msgstr "ADAS 차량 정보가 없거나 만료되었습니다. 새 정보를 기다리세요."
+
+msgid "ADAS trial requires D, active stock ACC and all four wheels stopped. Release both pedals and steering assistance."
+msgstr "ADAS 시험은 D단, 순정 ACC 활성 및 네 휠 정차 상태에서 가능합니다. 페달과 조향 보조를 해제하세요."

@@ -187,7 +187,7 @@ class LegacyWarningTestMenu:
 
 
 class WarningTestMenu(LegacyWarningTestMenu):
-  """Device-local successor probes. ADAS remains visible but unarmable on11."""
+  """Device-local build13 C1 probes and explicit ADAS hold preparation."""
   ADAS = 'adas_m63'
 
   def __init__(self, *args, **kwargs):
@@ -239,7 +239,8 @@ class WarningTestMenu(LegacyWarningTestMenu):
     self.visible, self.pending, self.status = False, None, None
 
   def active(self):
-    return bool(self.fresh() and self.status.get('active') and self.status.get('kind') in (0x21, 0x22))
+    return bool(self.fresh() and (self.status.get('adasArmed') or
+                (self.status.get('active') and self.status.get('kind') in (0x21, 0x22, 0x40))))
 
   def mode_available(self):
     kind = self._kind()
@@ -248,9 +249,15 @@ class WarningTestMenu(LegacyWarningTestMenu):
   def _kind(self):
     return {Mode.HUD_WARN_ICON2: 0x21, Mode.HUD_WARN_ICON: 0x22, self.ADAS: 0x40}[self.mode]
 
+  def label(self):
+    if self.active():
+      return tr('Cancel test')
+    return tr('Prepare ADAS trial') if self.mode == self.ADAS else tr('Start test')
+
   def enabled(self):
+    eligible = self.status.get('adasEligible') if self.status and self.mode == self.ADAS else (self.status or {}).get('eligible')
     return bool(self.visible and self.fresh() and self.pending is None
-                and (self.active() or (self.status.get('eligible') is True and self.mode_available())))
+                and (self.active() or (eligible is True and self.mode_available())))
 
   def selection_enabled(self):
     return self.pending is None and not self.active()
@@ -274,19 +281,27 @@ class WarningTestMenu(LegacyWarningTestMenu):
 
   def mode_description(self):
     if self.mode == self.ADAS:
-      return tr('ADAS is disabled in build11. A separate supported FPGA image is required.')
+      return tr('Build13 ADAS trial: prepare in D with ACC active and stopped, then release and press ADAS. Cancel or movement stops the request.')
     return tr('C1 icon request only (up to 2 seconds). No chime is requested; observe the cluster.')
 
   def description(self):
     if self.error or self.status_error:
       return tr('Test request failed. Try again.')
-    if self.mode == self.ADAS:
-      return self.mode_description()
     if not self.fresh():
       return tr('Waiting for current vehicle/Panda status. If this continues, close and reopen Vehicle settings.')
     reason = self.status.get('eligibilityReason', self.status.get('reason'))
     if not self.status.get('supported'):
-      return tr('FPGA build11 must be received. Build6 and build10 cannot run the new tests.')
+      return tr('FPGA build13 must be received. Build6 cannot run the new tests.')
+    if self.mode == self.ADAS:
+      if self.status.get('adasArmed'):
+        return tr('ADAS trial prepared. Release and press ADAS; the request remains while stopped. Cancel to stop. Vehicle response is not confirmed.')
+      reason = self.status.get('adasReason', reason)
+      if reason in ('ADAS_INPUT_EXPIRED', 'ADAS_INPUT_INVALID'):
+        return tr('ADAS vehicle inputs are missing or expired. Wait for current data.')
+      if reason in ('DRIVE_REQUIRED', 'ACC_REQUIRED', 'ADAS_STOP_REQUIRED'):
+        return tr('ADAS trial requires D, active stock ACC and all four wheels stopped. Release both pedals and steering assistance.')
+      if self.status.get('adasEligible'):
+        return self.mode_description()
     if self.pending is not None or self.active():
       return tr('Request sent; cluster output is not confirmed. Cancel or wait for the 2-second limit.')
     if reason in ('STALE_STATE', 'STATE_CHECKS_INVALID'):

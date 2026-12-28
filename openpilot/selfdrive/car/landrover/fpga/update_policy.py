@@ -7,6 +7,7 @@ from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 FRESH_SECONDS = 3.
 # Explicitly identified predecessor releases, not an ordering of arbitrary build IDs.
 UPGRADE_SOURCES_BY_TARGET = {
+  (2, 0, 0, 13): frozenset(((2, 0, 0, 6), (2, 0, 0, 10), (2, 0, 0, 11))),
   (2, 0, 0, 0): frozenset(((1, 0, 0, 1), (1, 1, 0, 6))),
   (2, 0, 0, 1): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0))),
   (2, 0, 0, 2): frozenset(((1, 0, 0, 1), (1, 1, 0, 6), (2, 0, 0, 0), (2, 0, 0, 1))),

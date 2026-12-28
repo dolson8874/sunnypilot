@@ -42,13 +42,12 @@ class Release:
       'board_model': 'flexrayGateway',
       'board_revision': None,
     }
-    if self.id == 'build10-warning-counter-logging':
-      expected.update(profile='warning_counter_logging', trial_only=True, raw_logging=True,
-                      raw_sources=[4, 5, 6], c2_replay_enabled=True,
-                      c2_counter_policy='independent_next_cycle_prediction')
-    if self.id == 'build11-warning-runtime-prototype':
-      expected.update(profile='warning_runtime_prototype', trial_only=True, raw_logging=True,
-                      raw_sources=[4, 5, 6], adas_enabled=False, source_lease_ms=200, destination_lease_ms=200,
+    if self.id == 'build13-warning-adas-hold':
+      expected.update(profile='warning_runtime_adas_hold', trial_only=True, raw_logging=True,
+                      raw_sources=[4, 5, 6], adas_enabled=True, adas_hold=True,
+                      original_m63_zero_precheck=False, warm_reset_history_retained=True,
+                      c2_replay_enabled=True, c2_counter_policy='independent_next_cycle_prediction',
+                      source_lease_ms=200, destination_lease_ms=200,
                       settings=dict(tick_ms=10, event_budget_ms=2000, pulse_window_ms=30, manual_ms=2000,
                                     display_ms=2000, quiet_ms=20, repeat_cap=3))
     return expected
@@ -59,21 +58,16 @@ RELEASES = {
     'build6', 6, 1460968, '1f9c119464004828460cd3b141cb38f7d6ece7a4f27140709ae63287f688c370', '27b2d23e017c3d4d175a5578bd6331f9b8cf3dd0', BUNDLE_DIR,
     write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build6-v1',
   ),
-  'build10-warning-counter-logging': Release(
-    'build10-warning-counter-logging', 10, 1457180, '0958fda6038ac23cca5e53f61a645557983dc26ba754bbcbe8dd19576775e6af',
-    'ea053a8b2e47228e9f7d32352c81fc75b8c11ea6', BUNDLE_DIR / 'build10-warning-counter-logging',
-    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build10-trial-v1',
-  ),
-  'build11-warning-runtime-prototype': Release(
-    'build11-warning-runtime-prototype', 11, 1490908,
-    'c6aa064a5620a2824a19e025099f228110d3d92e11fb33699d07a04d27e6e297',
-    '5be935e20b44dae461fe3f5a54fcd4e307172d7f', BUNDLE_DIR / 'build11-warning-runtime-prototype',
-    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build11-trial-v1',
+  'build13-warning-adas-hold': Release(
+    'build13-warning-adas-hold', 13, 1490908,
+    'f34ca0ca753477c064fb201e40e6cf7f9c7e9d2e97e17a40095b82470646c77f',
+    'f99ccab7acf53748765264efa22366eca084ecc4', BUNDLE_DIR / 'build13-warning-adas-hold',
+    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build13-trial-v1',
   ),
 
 }
 
-RETIRED_RELEASE_IDS = ('build3', 'build4', 'build5', 'build5-restore',
+RETIRED_RELEASE_IDS = ('build10-warning-counter-logging', 'build11-warning-runtime-prototype', 'build3', 'build4', 'build5', 'build5-restore',
                        'build7-warning-test-nolog', 'build9-warning-cache-logging')
 
 

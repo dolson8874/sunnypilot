@@ -1,4 +1,4 @@
-"""Defender build11 bridge into card's existing single HUD sender.
+"""Defender build13 bridge into card's existing single HUD sender.
 
 No executable request is restored after restart. Old test Params are never read.
 Token consumption means a host output attempt, not FPGA/cluster acknowledgement.
@@ -11,6 +11,7 @@ from opendbc.can.dbc import DBC
 from opendbc.car.landrover.values import CAR
 from opendbc.car.landrover.warning_runtime import WarningProposal, Sound
 from opendbc.car.landrover.warning_runtime_can import RuntimeCommand, supported, BOUND_NS
+from opendbc.car.landrover.adas_hold import HoldInputs
 from openpilot.selfdrive.car.landrover.warning_runtime import WarningInputPreparation
 from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningTestDiagnostics, WarningStateDiagnostics
 
@@ -35,6 +36,10 @@ class VehicleWarningBridge:
     self.started = time.monotonic_ns() if started_ns is None else started_ns
     self.alert_source = alert_source
     self.profile = None
+    self.adas_inputs = HoldInputs(self.started)
+    self.adas_armed = False
+    self.adas_command = None
+    self.adas_reason = 'NOT_ARMED'
     self.neutral_until = self.started + NEUTRAL_NS
     self.proposal = WarningProposal(low_pulse_ns=BOUND_NS, repeat_bound_ns=BOUND_NS)
     self.preparation = WarningInputPreparation(self.proposal, started_ns=self.started,
@@ -59,7 +64,10 @@ class VehicleWarningBridge:
         count += 1
         if count > 2048:
           self.gear_park = False
+          self.adas_inputs.samples.clear()
+          self.adas_inputs.cancel()
           return
+        self.adas_inputs.observe(address, bus, data, stamp, now)
         if address != self.gear_message.address or bus != 0:
           continue
         if (type(stamp) is not int or not self.started <= stamp <= now or now - stamp >= 200_000_000
@@ -76,9 +84,31 @@ class VehicleWarningBridge:
     return self.gear_park and self.gear_stamp is not None and 0 <= now - self.gear_stamp < 200_000_000
 
   def cancel(self, now, reason):
+    self._cancel_adas(reason)
     self.manual, self.runtime_key, self.runtime_command = None, None, None
     self.invalid_before = max(self.invalid_before, now)
     self.reason = reason
+
+  def _cancel_adas(self, reason):
+    self.adas_armed, self.adas_command = False, None
+    self.adas_inputs.cancel()
+    self.adas_reason = reason
+
+  def _adas_reason(self, cs, cc, p, now):
+    reason = self.adas_inputs.reason(now)
+    if reason != 'READY':
+      return reason
+    if cs.gearShifter != car.CarState.GearShifter.drive:
+      return 'DRIVE_REQUIRED'
+    if not cs.standstill:
+      return 'ADAS_STOP_REQUIRED'
+    if cs.gasPressed or cs.brakePressed:
+      return 'PEDAL_PRESSED'
+    if not cs.cruiseState.enabled:
+      return 'ACC_REQUIRED'
+    if cc.latActive or cc.longActive or p.controlsAllowedLateral:
+      return 'DISENGAGE_REQUIRED'
+    return 'READY'
 
   def _manual_ready(self, cs, cc, p, now):
     return self._manual_reason(cs, cc, p, now) == 'READY'
@@ -191,8 +221,10 @@ class VehicleWarningBridge:
           warning = prepared.warning
           if not menu_visible:
             self.manual = None
+            self._cancel_adas('MENU_CLOSED')
           if warning is not None:
             self.manual = None  # Never queue a manual trial behind a warning.
+            self._cancel_adas('WARNING_PRIORITY')
             key = (warning.episode, warning.sound_event)
             if key != self.runtime_key:
               audio = {Sound.NONE: 0, Sound.A_ONCE: 1, Sound.A_THREE: 2, Sound.A_REPEAT_BOUNDED: 3}[warning.sound]
@@ -206,6 +238,17 @@ class VehicleWarningBridge:
             self.runtime_key = self.runtime_command = None
             if alert or prepared.reason in ('INVALID_OR_STALE', 'INVALID_SOURCE_STAMPS', 'OLD_OBSERVATION', 'CONFLICTING_OBSERVATION'):
               self.cancel(now, 'WARNING_OR_SOURCE_PREEMPTED')
+            elif self.adas_armed:
+              reason = self._adas_reason(cs, sm['carControl'], p, now)
+              if reason != 'READY' or (self.adas_command is None and self.adas_inputs.arm_after is None):
+                self._cancel_adas(reason if reason != 'READY' else 'ADAS_INPUT_INVALID')
+                self.reason = 'ADAS_CANCELLED'
+              else:
+                if self.adas_command is None and self.adas_inputs.take_edge(now) is not None:
+                  self.adas_command = RuntimeCommand(0x40, self._token(), hold=True)
+                command = self.adas_command
+                self.reason = 'ADAS_HOLD_NOT_ACKNOWLEDGED' if command else 'ADAS_WAIT_RELEASE_PRESS'
+                self.adas_reason = self.reason
             elif self.manual is not None and now < self.manual_until:
               command, self.reason = self.manual, 'MANUAL_REQUESTED_NOT_ACKNOWLEDGED'
             else:
@@ -229,12 +272,21 @@ class VehicleWarningBridge:
                          and pending['controllerStartNs'] == self.started and pending['firmwareIdentity'] == list(identity))
                 if fresh and pending['action'] == 'cancel':
                   self.manual = None
+                  self._cancel_adas('CANCELLED')
                   if command is not None and command.kind != 0x30:
                     command = None
                   self.reason = 'CANCELLED' if command is None else self.reason
                 elif fresh and menu_visible:
                   if pending['kind'] == 0x40:
-                    self.reason = 'ADAS_DISABLED_IN_FIRMWARE'
+                    reason = self._adas_reason(cs, sm['carControl'], p, now)
+                    if command is not None or self.adas_armed or alert:
+                      self.reason = 'BUSY_REQUEST_DROPPED'
+                    elif reason != 'READY':
+                      self.adas_reason, self.reason = reason, 'ADAS_NOT_READY'
+                    else:
+                      self.adas_inputs.arm(now + NEUTRAL_NS)
+                      self.adas_armed = True
+                      self.adas_reason = self.reason = 'ADAS_WAIT_RELEASE_PRESS'
                   elif pending['kind'] not in (0x21, 0x22):
                     self.reason = 'UNSUPPORTED_KIND'
                   elif command is not None or alert:
@@ -251,7 +303,7 @@ class VehicleWarningBridge:
               command = None
               self.reason = 'PARK_DISENGAGED_REQUIRED'
           if command is not None:
-            eligibility_reason = 'WARNING_PRIORITY' if command.kind == 0x30 else 'MANUAL_ACTIVE'
+            eligibility_reason = 'WARNING_PRIORITY' if command.kind == 0x30 else ('ADAS_HOLD_NOT_ACKNOWLEDGED' if command.kind == 0x40 else 'MANUAL_ACTIVE')
           elif self.reason == 'WARNING_OR_SOURCE_PREEMPTED':
             eligibility_reason = 'WARNING_PRIORITY' if alert else 'WARNING_SOURCE_INVALID'
           elif not menu_visible:
@@ -266,9 +318,14 @@ class VehicleWarningBridge:
       command = None
     manual_eligible = (available and ready and self.reason == 'READY' and menu_visible
                        and self._manual_ready(cs, sm['carControl'], p, now))
+    adas_eligible = (available and ready and self.reason == 'READY' and menu_visible
+                     and self._adas_reason(cs, sm['carControl'], p, now) == 'READY')
     status = dict(controllerStartNs=self.started, firmwareIdentity=list(identity) if identity else None,
-                  supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22] if available else [],
-                  adasSupported=False, active=command is not None, kind=command.kind if command else None,
+                  supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22, 0x40] if available else [],
+                  adasSupported=available, adasEligible=bool(adas_eligible), adasArmed=self.adas_armed,
+                  adasState=self.adas_reason,
+                  adasReason=self.adas_reason if self.adas_armed else (self._adas_reason(cs, sm['carControl'], p, now) if ready else eligibility_reason),
+                  active=command is not None, kind=command.kind if command else None,
                   token=command.token if command else None, reason=self.reason,
                   eligibilityReason=eligibility_reason, pandaFaults=panda_faults, warningReason=warning_reason,
                   deadlineNs=self.manual_until if self.manual is not None else 0,

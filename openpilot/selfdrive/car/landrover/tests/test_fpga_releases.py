@@ -17,7 +17,7 @@ from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 job_setup = _job_setup
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
+@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
 def test_each_approved_image_has_independent_metadata_hash_and_release_specific_flash_bounds(key):
   release = get_release(key)
   assets, manifest, profile = worker.load_release(release_id=key)
@@ -40,8 +40,8 @@ def test_trial_selection_is_explicit_and_missing_defaults_to_build6():
   values = {}
   params = SimpleNamespace(get=values.get)
   assert selected_release(params).build_id == 6
-  values[RELEASE_PARAM] = 'build10-warning-counter-logging'
-  assert selected_release(params).build_id == 10
+  values[RELEASE_PARAM] = 'build13-warning-adas-hold'
+  assert selected_release(params).build_id == 13
   values[RELEASE_PARAM] = 'corrupt'
   with pytest.raises(ValueError, match='selection'):
     selected_release(params)
@@ -56,7 +56,7 @@ def test_retired_saved_build4_resolves_to_build6_without_rewriting_settings_or_a
     get_release('build4')
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build10-warning-counter-logging'), ('build10-warning-counter-logging', 'build6')])
+@pytest.mark.parametrize('key,other', [('build6', 'build13-warning-adas-hold'), ('build13-warning-adas-hold', 'build6')])
 def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_image(tmp_path, key, other):
   release = get_release(key)
   for name in ('manifest.json', 'defender.bin'):
@@ -69,7 +69,7 @@ def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_ima
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build10-warning-counter-logging'), ('build10-warning-counter-logging', 'build6')])
+@pytest.mark.parametrize('key,other', [('build6', 'build13-warning-adas-hold'), ('build13-warning-adas-hold', 'build6')])
 def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, key, other):
   release = get_release(other)
   for name in ('manifest.json', 'defender.bin'):
@@ -78,7 +78,7 @@ def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, 
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
+@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
 @pytest.mark.parametrize('damage', ['bit', 'truncated', 'metadata'])
 def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(tmp_path, key, damage):
   release = get_release(key)
@@ -96,7 +96,7 @@ def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(t
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
+@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
 def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline(job_setup, key):
   factory, events, meta, assets, _ = job_setup
   job = factory()
@@ -136,7 +136,7 @@ def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline
   assert not maintenance.blocked(job.directory)
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build10-warning-counter-logging'), ('build10-warning-counter-logging', 'build6')])
+@pytest.mark.parametrize('key,other', [('build6', 'build13-warning-adas-hold'), ('build13-warning-adas-hold', 'build6')])
 def test_only_matching_fresh_identity_completes_each_release_receipt(tmp_path, key, other):
   release = get_release(key)
   assets, _, _ = worker.load_release(release_id=key)
@@ -169,19 +169,19 @@ def test_monitor_switches_target_discards_old_history_and_does_not_request_rollb
   monitor.update(False)
   original = monitor.receiver
   assert monitor.view.target.build_id == 6
-  values[RELEASE_PARAM] = 'build10-warning-counter-logging'
+  values[RELEASE_PARAM] = 'build13-warning-adas-hold'
   clock[0] += 1.0
   monitor.update(False)
   assert original.stopped and monitor.receiver is not original
-  assert monitor.view.target.build_id == 10 and monitor.receiver.release_id == 'build10-warning-counter-logging'
+  assert monitor.view.target.build_id == 13 and monitor.receiver.release_id == 'build13-warning-adas-hold'
   clock[0] += 1.0
   monitor.update(True)
-  identity = FirmwareIdentity(*get_release('build10-warning-counter-logging').identity)
+  identity = FirmwareIdentity(*get_release('build13-warning-adas-hold').identity)
   monitor.receiver.events.extend(((identity, clock[0]), (identity, clock[0] + 0.5)))
   clock[0] += 0.5
   monitor.update(True, force=True)
   assert monitor.view.state == 'matching' and not monitor.view.onroad_due
-  assert monitor.receiver.saved_values[-1]['release'] == get_release('build10-warning-counter-logging').image_sha256
+  assert monitor.receiver.saved_values[-1]['release'] == get_release('build13-warning-adas-hold').image_sha256
   trial_receiver = monitor.receiver
   values[RELEASE_PARAM] = 'build6'
   clock[0] += 1.0
@@ -194,13 +194,13 @@ def test_upgrade_to_trial_is_explicit_and_restore_is_not_an_automatic_recommenda
   from openpilot.selfdrive.car.landrover.fpga.update_policy import classify
 
   normal = FirmwareIdentity(*get_release('build6').identity)
-  trial = FirmwareIdentity(*get_release('build10-warning-counter-logging').identity)
+  trial = FirmwareIdentity(*get_release('build13-warning-adas-hold').identity)
   assert classify(normal, trial) == 'recommended'
   assert classify(trial, normal) == 'different'
   assert classify(FirmwareIdentity(2, 0, 0, 999), trial) == 'different'
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
+@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
 def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_subscription(tmp_path, monkeypatch, key):
   import time
   from openpilot.cereal import messaging

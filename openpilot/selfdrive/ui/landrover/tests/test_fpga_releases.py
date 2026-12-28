@@ -9,8 +9,8 @@ from openpilot.system.ui.widgets import DialogResult
 
 panel, current_job = _panel, _current_job
 NORMAL = 'Build 6 (default / restore)'
-TRIAL = 'Build 10 (counter trial, FlexRay logging)'
-TRIAL_ID = 'build10-warning-counter-logging'
+TRIAL = 'Build 13 (warning and ADAS hold trial)'
+TRIAL_ID = 'build13-warning-adas-hold'
 
 
 def choose(panel, monkeypatch, label):
@@ -19,7 +19,7 @@ def choose(panel, monkeypatch, label):
   monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
   view.choose_firmware()
   dialog = dialogs[-1]
-  assert dialog.options == [NORMAL, TRIAL, 'Build 11 (warning runtime, ADAS disabled)']
+  assert dialog.options == [NORMAL, TRIAL]
   dialog.selection = label
   dialog._callback(DialogResult.CONFIRM)
   return dialogs
@@ -33,9 +33,9 @@ def test_default_restore_and_explicit_trial_persist_without_launching(panel, mon
   assert params.get(RELEASE_PARAM) == TRIAL_ID
   view.hide_event()
   view.show_event()
-  assert view._release.id == TRIAL_ID and view.firmware_values()[1] == '2.0.0 / build 10'
-  assert 'predicts the current C2 counter' in view.release_notice()
-  assert 'mispredict' in view.release_notice() and 'unverified' in view.release_notice()
+  assert view._release.id == TRIAL_ID and view.firmware_values()[1] == '2.0.0 / build 13'
+  assert 'ADAS hold' in view.release_notice()
+  assert 'observation' in view.release_notice()
   choose(panel, monkeypatch, NORMAL)
   assert params.get(RELEASE_PARAM) == 'build6' and view._release.id == 'build6'
   assert view.release_notice() == '' and not params.get_bool('OffroadMode')
@@ -92,7 +92,7 @@ def test_changed_choice_after_confirmation_requires_a_new_confirmation(current_j
   assert popen.call_count == before
 
 
-def test_start_freezes_build10_in_worker_arguments(panel, monkeypatch):
+def test_start_freezes_build13_in_worker_arguments(panel, monkeypatch):
   view, _, popen, params = panel
   from openpilot.selfdrive.car.landrover.fpga.programmer import Device
 
@@ -114,7 +114,7 @@ def test_switching_file_clears_current_job_evidence_but_preserves_history(curren
   view.params.put(RELEASE_PARAM, TRIAL_ID, block=True)
   view.refresh_release()
   assert view._job_context is None and not view.current_receipt()
-  assert view.status == saved and view.firmware_values()[1] == '2.0.0 / build 10'
+  assert view.status == saved and view.firmware_values()[1] == '2.0.0 / build 13'
 
 
 def test_malformed_selection_disables_programming_until_a_known_file_is_selected(panel):
@@ -125,10 +125,10 @@ def test_malformed_selection_disables_programming_until_a_known_file_is_selected
   popen.assert_not_called()
 
 
-def test_build11_selection_is_separate_and_does_not_start_update(panel, monkeypatch):
+def test_build13_selection_is_separate_and_does_not_start_update(panel, monkeypatch):
   view, _, popen, params = panel
-  choose(panel, monkeypatch, 'Build 11 (warning runtime, ADAS disabled)')
-  assert view._release.id == 'build11-warning-runtime-prototype'
+  choose(panel, monkeypatch, 'Build 13 (warning and ADAS hold trial)')
+  assert view._release.id == 'build13-warning-adas-hold'
   assert params.get(RELEASE_PARAM) == view._release.id
-  assert 'ADAS disabled' in view.release_notice()
+  assert 'ADAS hold' in view.release_notice()
   popen.assert_not_called()

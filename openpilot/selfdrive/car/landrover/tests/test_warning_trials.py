@@ -84,12 +84,12 @@ def test_trial_requires_explicit_mode_and_observed_identity_not_old_ui_request(f
     assert b.request.deadline is None
 
 
-def test_build10_bundle_has_exact_profile_hash_scope_and_default_unchanged():
+def test_build13_bundle_has_exact_profile_hash_scope_and_default_unchanged():
   assert DEFAULT_RELEASE_ID == 'build6'
-  release = get_release('build10-warning-counter-logging')
+  release = get_release('build13-warning-adas-hold')
   assets, manifest, profile = worker.load_release(release_id=release.id)
-  assert len(assets[1]) == 1457180 and manifest['trial_only'] and manifest['raw_logging'] is True
-  assert release.identity == BUILD10_TRIAL and release.source_commit == 'ea053a8b2e47228e9f7d32352c81fc75b8c11ea6'
+  assert len(assets[1]) == 1490908 and manifest['trial_only'] and manifest['raw_logging'] is True
+  assert release.identity == (2, 0, 0, 13) and release.source_commit == 'f99ccab7acf53748765264efa22366eca084ecc4'
   assert profile.region_end == 0x170000 == manifest['write_region'][1]
   assert profile.flash_program_width == 1 and manifest['boot_interface'] == 'SPIx4'
   assert selected_release(NS(get=lambda key: release.id)).id == release.id
@@ -100,7 +100,7 @@ def test_build10_bundle_has_exact_profile_hash_scope_and_default_unchanged():
 @pytest.mark.parametrize('field,value', [('profile', 'product'), ('trial_only', False), ('trial_only', 1),
                                         ('raw_logging', False), ('raw_logging', 1)])
 def test_trial_profile_metadata_is_pinned_independently_of_image_hash(tmp_path, field, value):
-  release = get_release('build10-warning-counter-logging')
+  release = get_release('build13-warning-adas-hold')
   for name in ('manifest.json', 'defender.bin'):
     shutil.copyfile(release.directory / name, tmp_path / name)
   manifest = json.loads((tmp_path / 'manifest.json').read_text())

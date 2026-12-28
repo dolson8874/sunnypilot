@@ -15,17 +15,17 @@ from openpilot.selfdrive.car.landrover.tests.test_warning_test import NOW, step
 from openpilot.selfdrive.car.landrover.warning_test import REQUEST, STATUS, enqueue
 from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 
-RELEASE = 'build10-warning-counter-logging'
+RELEASE = 'build13-warning-adas-hold'
 
 
-def test_build10_delivered_image_and_metadata_are_independently_pinned():
+def test_build13_delivered_image_and_metadata_are_independently_pinned():
   release = get_release(RELEASE)
   assets, manifest, profile = worker.load_release(release_id=RELEASE)
   assert DEFAULT_RELEASE_ID == 'build6' and get_release('build6').build_id == 6
-  assert release.identity == BUILD10_TRIAL
-  assert release.source_commit == 'ea053a8b2e47228e9f7d32352c81fc75b8c11ea6'
-  assert release.image_sha256 == '0958fda6038ac23cca5e53f61a645557983dc26ba754bbcbe8dd19576775e6af'
-  assert len(assets[1]) == 1457180 and profile.region_end == 0x170000
+  assert release.identity == (2, 0, 0, 13)
+  assert release.source_commit == 'f99ccab7acf53748765264efa22366eca084ecc4'
+  assert release.image_sha256 == 'f34ca0ca753477c064fb201e40e6cf7f9c7e9d2e97e17a40095b82470646c77f'
+  assert len(assets[1]) == 1490908 and profile.region_end == 0x170000
   assert profile.flash_program_width == 1 and profile.frequency == 1_000_000
   assert manifest['boot_interface'] == 'SPIx4' and manifest['raw_sources'] == [4, 5, 6]
   assert manifest['raw_logging'] is True and manifest['c2_replay_enabled'] is True and manifest['trial_only'] is True
@@ -37,7 +37,7 @@ def test_build10_delivered_image_and_metadata_are_independently_pinned():
   ('c2_replay_enabled', 1), ('c2_counter_policy', 'prior_counter_replay'), ('build_id', 9), ('source_commit', 'a' * 40),
   ('programmer_profile', 'flexrayGateway-xa7s50-mt25ql128-build6-v1'),
 ])
-def test_build10_profile_cannot_be_replaced_by_adjacent_manifest(tmp_path, field, value):
+def test_build13_profile_cannot_be_replaced_by_adjacent_manifest(tmp_path, field, value):
   release = get_release(RELEASE)
   for name in ('manifest.json', 'defender.bin'):
     shutil.copyfile(release.directory / name, tmp_path / name)

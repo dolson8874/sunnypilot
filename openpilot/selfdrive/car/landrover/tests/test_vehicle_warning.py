@@ -6,7 +6,7 @@ import pytest
 from opendbc.can.packer import CANPacker
 from opendbc.car.structs import car
 from opendbc.car.landrover.landrovercan import create_hud_command_defender, defender_crc
-from opendbc.car.landrover.warning_runtime_can import RuntimeCommand, BUILD11
+from opendbc.car.landrover.warning_runtime_can import RuntimeCommand, BUILD13
 from openpilot.selfdrive.car.landrover.tests.test_warning_test import setup, NOW
 from openpilot.selfdrive.car.landrover.vehicle_warning import VehicleWarningBridge, REQUEST, STATUS, MENU_TIME, TOKEN, BOUND_NS
 from openpilot.selfdrive.ui.landrover.warning_test import WarningTestMenu
@@ -26,7 +26,7 @@ def ready():
   return cp, cs, sm, params, alerts, x
 
 
-def step(f, offset=0, *, identity=BUILD11, events=(), alert='', controller_ready=True):
+def step(f, offset=0, *, identity=BUILD13, events=(), alert='', controller_ready=True):
   cp, cs, sm, params, alerts, x = f
   now = NOW + offset
   sm.logMonoTime = dict(pandaStates=now, carControl=now, onroadEvents=now)
@@ -47,7 +47,7 @@ def initialize(f):
 
 def request(f, offset, kind=0x21, action='start', **kw):
   f[3][REQUEST] = dict(action=action, issuedNs=NOW + offset, controllerStartNs=NOW,
-                       firmwareIdentity=list(BUILD11), kind=kind, **kw)
+                       firmwareIdentity=list(BUILD13), kind=kind, **kw)
 
 
 def test_manual_two_seconds_no_auto_repeat_cancel_rearm_and_common_tokens(ready):
@@ -118,7 +118,7 @@ def test_adas_and_legacy_types_never_become_a_different_trial(ready,kind):
   initialize(ready);request(ready,300_000_000,kind=kind)
   assert step(ready,300_000_000) is None
   assert ready[3].get(TOKEN) is None
-  assert ready[3][STATUS]['adasSupported'] is False
+  assert ready[3][STATUS]['adasSupported'] is True
 
 
 def test_old_start_controller_identity_and_io_error_do_not_emit(ready):
@@ -153,7 +153,7 @@ def test_menu_lifecycle_new_params_only_and_disabled_adas_reason(ready):
   menu.hide();assert f[3][MENU_TIME]==0
   assert 'DefenderWarningTestRequest' not in f[3]
   menu.show();menu.pending=None;assert menu.select(menu.ADAS)
-  assert not menu.enabled() and 'build11' in menu.description()
+  assert not menu.enabled() and 'inputs' in menu.description()
 
 
 def test_token_wrap_and_restart_preserve_history(ready):
@@ -167,7 +167,7 @@ def test_manual_closing_menu_cancels_on_same_update(ready):
   f=ready;initialize(f);request(f,300_000_000);assert step(f,300_000_000)
   # Bypass step's open-menu convenience.
   cp,cs,sm,params,alerts,x=f;params[MENU_TIME]=0
-  assert x.update(cp,cs,sm,NOW+300_000_001,identity=BUILD11,identity_stamp=NOW,controller_ready=True) is None
+  assert x.update(cp,cs,sm,NOW+300_000_001,identity=BUILD13,identity_stamp=NOW,controller_ready=True) is None
   assert x.manual is None
 
 
@@ -186,7 +186,7 @@ def test_native_params_successor_keys_preserve_types_and_have_no_executable_defa
 def test_expired_or_conflicting_gear_withdraws_manual(ready):
   f=ready;initialize(f);request(f,300_000_000);assert step(f,300_000_000)
   cp,cs,sm,params,alerts,x=f
-  assert x.update(cp,cs,sm,NOW+500_000_000,identity=BUILD11,identity_stamp=NOW,controller_ready=True) is None
+  assert x.update(cp,cs,sm,NOW+500_000_000,identity=BUILD13,identity_stamp=NOW,controller_ready=True) is None
   assert x.manual is None
   assert not x._park_fresh(NOW+500_000_000)
   assert params[STATUS]['eligibilityReason'] == 'GEAR_NOT_FRESH'
@@ -196,7 +196,7 @@ def test_adas_contract_is_unregistered_and_controller_cannot_transmit_its_comman
   from opendbc.car.landrover.adas_restart_trial import restart_supported
   from opendbc.car.landrover.interface import CarInterface
   cp,cs,sm,*_=ready
-  assert restart_supported(BUILD11) is False
+  assert restart_supported(BUILD13) is False
   ci=CarInterface(cp,CarInterface.get_non_essential_params_sp(cp,cp.carFingerprint))
   with pytest.raises(ValueError):
     RuntimeCommand(0x40,9)
@@ -291,7 +291,7 @@ def test_can_irq_exemption_preserves_current_transport_checks(ready, guard):
   elif guard == 'config': p.safetyParam += 1
   if guard == 'stale':
     f[2].logMonoTime['pandaStates'] = NOW
-    command = f[-1].update(f[0], f[1], f[2], NOW + 400_000_000, identity=BUILD11,
+    command = f[-1].update(f[0], f[1], f[2], NOW + 400_000_000, identity=BUILD13,
                            identity_stamp=NOW + 400_000_000, controller_ready=True)
   else:
     command = step(f, 400_000_000)
@@ -339,7 +339,7 @@ def test_current_eligibility_is_specific_and_does_not_relax_any_guard(ready, cas
   elif case == 'mads': p.controlsAllowedLateral = True
   if case == 'stale':
     sm.logMonoTime['pandaStates'] = NOW - 1
-    assert f[-1].update(cp, cs, sm, NOW + 300_000_000, identity=BUILD11,
+    assert f[-1].update(cp, cs, sm, NOW + 300_000_000, identity=BUILD13,
                          identity_stamp=NOW, controller_ready=True) is None
   else:
     assert step(f, 300_000_000) is None
