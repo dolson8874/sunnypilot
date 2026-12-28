@@ -9,9 +9,9 @@ from opendbc.car.landrover.oem_warning_test import START, CANCEL
 from opendbc.car.landrover.warning_test_modes import Mode
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.landrover.warning_test import (
-  WarningTestBridge, eligibility, enqueue, STATUS, REQUEST, SEQUENCE, MENU_TIME,
+  LegacyWarningTestBridge as WarningTestBridge, eligibility, enqueue, STATUS, REQUEST, SEQUENCE, MENU_TIME,
 )
-from openpilot.selfdrive.ui.landrover.warning_test import WarningTestMenu
+from openpilot.selfdrive.ui.landrover.warning_test import LegacyWarningTestMenu as WarningTestMenu
 
 NOW = 10_000_000_000
 
@@ -571,7 +571,7 @@ def test_menu_selects_each_mode_without_request_or_wrong_test_fallback(tmp_path,
   before = dict(params)
   menu = WarningTestMenu(params, clock=lambda: NOW + 1, directory=tmp_path)
   menu.show()
-  assert len(menu.choices()) == 12 and len(dict(menu.choices())) == 12
+  assert len(menu.choices()) == 14 and len(dict(menu.choices())) == 14
   assert menu.select(mode) and menu.mode == mode
   assert REQUEST not in params and SEQUENCE not in params
   assert {k: v for k, v in params.items() if k != MENU_TIME} == {k: v for k, v in before.items() if k != MENU_TIME}

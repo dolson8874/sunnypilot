@@ -1,4 +1,4 @@
-"""Exactly two device choices: default/restoration and the explicit counter trial."""
+"""Explicit device choices: default/restoration and the explicit counter trial."""
 import pytest
 
 from openpilot.selfdrive.car.landrover.fpga.releases import RELEASE_PARAM
@@ -19,7 +19,7 @@ def choose(panel, monkeypatch, label):
   monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
   view.choose_firmware()
   dialog = dialogs[-1]
-  assert dialog.options == [NORMAL, TRIAL]
+  assert dialog.options == [NORMAL, TRIAL, 'Build 11 (warning runtime, ADAS disabled)']
   dialog.selection = label
   dialog._callback(DialogResult.CONFIRM)
   return dialogs
@@ -122,4 +122,13 @@ def test_malformed_selection_disables_programming_until_a_known_file_is_selected
   params.put(RELEASE_PARAM, '../unapproved', block=True)
   view.refresh_release()
   assert view._release is None and not view.can_program()
+  popen.assert_not_called()
+
+
+def test_build11_selection_is_separate_and_does_not_start_update(panel, monkeypatch):
+  view, _, popen, params = panel
+  choose(panel, monkeypatch, 'Build 11 (warning runtime, ADAS disabled)')
+  assert view._release.id == 'build11-warning-runtime-prototype'
+  assert params.get(RELEASE_PARAM) == view._release.id
+  assert 'ADAS disabled' in view.release_notice()
   popen.assert_not_called()

@@ -1,4 +1,4 @@
-"""Defender-only menu test bridge. Uses card's existing CAN input and sender."""
+"""Defender legacy-request retirement and historical offline regression."""
 import time
 from itertools import islice
 
@@ -69,7 +69,8 @@ def enqueue(params, action, now, *, controller_start, directory=STATE_DIR, mode=
   return value
 
 
-class WarningTestBridge:
+class LegacyWarningTestBridge:
+  """Historical build6/10 behavior for offline regression, not card's bridge."""
   def __init__(self, params, *, now_ns=None):
     self.params = params
     self.started = time.monotonic_ns() if now_ns is None else now_ns
@@ -194,3 +195,49 @@ class WarningTestBridge:
       if not io_error:
         self.diagnostics.recovered(now)
     return command if supported and not io_error else None
+
+
+class WarningTestBridge(LegacyWarningTestBridge):
+  """Retire manual twelve-mode requests without changing the normal HUD path.
+
+  card continues its existing identity observation. No legacy request, menu
+  heartbeat or saved sequence can start a test or arm a successor feature.
+  None clears the controller's optional command; ordinary HUD zero fields
+  cancel legacy trials, with their existing lease as the loss-of-input bound.
+  """
+  def __init__(self, params, *, now_ns=None):
+    super().__init__(params, now_ns=now_ns)
+    from openpilot.selfdrive.car.landrover.vehicle_warning import VehicleWarningBridge
+    self.vehicle_warning = VehicleWarningBridge(params, started_ns=self.started)
+
+  def observe(self, packets, now):
+    super().observe(packets, now)
+    self.vehicle_warning.observe(packets, now)
+
+  def update(self, cp, cs, sm, now, *, controller_ready=True):
+    if now >= self.poll_at:
+      self.poll_at = now + 100_000_000
+      try:
+        self.onroad = self.params.get('IsOffroad') is False
+      except (OSError, RuntimeError, ValueError):
+        self.onroad = False
+    self.request.cancel('LEGACY_TESTS_RETIRED')
+    self.reason = 'LEGACY_TESTS_RETIRED'
+    key = ((self.identity.major, self.identity.minor, self.identity.patch, self.identity.build_id)
+           if self.identity is not None else None)
+    status = {'controllerStartNs': self.started, 'retired': True, 'supported': False,
+              'eligible': False, 'supportedModes': [], 'activeMode': None, 'active': False,
+              'deadlineNs': 0, 'firmwareIdentity': list(key) if key is not None else None,
+              'firmwareObservedNs': self.identity_stamp, 'reason': self.reason,
+              'eligibilityReason': self.reason,
+              'onroadDefender': self.onroad and cp is not None and cp.carFingerprint == CAR.LANDROVER_DEFENDER_2023}
+    if status != self.last_status or now - self.published >= 1_000_000_000:
+      try:
+        if self.params.put(STATUS, dict(status, updatedNs=now)) not in (None, 0):
+          raise OSError('Cannot publish retired warning-test status')
+        self.last_status, self.published = status, now
+        self.diagnostics.recovered(now)
+      except (OSError, RuntimeError, ValueError) as error:
+        self.diagnostics.failed('retired_status_write', error, now)
+    return self.vehicle_warning.update(cp, cs, sm, now, identity=key, identity_stamp=self.identity_stamp,
+                                       controller_ready=controller_ready)

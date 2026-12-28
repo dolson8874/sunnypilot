@@ -1,0 +1,236 @@
+"""Defender build11 bridge into card's existing single HUD sender.
+
+No executable request is restored after restart. Old test Params are never read.
+Token consumption means a host output attempt, not FPGA/cluster acknowledgement.
+"""
+import time
+
+from opendbc.car.structs import car
+from opendbc.can.dbc import DBC
+from opendbc.car.landrover.values import CAR
+from opendbc.car.landrover.warning_runtime import WarningProposal, Sound
+from opendbc.car.landrover.warning_runtime_can import RuntimeCommand, supported, BOUND_NS
+from openpilot.selfdrive.car.landrover.warning_runtime import WarningInputPreparation
+from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningTestDiagnostics
+
+REQUEST = 'DefenderVehicleTrialRequest'
+STATUS = 'DefenderVehicleTrialStatus'
+MENU_TIME = 'DefenderVehicleTrialMenuTime'
+TOKEN = 'DefenderWarningRuntimeToken'
+FRESH_NS = 250_000_000
+IDENTITY_NS = 3_000_000_000
+REQUEST_NS = 500_000_000
+NEUTRAL_NS = 200_000_000  # Existing receiver lease; not a stale-queue flush ACK.
+
+
+class VehicleWarningBridge:
+  def __init__(self, params, *, started_ns=None, alert_source=None):
+    self.gear_message = DBC('landrover_defender_2023').name_to_msg['GearPRND']
+    self.gear_stamp, self.gear_park = None, False
+    self.params = params
+    self.started = time.monotonic_ns() if started_ns is None else started_ns
+    self.alert_source = alert_source
+    self.profile = None
+    self.neutral_until = self.started + NEUTRAL_NS
+    self.proposal = WarningProposal(low_pulse_ns=BOUND_NS, repeat_bound_ns=BOUND_NS)
+    self.preparation = WarningInputPreparation(self.proposal, started_ns=self.started,
+                                              event_max_age_ns=1_500_000_000, alert_max_age_ns=FRESH_NS)
+    self.manual = None
+    self.manual_until = 0
+    self.runtime_key = None
+    self.runtime_command = None
+    self.last_token = None
+    self.last_issued = self.started - 1
+    self.invalid_before = self.started - 1
+    self.poll_at = self.published = 0
+    self.reason = 'NEW_FIRMWARE_REQUIRED'
+    self.last_status = None
+    self.diagnostics = WarningTestDiagnostics('vehicle_warning')
+
+  def observe(self, packets, now):
+    count = 0
+    for stamp, frames in packets[-64:]:
+      for address, data, bus in frames:
+        count += 1
+        if count > 2048:
+          self.gear_park = False
+          return
+        if address != self.gear_message.address or bus != 0:
+          continue
+        if (type(stamp) is not int or not self.started <= stamp <= now or now - stamp >= 200_000_000
+            or len(data) != self.gear_message.size or (self.gear_stamp is not None and stamp < self.gear_stamp)):
+          self.gear_park = False
+          continue
+        park = self.gear_message.sigs['PRND'].get_raw_value(data) == 0
+        if self.gear_stamp == stamp and park != self.gear_park:
+          self.gear_park = False
+        else:
+          self.gear_stamp, self.gear_park = stamp, park
+
+  def _park_fresh(self, now):
+    return self.gear_park and self.gear_stamp is not None and 0 <= now - self.gear_stamp < 200_000_000
+
+  def cancel(self, now, reason):
+    self.manual, self.runtime_key, self.runtime_command = None, None, None
+    self.invalid_before = max(self.invalid_before, now)
+    self.reason = reason
+
+  def _manual_ready(self, cs, cc, p, now):
+    return (cs.gearShifter == car.CarState.GearShifter.park and self._park_fresh(now) and cs.standstill
+            and not (cs.gasPressed or cs.brakePressed or cs.cruiseState.enabled or cc.enabled or cc.latActive or cc.longActive
+                     or p.controlsAllowed or p.controlsAllowedLateral))
+
+  def _token(self):
+    # This is the sole successor allocator across manual and automatic kinds.
+    # Keep history across cancel and process restart; do not reuse per-feature 0.
+    if self.last_token is None:
+      old = self.params.get(TOKEN)
+      if old is not None and (type(old) is not int or not 0 <= old <= 255):
+        raise ValueError('invalid_saved_successor_token')
+      self.last_token = 255 if old is None else old
+    value = (self.last_token + 1) & 255
+    # Consume before creating an executable command; a failed send is not retried.
+    if self.params.put(TOKEN, value, block=True) not in (None, 0):
+      raise OSError('Cannot reserve successor event token')
+    self.last_token = value
+    return value
+
+  def _sources(self, sm):
+    if self.alert_source is None:
+      from openpilot.cereal import messaging
+      self.alert_source = messaging.SubMaster(['selfdriveState'])
+    self.alert_source.update(0)
+    outer = self.alert_source
+
+    class Sources:
+      logMonoTime = dict(onroadEvents=sm.logMonoTime['onroadEvents'], selfdriveState=outer.logMonoTime['selfdriveState'])
+
+      def all_checks(self, keys):
+        return sm.all_checks(['onroadEvents']) and outer.all_checks(['selfdriveState'])
+
+      def __getitem__(self, key):
+        return sm[key] if key == 'onroadEvents' else outer[key]
+
+    return Sources()
+
+  def update(self, cp, cs, sm, now, *, identity, identity_stamp, controller_ready):
+    command = None
+    available = supported(identity) and 0 <= now - identity_stamp < IDENTITY_NS
+    ready = False
+    menu_visible = False
+    p = None
+    try:
+      if self.profile != (identity if available else None):
+        self.profile = identity if available else None
+        self.cancel(now, 'IDENTITY_CHANGED')
+        self.neutral_until = now + NEUTRAL_NS
+        # An alert already present at startup/recovery is not a fresh sound event.
+        self.proposal.blocked = True
+      if not available:
+        self.cancel(now, 'NEW_FIRMWARE_REQUIRED')
+      else:
+        onroad = self.params.get('IsOffroad') is False
+        ready = (onroad and cp.carFingerprint == CAR.LANDROVER_DEFENDER_2023 and not cp.passive and cs.canValid
+                 and controller_ready and sm.all_checks(['carControl', 'pandaStates'])
+                 and all(type(t) is int and self.started <= t <= now and now - t < FRESH_NS
+                         for t in (sm.logMonoTime['carControl'], sm.logMonoTime['pandaStates']))
+                 and len(sm['pandaStates']) == 1)
+        if ready:
+          p = sm['pandaStates'][0]
+          ready = (p.safetyModel == car.CarParams.SafetyModel.landrover
+                   and p.safetyParam == cp.safetyConfigs[0].safetyParam
+                   and p.alternativeExperience == cp.alternativeExperience
+                   and not p.safetyRxChecksInvalid and not p.heartbeatLost and not p.faults)
+        sources = self._sources(sm)
+        prepared = self.preparation.prepare(sources, now, source_epoch=self.started, onroad=bool(ready))
+        alert = sources['selfdriveState'].alertType
+        current = self.params.get(MENU_TIME)
+        menu_visible = type(current) is int and self.started <= current <= now and now - current < 1_000_000_000
+        if not ready or now < self.neutral_until:
+          self.cancel(now, 'VEHICLE_NOT_READY' if not ready else 'NEUTRAL_REARM')
+        else:
+          warning = prepared.warning
+          if not menu_visible:
+            self.manual = None
+          if warning is not None:
+            self.manual = None  # Never queue a manual trial behind a warning.
+            key = (warning.episode, warning.sound_event)
+            if key != self.runtime_key:
+              audio = {Sound.NONE: 0, Sound.A_ONCE: 1, Sound.A_THREE: 2, Sound.A_REPEAT_BOUNDED: 3}[warning.sound]
+              if audio and not self.proposal.begin_sound(warning.sound_event, now):
+                audio = 0
+              self.runtime_command = RuntimeCommand(0x30, self._token(), show=True, audio=audio,
+                                                    level=warning.event != 'belowSteerSpeed')
+              self.runtime_key = key
+            command, self.reason = self.runtime_command, 'WARNING_REQUESTED_NOT_ACKNOWLEDGED'
+          else:
+            self.runtime_key = self.runtime_command = None
+            if alert or prepared.reason in ('INVALID_OR_STALE', 'INVALID_SOURCE_STAMPS', 'OLD_OBSERVATION', 'CONFLICTING_OBSERVATION'):
+              self.cancel(now, 'WARNING_OR_SOURCE_PREEMPTED')
+            elif self.manual is not None and now < self.manual_until:
+              command, self.reason = self.manual, 'MANUAL_REQUESTED_NOT_ACKNOWLEDGED'
+            else:
+              self.manual = None
+              self.reason = 'READY'
+          # Requests are fresh per-controller/identity, and never interpreted as
+          # the retired legacy schema. Even a busy request is consumed/dropped.
+          if now >= self.poll_at:
+            self.poll_at = now + 100_000_000
+            pending = self.params.get(REQUEST)
+            if pending is not None:
+              required = {'action', 'issuedNs', 'controllerStartNs', 'firmwareIdentity', 'kind'}
+              if (not isinstance(pending, dict) or set(pending) != required
+                  or pending['action'] not in ('start', 'cancel') or type(pending['kind']) is not int
+                  or type(pending['issuedNs']) is not int or type(pending['controllerStartNs']) is not int):
+                raise ValueError('invalid_vehicle_trial_request')
+              issued = pending['issuedNs']
+              if issued > self.last_issued:
+                self.last_issued = issued
+                fresh = (self.invalid_before < issued <= now and now - issued < REQUEST_NS
+                         and pending['controllerStartNs'] == self.started and pending['firmwareIdentity'] == list(identity))
+                if fresh and pending['action'] == 'cancel':
+                  self.manual = None
+                  if command is not None and command.kind != 0x30:
+                    command = None
+                  self.reason = 'CANCELLED' if command is None else self.reason
+                elif fresh and menu_visible:
+                  if pending['kind'] == 0x40:
+                    self.reason = 'ADAS_DISABLED_IN_FIRMWARE'
+                  elif pending['kind'] not in (0x21, 0x22):
+                    self.reason = 'UNSUPPORTED_KIND'
+                  elif command is not None or alert:
+                    self.reason = 'BUSY_REQUEST_DROPPED'
+                  elif not self._manual_ready(cs, sm['carControl'], p, now):
+                    self.reason = 'PARK_DISENGAGED_REQUIRED'
+                  else:
+                    self.manual_until = issued + BOUND_NS
+                    self.manual = RuntimeCommand(pending['kind'], self._token())
+                    command, self.reason = self.manual, 'MANUAL_REQUESTED_NOT_ACKNOWLEDGED'
+          if self.manual is not None and not self._manual_ready(cs, sm['carControl'], p, now):
+            self.manual = None
+            if command is not None and command.kind != 0x30:
+              command = None
+              self.reason = 'PARK_DISENGAGED_REQUIRED'
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as error:
+      self.cancel(now, 'REQUEST_OR_STATE_ERROR')
+      ready = False
+      self.diagnostics.failed('successor_update', error, now)
+      command = None
+    manual_eligible = (available and ready and self.reason == 'READY' and menu_visible
+                       and self._manual_ready(cs, sm['carControl'], p, now))
+    status = dict(controllerStartNs=self.started, firmwareIdentity=list(identity) if identity else None,
+                  supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22] if available else [],
+                  adasSupported=False, active=command is not None, kind=command.kind if command else None,
+                  token=command.token if command else None, reason=self.reason,
+                  deadlineNs=self.manual_until if self.manual is not None else 0,
+                  issuedNs=self.last_issued, completion='HOST_REQUEST_ONLY_NO_ECU_ACK')
+    if status != self.last_status or now - self.published >= 500_000_000:
+      try:
+        if self.params.put(STATUS, dict(status, updatedNs=now)) not in (None, 0):
+          raise OSError('Cannot publish successor trial status')
+        self.last_status, self.published = status, now
+      except (OSError, RuntimeError, ValueError) as error:
+        self.cancel(now, 'STATUS_ERROR')
+        self.diagnostics.failed('successor_status', error, now)
+        return None
+    return command

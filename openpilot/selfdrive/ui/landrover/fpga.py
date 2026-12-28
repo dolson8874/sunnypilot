@@ -173,7 +173,8 @@ class FpgaUpdateCard(Widget):
     if not self._shown or not self.available() or not self.offroad_ready():
       return
     options = {tr('Build 6 (default / restore)'): 'build6',
-               tr('Build 10 (counter trial, FlexRay logging)'): 'build10-warning-counter-logging'}
+               tr('Build 10 (counter trial, FlexRay logging)'): 'build10-warning-counter-logging',
+               tr('Build 11 (warning runtime, ADAS disabled)'): 'build11-warning-runtime-prototype'}
     def choose(result):
       if result != DialogResult.CONFIRM or dialog.selection not in options:
         return
@@ -197,6 +198,8 @@ class FpgaUpdateCard(Widget):
     gui_app.push_widget(dialog)
 
   def release_notice(self):
+    if self._release is not None and self._release.id == 'build11-warning-runtime-prototype':
+      return tr('Build11 trial: new warning runtime and C1 icon tests; ADAS disabled. Cluster output and sound require observation.')
     if self._release is not None and self._release.build_id == 10:
       return tr('Build10 trial: predicts the current C2 counter with the prior body. A phase change can mispredict; ECU acceptance is unverified.')
     return ''

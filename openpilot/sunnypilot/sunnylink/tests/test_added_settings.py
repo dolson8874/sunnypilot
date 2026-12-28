@@ -98,7 +98,8 @@ def test_invalid_boolean_rejected(context, key):
   assert params.get(key) == before
 
 
-@pytest.mark.parametrize('key', ['DefenderFpgaFirmwareRelease','BlendfulModelSupport','ModelRunnerTypeCache','DefenderLkasIndependent','RR2017Mads',
+@pytest.mark.parametrize('key', ['DefenderVehicleTrialRequest','DefenderVehicleTrialStatus','DefenderVehicleTrialMenuTime','DefenderWarningRuntimeToken',
+                                  'DefenderFpgaFirmwareRelease','BlendfulModelSupport','ModelRunnerTypeCache','DefenderLkasIndependent','RR2017Mads',
                                   'DoReboot','DoShutdown','DoUninstall','IsOffroad','CarParamsPersistent'])
 def test_rpc_cannot_forge_support_or_invoke_device_actions(context, key):
   params, _ = context

@@ -1,4 +1,4 @@
-"""Device-only menu action; the card bridge independently checks every guard."""
+"""Pending C1 menu and historical offline menu regression."""
 import time
 
 from opendbc.car.landrover.warning_test_modes import Mode, BUILD6, mode_supported
@@ -8,7 +8,8 @@ from openpilot.selfdrive.car.landrover.fpga.maintenance import STATE_DIR
 from openpilot.system.ui.lib.multilang import tr
 
 
-class WarningTestMenu:
+class LegacyWarningTestMenu:
+  """Historical menu behavior retained for PC regression only."""
   def __init__(self, params, *, clock=time.monotonic_ns, directory=STATE_DIR):
     self.params, self.clock, self.directory = params, clock, directory
     self.visible = False
@@ -107,6 +108,8 @@ class WarningTestMenu:
       (Mode.HANDS_END_WITH_M94, '10 ' + tr('Hands warning, then end with M94')),
       (Mode.HANDS_END_WITHOUT_M94, '11 ' + tr('Hands warning, then end without M94')),
       (Mode.CLEAR_ONLY, '12 M94'),
+      (Mode.HUD_WARN_ICON2, '13 C1 Hud_Warn_Icon2'),
+      (Mode.HUD_WARN_ICON, '14 C1 Hud_Warn_Icon'),
     )
 
   def selection_label(self):
@@ -181,3 +184,115 @@ class WarningTestMenu:
       names = ', '.join(fault[:64] for fault in faults[:3])
       return tr('Panda fault: {}. Check Panda before testing.').format(names)
     return ''
+
+
+class WarningTestMenu(LegacyWarningTestMenu):
+  """Device-local successor probes. ADAS remains visible but unarmable on11."""
+  ADAS = 'adas_m63'
+
+  def __init__(self, *args, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.mode = Mode.HUD_WARN_ICON2
+    self.issued = 0
+
+  def choices(self):
+    return ((Mode.HUD_WARN_ICON2, 'C1 Hud_Warn_Icon2'), (Mode.HUD_WARN_ICON, 'C1 Hud_Warn_Icon'),
+            (self.ADAS, tr('ADAS restart trial')))
+
+  def select(self, mode):
+    if not self.selection_enabled() or mode not in dict(self.choices()):
+      return False
+    self.mode = mode
+    return True
+
+  def tick(self):
+    from openpilot.selfdrive.car.landrover.vehicle_warning import STATUS as NEW_STATUS, MENU_TIME as NEW_MENU
+    if not self.visible:
+      return
+    now = self.clock()
+    if now - self.last_poll < 200_000_000:
+      return
+    self.last_poll = now
+    try:
+      if self.params.put(NEW_MENU, now, block=True) not in (None, 0):
+        raise OSError('Cannot refresh successor menu')
+      value = self.params.get(NEW_STATUS)
+      self.status = value if (isinstance(value, dict) and type(value.get('updatedNs')) is int
+                              and 0 <= now - value['updatedNs'] < 1_000_000_000
+                              and type(value.get('controllerStartNs')) is int) else None
+      if self.pending is not None and ((self.status and self.status.get('issuedNs') == self.pending['issuedNs'])
+                                        or now - self.pending['issuedNs'] >= REQUEST_NS):
+        self.pending = None
+      self.status_error = False
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+      self.status, self.status_error = None, True
+      self.status_diagnostics.failed('successor_menu', error, now)
+
+  def hide(self):
+    from openpilot.selfdrive.car.landrover.vehicle_warning import MENU_TIME as NEW_MENU
+    if self.visible:
+      self.send('cancel')
+      try:
+        self.params.put(NEW_MENU, 0, block=True)
+      except (OSError, RuntimeError, ValueError) as error:
+        self.status_diagnostics.failed('successor_hide', error, self.clock())
+    self.visible, self.pending, self.status = False, None, None
+
+  def active(self):
+    return bool(self.fresh() and self.status.get('active') and self.status.get('kind') in (0x21, 0x22))
+
+  def mode_available(self):
+    kind = self._kind()
+    return bool(self.fresh() and kind in self.status.get('supportedKinds', []))
+
+  def _kind(self):
+    return {Mode.HUD_WARN_ICON2: 0x21, Mode.HUD_WARN_ICON: 0x22, self.ADAS: 0x40}[self.mode]
+
+  def enabled(self):
+    return bool(self.visible and self.fresh() and self.pending is None
+                and (self.active() or (self.status.get('eligible') is True and self.mode_available())))
+
+  def selection_enabled(self):
+    return self.pending is None and not self.active()
+
+  def send(self, action):
+    from openpilot.selfdrive.car.landrover.vehicle_warning import REQUEST as NEW_REQUEST
+    if not self.fresh() or (action == 'start' and not self.enabled()):
+      return
+    now = self.clock()
+    try:
+      if action not in ('start', 'cancel'):
+        raise ValueError('Invalid successor action')
+      value = dict(action=action, issuedNs=now, controllerStartNs=self.status['controllerStartNs'],
+                   firmwareIdentity=self.status.get('firmwareIdentity'), kind=self._kind())
+      if self.params.put(NEW_REQUEST, value, block=True) not in (None, 0):
+        raise OSError('Cannot submit successor request')
+      self.pending, self.error = value, False
+    except (OSError, RuntimeError, ValueError) as error:
+      self.error = True
+      self.request_diagnostics.failed('successor_request', error, now)
+
+  def mode_description(self):
+    if self.mode == self.ADAS:
+      return tr('ADAS is disabled in build11. A separate supported FPGA image is required.')
+    return tr('Stop in P and disengage. One icon trial lasts up to 2 seconds; observe the cluster.')
+
+  def description(self):
+    if self.error or self.status_error:
+      return tr('Test request failed. Try again.')
+    if self.mode == self.ADAS:
+      return self.mode_description()
+    if not self.fresh():
+      return tr('Waiting for current vehicle/Panda status. If this continues, close and reopen Vehicle settings.')
+    reason = self.status.get('reason')
+    if not self.status.get('supported'):
+      return tr('FPGA build11 must be received. Build6 and build10 cannot run the new tests.')
+    if self.pending is not None or self.active():
+      return tr('Request sent; cluster output is not confirmed. Cancel or wait for the 2-second limit.')
+    if reason == 'VEHICLE_NOT_READY':
+      return tr('Vehicle/Panda not ready. Dashcam/NO_OUTPUT cannot send tests.')
+    if reason == 'WARNING_OR_SOURCE_PREEMPTED' or self.status.get('kind') == 0x30:
+      return tr('A current warning takes priority. This trial will not run later automatically.')
+    if not self.status.get('eligible'):
+      return tr('Stop in P and disengage. One icon trial lasts up to 2 seconds; observe the cluster.')
+    return tr('Ready. Start the selected item; select it again for another trial.')

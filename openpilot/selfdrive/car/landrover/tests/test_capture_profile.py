@@ -128,5 +128,6 @@ def test_build10_logging_profile_does_not_imply_test_support_for_other_builds():
   assert raw_logging_supported(BUILD10_TRIAL) is True
   assert raw_logging_supported(BUILD7_TRIAL) is False
   assert raw_logging_supported((2, 0, 0, 5)) is True and supported_modes((2, 0, 0, 5)) == ()
-  for unknown in ((2, 0, 0, 8), (2, 0, 0, 11), (2, 0, 1, 9), (2, 0, 0, True), None):
+  assert raw_logging_supported((2, 0, 0, 11)) is True and supported_modes((2, 0, 0, 11)) == ()
+  for unknown in ((2, 0, 0, 8), (2, 0, 1, 9), (2, 0, 0, True), None):
     assert raw_logging_supported(unknown) is None and supported_modes(unknown) == ()

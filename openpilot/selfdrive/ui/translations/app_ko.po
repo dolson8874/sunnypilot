@@ -2746,3 +2746,36 @@ msgstr "Build10 시험판: 직전 C2로 추정한 현재 카운터와 이전 본
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "FPGA 2.0.0/build6 or build10 must be received before testing."
 msgstr "FPGA 2.0.0/build6 / build10 수신을 확인한 후 시험하세요."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "New FPGA firmware is required. Legacy warning tests are retired."
+msgstr "새 FPGA 펌웨어가 필요합니다. 기존 경고 시험은 종료되었습니다."
+
+msgid "ADAS restart trial"
+msgstr "ADAS 재출발 시험"
+
+msgid "ADAS is disabled in build11. A separate supported FPGA image is required."
+msgstr "build11은 ADAS 시험을 지원하지 않습니다. 별도 FPGA 시험 이미지가 필요합니다."
+
+msgid "Stop in P and disengage. One icon trial lasts up to 2 seconds; observe the cluster."
+msgstr "P단 정차 및 조향·크루즈 해제 후 시작하세요. 최대 2초 표시 시험입니다. 계기판을 확인하세요."
+
+msgid "FPGA build11 must be received. Build6 and build10 cannot run the new tests."
+msgstr "FPGA build11 수신이 필요합니다. build6 및 build10에서는 새 시험을 실행할 수 없습니다."
+
+msgid "Request sent; cluster output is not confirmed. Cancel or wait for the 2-second limit."
+msgstr "요청을 전달했습니다. 계기판 출력은 확인되지 않았습니다. 취소하거나 최대 2초 후 종료됩니다."
+
+msgid "A current warning takes priority. This trial will not run later automatically."
+msgstr "현재 경고를 우선합니다. 이 시험은 자동으로 재개되지 않습니다."
+
+msgid "Ready. Start the selected item; select it again for another trial."
+msgstr "준비되었습니다. 선택한 시험을 시작하세요. 다시 시험하려면 시작하세요."
+
+msgid "Build 11 (warning runtime, ADAS disabled)"
+msgstr "build 11 (경고 시험, ADAS 미지원)"
+
+
+msgid "Build11 trial: new warning runtime and C1 icon tests; ADAS disabled. Cluster output and sound require observation."
+msgstr "build11 시험: 새 경고 및 C1 표시 시험. ADAS 미지원. 계기판 출력 및 소리를 확인하세요."

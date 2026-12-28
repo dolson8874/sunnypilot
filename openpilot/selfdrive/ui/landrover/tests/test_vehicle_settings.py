@@ -62,8 +62,16 @@ def wait_param(params, key, predicate):
   return value
 
 
+@pytest.fixture
+def legacy_warning_menu(monkeypatch):
+  # Preserve the original lifecycle regression as historical PC behavior.
+  # Production uses the nonexecuting two-probe menu tested separately below.
+  from openpilot.selfdrive.ui.landrover import warning_test
+  monkeypatch.setattr(warning_test, 'WarningTestMenu', warning_test.LegacyWarningTestMenu)
+
+
 @pytest.mark.parametrize('selection', ['manual', 'automatic'])
-def test_embedded_warning_menu_opens_without_request_and_closes(context, tmp_path, selection):
+def test_embedded_warning_menu_opens_without_request_and_closes(context, tmp_path, selection, legacy_warning_menu):
   from openpilot.selfdrive.car.landrover.tests.test_warning_test import setup, NOW
   from openpilot.selfdrive.car.landrover.warning_test import MENU_TIME, STATUS, REQUEST
   params, state = context
@@ -100,7 +108,7 @@ def test_embedded_warning_menu_opens_without_request_and_closes(context, tmp_pat
 
 
 @pytest.mark.parametrize('leave', ['close', 'other_brand', 'rr2017', 'offroad'])
-def test_warning_menu_exit_cancels_and_does_not_resume(context, tmp_path, leave):
+def test_warning_menu_exit_cancels_and_does_not_resume(context, tmp_path, leave, legacy_warning_menu):
   from openpilot.selfdrive.car.landrover.tests.test_warning_test import NOW
   from openpilot.selfdrive.car.landrover.warning_test import MENU_TIME, REQUEST
   params, state = context
@@ -134,7 +142,7 @@ def test_warning_menu_exit_cancels_and_does_not_resume(context, tmp_path, leave)
   assert menu.status is None and not menu.enabled()
 
 
-def test_warning_menu_offroad_to_onroad_and_standalone_lifecycle(context):
+def test_warning_menu_offroad_to_onroad_and_standalone_lifecycle(context, legacy_warning_menu):
   from openpilot.selfdrive.car.landrover.tests.test_warning_test import NOW
   from openpilot.selfdrive.car.landrover.warning_test import MENU_TIME, REQUEST
   params, state = context
@@ -152,6 +160,41 @@ def test_warning_menu_offroad_to_onroad_and_standalone_lifecycle(context):
   assert menu.visible and not menu.enabled() and params.get(REQUEST) is None
   panel.hide_event()
   assert not menu.visible and params.get(MENU_TIME) == 0
+
+
+@pytest.mark.parametrize('selection', ['manual', 'automatic'])
+@pytest.mark.parametrize('leave', ['close', 'other_brand', 'rr2017', 'offroad'])
+def test_current_vehicle_menu_lifecycle_cannot_refresh_or_execute_old_jobs(context, selection, leave):
+  from openpilot.selfdrive.car.landrover.tests.test_warning_test import NOW
+  from openpilot.selfdrive.car.landrover.warning_test import MENU_TIME, REQUEST, STATUS
+  from opendbc.car.landrover.warning_test_modes import PENDING_MODES
+  params, state = context
+  state.is_offroad = lambda: False
+  state.CP = car.CarParams(brand='landrover', carFingerprint=CAR.LANDROVER_DEFENDER_2023)
+  if selection == 'manual':
+    params.put('CarPlatformBundle', {'brand': 'landrover', 'platform': CAR.LANDROVER_DEFENDER_2023}, block=True)
+  old = {'action': 'start', 'request': 99, 'mode': 'hands_full'}
+  params.put(REQUEST, old, block=True)
+  params.put(MENU_TIME, NOW, block=True)
+  params.put(STATUS, {'active': True, 'eligible': True, 'supported': True, 'updatedNs': NOW}, block=True)
+  view = vehicle.VehicleLayout();view._update_state()
+  panel = view._brand_settings.panel;menu = panel._warning_test_menu
+  menu.clock = lambda: NOW + 100_000_000
+  view.show_event();menu.tick()
+  assert tuple(dict(menu.choices())) == (*PENDING_MODES, menu.ADAS)
+  assert menu.visible and not menu.enabled() and not menu.active()
+  menu.click()
+  if leave == 'close':
+    view.hide_event()
+  else:
+    if leave == 'offroad': state.is_offroad = lambda: True
+    elif leave == 'rr2017':
+      state.CP = car.CarParams(brand='landrover', carFingerprint=CAR.RANGEROVER_VOGUE_2017)
+      params.put('CarPlatformBundle', {'brand': 'landrover', 'platform': CAR.RANGEROVER_VOGUE_2017}, block=True)
+    else: params.put('CarPlatformBundle', {'brand': 'other', 'platform': 'OTHER'}, block=True)
+    panel._refresh_at = 0;view._update_state()
+  assert not menu.visible and not menu.enabled()
+  assert params.get(REQUEST) == old and params.get(MENU_TIME) == NOW
 
 
 @pytest.mark.parametrize('platform', [CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017])

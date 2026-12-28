@@ -1184,3 +1184,36 @@ msgstr "Build10 trial: predicts the current C2 counter with the prior body. A ph
 #: openpilot/selfdrive/ui/landrover/fpga.py
 msgid "FPGA 2.0.0/build6 or build10 must be received before testing."
 msgstr "FPGA 2.0.0/build6 or build10 must be received before testing."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "New FPGA firmware is required. Legacy warning tests are retired."
+msgstr "New FPGA firmware is required. Legacy warning tests are retired."
+
+msgid "ADAS restart trial"
+msgstr "ADAS restart trial"
+
+msgid "ADAS is disabled in build11. A separate supported FPGA image is required."
+msgstr "ADAS is disabled in build11. A separate supported FPGA image is required."
+
+msgid "Stop in P and disengage. One icon trial lasts up to 2 seconds; observe the cluster."
+msgstr "Stop in P and disengage. One icon trial lasts up to 2 seconds; observe the cluster."
+
+msgid "FPGA build11 must be received. Build6 and build10 cannot run the new tests."
+msgstr "FPGA build11 must be received. Build6 and build10 cannot run the new tests."
+
+msgid "Request sent; cluster output is not confirmed. Cancel or wait for the 2-second limit."
+msgstr "Request sent; cluster output is not confirmed. Cancel or wait for the 2-second limit."
+
+msgid "A current warning takes priority. This trial will not run later automatically."
+msgstr "A current warning takes priority. This trial will not run later automatically."
+
+msgid "Ready. Start the selected item; select it again for another trial."
+msgstr "Ready. Start the selected item; select it again for another trial."
+
+msgid "Build 11 (warning runtime, ADAS disabled)"
+msgstr "Build 11 (warning runtime, ADAS disabled)"
+
+
+msgid "Build11 trial: new warning runtime and C1 icon tests; ADAS disabled. Cluster output and sound require observation."
+msgstr "Build11 trial: new warning runtime and C1 icon tests; ADAS disabled. Cluster output and sound require observation."

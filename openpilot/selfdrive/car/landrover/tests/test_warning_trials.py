@@ -11,7 +11,7 @@ from opendbc.car.landrover.warning_test_modes import Mode, BUILD6, BUILD10_TRIAL
 from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.selfdrive.car.landrover.tests.test_warning_test import setup, step, NOW
 from openpilot.selfdrive.car.landrover.warning_test import enqueue, STATUS, REQUEST
-from openpilot.selfdrive.ui.landrover.warning_test import WarningTestMenu
+from openpilot.selfdrive.ui.landrover.warning_test import LegacyWarningTestMenu as WarningTestMenu
 from openpilot.selfdrive.car.landrover.fpga import worker
 from openpilot.selfdrive.car.landrover.fpga.releases import get_release, DEFAULT_RELEASE_ID, selected_release
 
@@ -25,7 +25,7 @@ def setup_trial(firmware=BUILD10_TRIAL):
   return cp, cs, sm, params, b
 
 
-@pytest.mark.parametrize('mode', list(Mode))
+@pytest.mark.parametrize('mode', supported_modes(BUILD10_TRIAL))
 @pytest.mark.parametrize('firmware', [BUILD10_TRIAL])
 def test_selected_mode_reaches_exact_dbc_hud_and_preserves_steering(tmp_path, mode, firmware):
   cp, cs, sm, params, b = setup_trial(firmware)
@@ -38,7 +38,7 @@ def test_selected_mode_reaches_exact_dbc_hud_and_preserves_steering(tmp_path, mo
   expected = 0x11 + list(Mode).index(mode)  # Independent published wire contract.
   assert command.operation == expected == operation_for_mode(mode)
   assert params[STATUS]['activeMode'] == mode.value
-  assert set(params[STATUS]['supportedModes']) == {m.value for m in Mode}
+  assert set(params[STATUS]['supportedModes']) == {m.value for m in supported_modes(BUILD10_TRIAL)}
   ci = CarInterface(cp, CarInterface.get_non_essential_params_sp(cp, cp.carFingerprint))
   baseline = CarInterface(cp, CarInterface.get_non_essential_params_sp(cp, cp.carFingerprint))
   ci.CS.out = baseline.CS.out = cs.as_reader()
@@ -62,7 +62,7 @@ def test_selected_mode_reaches_exact_dbc_hud_and_preserves_steering(tmp_path, mo
       assert not safety.safety_tx_hook(libsafety_py.make_CANPacket(a[0], a[2], a[1]))
 
 
-@pytest.mark.parametrize('mode', list(Mode))
+@pytest.mark.parametrize('mode', supported_modes(BUILD10_TRIAL))
 @pytest.mark.parametrize('firmware', [BUILD10_TRIAL])
 def test_timeout_cancel_and_firmware_change_do_not_replay_modes(tmp_path, mode, firmware):
   cp, cs, sm, params, b = setup_trial(firmware)
@@ -110,7 +110,7 @@ def test_trial_profile_metadata_is_pinned_independently_of_image_hash(tmp_path, 
     worker.load_release(tmp_path, release_id=release.id)
 
 
-@pytest.mark.parametrize('mode', list(Mode))
+@pytest.mark.parametrize('mode', supported_modes(BUILD10_TRIAL))
 @pytest.mark.parametrize('firmware', [BUILD10_TRIAL])
 def test_trial_expiry_cancels_once_without_restarting_same_request(tmp_path, mode, firmware):
   cp, cs, sm, params, b = setup_trial(firmware)

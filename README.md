@@ -390,16 +390,17 @@ programming. Old job IDs cannot silently program a different image. Fresh
 CAN1 identity is required for runtime confirmation; USB/readback or a saved
 result alone is insufficient.
 
-**Vehicle warning test** is device-only in the same Land Rover menu. It uses
-normal Onroad operation, a fresh exact build6 or build10 identity, valid vehicle
-CAN reception, current control/Panda status and the existing Land Rover sender.
-The request uses the existing 25Hz CAN1 HUD publisher. Closing the menu, loss
-of eligibility, cancellation, or the non-refreshable 3-second limit ends the test.
-Only the last allocated request number persists; an executable request never resumes.
-Build6 supports M70; build10 supports all twelve individually selected tests.
-Retired trial identities do not authorize a warning test. A sent request or received
-warning bit does not prove cluster text or sound, and an original warning is never cleared.
-No sunnylink command, steering/ACC activation, or Panda mode switch is added.
+The legacy twelve manual warning tests are retired in the current host.
+Saved menu heartbeats, request numbers and old executable Params cannot start
+an old test or arm a new runtime/ADAS feature. The normal25Hz HUD sender remains;
+its unused warning fields return to legacy idle, with the FPGA's existing lease
+as the loss-of-input bound. Existing build6/build10 images, identification,
+raw recording/diagnostics and firmware selection are preserved.
+
+The Land Rover menu offers only the two C1 icon candidates, currently disabled
+pending a reviewed firmware identity and command layout. It does not send the
+old twelve commands or substitute M70. No sunnylink command, steering/ACC
+activation, or Panda mode switch is added.
 Local software checks have passed; actual C3 device/flash tests are pending. The tool is statically
 linked and ships with its sources/licenses; no Windows or target-side build is
 needed. Its initial A/JTAG clock is 1 MHz; B/SPI logging remains 7.5 MHz.
@@ -1064,24 +1065,55 @@ inner checksum precedes its protected data; the PC tests include equal-prefix
 inputs that require different early output checksums. No buffering, CDC,
 command layout or additional live firmware mode is implemented by this tool.
 
-### C3 warning test selection
+### C3 build11 warning runtime and device tests
 
-Vehicle -> Land Rover now has one Warning test item selector and a shared
-Start test / Cancel test action. Choose one of the eleven single/combined
-experiments or the additional M94-only experiment (twelve choices total).
-Selection alone sends nothing and never runs the list automatically. The
-selection remains in UI memory only and cannot change during a pending or
-active request. The old separate sound placeholder is consolidated into this list.
+Build6 remains the default/restoration image. Select the separate **Build11
+(warning runtime, ADAS disabled)** trial in Vehicle -> Land Rover -> FPGA
+firmware only when deliberately testing the new receiver. Build10 stays available.
+The bundle pins the delivered BIN1,490,908 bytes/SHA-256
+`c6aa064a5620a2824a19e025099f228110d3d92e11fb33699d07a04d27e6e297`.
+Flash address0, erase-end0x170000, compressed SPIx4, raw sources4/5/6 remain.
 
-Build6 supports only M70. The build10 counter trial supports all twelve choices
-after fresh, exact firmware identification. Both the request writer and card
-reader reject unsupported modes without translating them to M70. A selected
-entry or bounded request is not evidence of a cluster message, sound, ECU
-completion or counter-prediction confidence.
+Exact live2.0.0/build11 enables the two C1 manual icon probes in Vehicle ->
+Land Rover -> Warning test item. Stop in P, disengage steering and cruise, and
+release pedals. Select one item and Start test; Cancel/menu close, lost state,
+warning priority or the fixed2-second bound withdraws it. Repeat by explicitly
+starting again. A displayed request is not an FPGA/cluster completion ACK.
+The ADAS restart choice is visible with a disabled reason: **build11 has ADAS
+OFF**. It cannot be enabled by a saved setting or by choosing a different test.
+The preserved semantic ADAS release/press core is still PC-only. The new image
+has no independent original-M63-zero guard; vehicle restart semantics and an
+ADAS-enabled image/profile remain unqualified.
+
+The existing single25Hz HUD sender carries the successor fields; no second
+CAN publisher or ADAS/RES button transmitter is added. Only exact livebuild11
+maps selected belowSteerSpeed/warning and the reviewed driverDistracted1..3 /
+driverUnresponsive1..3 permanent alerts. A low-speed episode adds one bounded
+2-second display/audio request, then stays quiet until genuinely cleared.
+DM display follows fresh selected evidence; audio attempts have a separate
+2-second budget. Build11 ONE/THREE/REPEAT are logical OR-window starts using
+30ms pulse/20ms quiet/cap3, **not verified physical beep counts**.
+
+Token allocation is common across the new kinds, reserved before output and
+retained across cancel/restart. Source/event ages and an initial200ms neutral
+period are checked; this is not proof that an old upstream neutral+active queue
+has been flushed across FPGA reset. No uncertain sound is automatically retried.
+Panda additionally checks successor CRC/flags/fresh HUD and stationary/disengaged
+manual conditions; type40 and unknown successor types remain blocked. Its existing
+mandatory RX list, steering limits and MADS/stock ACC policy are unchanged.
+
+Old twelve-mode executable requests are retired and never migrated into new
+requests. Historical offline fixtures and immutable6/10 images remain available
+as evidence. New request/status/heartbeat Params are cleared on manager/onroad/
+offroad transitions; only the non-executable token history persists. No sunnylink
+remote action, FPGA programming, physical output verification or deployment is
+implied by the PC checks. App/opendbc must be updated together, Params rebuilt,
+Panda firmware rebuilt from the new external safety header, and all services
+restarted before an explicitly authorized device test.
 
 ### Build10 independent-counter logging trial image
 
-Vehicle -> Land Rover -> FPGA firmware -> Select firmware contains exactly
+Vehicle -> Land Rover -> FPGA firmware -> Select firmware preserves
 two choices: Build 6 (default / restore) and Build 10 (counter trial, FlexRay logging).
 Build10 is an explicit trial choice. It uses firmware2.0.0/build10, source
 `ea053a8b2e47228e9f7d32352c81fc75b8c11ea6`, BIN1,457,180 bytes,
@@ -1102,10 +1134,11 @@ physical timing and cluster/chime effects remain unverified. Regenerating
 internal CRC8 can hide errors in the replaced region or later cache storage
 faults; outer CRC24 syndrome preservation is a separate property.
 
-All twelve tests retain explicit mode and matching fresh firmware identity,
-request-age/menu/transport checks, cancellation and the3s absolute limit.
+The preserved build10 image contains the historical twelve tests. The host no longer
+starts them. Historical PC fixtures retain explicit mode/identity, request age,
+cancellation and the3s absolute limit for regression.
 Retired build7/build9 cannot start a test. Their identities are still observed:
-known no-log build7 holds native capture, and fresh logging-capable build5/6/9/10
+known no-log build7 holds native capture, and fresh logging-capable build5/6/9/10/11
 can release that pause without changing the user's recording settings.
 Unknown or stale identity cannot release the pause. Missing raw data is not
 replaced by fabricated packets/statistics.

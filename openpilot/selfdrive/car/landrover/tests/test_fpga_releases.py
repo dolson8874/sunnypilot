@@ -17,7 +17,7 @@ from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 job_setup = _job_setup
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
 def test_each_approved_image_has_independent_metadata_hash_and_release_specific_flash_bounds(key):
   release = get_release(key)
   assets, manifest, profile = worker.load_release(release_id=key)
@@ -78,7 +78,7 @@ def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, 
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
 @pytest.mark.parametrize('damage', ['bit', 'truncated', 'metadata'])
 def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(tmp_path, key, damage):
   release = get_release(key)
@@ -96,7 +96,7 @@ def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(t
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
 def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline(job_setup, key):
   factory, events, meta, assets, _ = job_setup
   job = factory()
@@ -200,7 +200,7 @@ def test_upgrade_to_trial_is_explicit_and_restore_is_not_an_automatic_recommenda
   assert classify(FirmwareIdentity(2, 0, 0, 999), trial) == 'different'
 
 
-@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging'])
+@pytest.mark.parametrize('key', ['build6', 'build10-warning-counter-logging', 'build11-warning-runtime-prototype'])
 def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_subscription(tmp_path, monkeypatch, key):
   import time
   from openpilot.cereal import messaging

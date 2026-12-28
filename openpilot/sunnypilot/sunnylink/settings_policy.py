@@ -21,6 +21,7 @@ REMOTE_KEYS = frozenset({
 })
 # Derived evidence/legacy migration fields and local actions are not remote controls.
 DEVICE_ONLY_KEYS = frozenset({
+  'DefenderVehicleTrialRequest', 'DefenderVehicleTrialStatus', 'DefenderVehicleTrialMenuTime', 'DefenderWarningRuntimeToken',
   'DefenderDistanceComparison',  # Retired menu; preserve legacy local values only.
   'DefenderFpgaFirmwareRelease',  # Device-only maintenance choice; no remote updater.
   'BlendfulModelSupport', 'FlexrayLoggerAck', 'FlexrayDiagnosticBus', 'DefenderLkasIndependent', 'RR2017Mads',

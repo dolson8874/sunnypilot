@@ -46,6 +46,11 @@ class Release:
       expected.update(profile='warning_counter_logging', trial_only=True, raw_logging=True,
                       raw_sources=[4, 5, 6], c2_replay_enabled=True,
                       c2_counter_policy='independent_next_cycle_prediction')
+    if self.id == 'build11-warning-runtime-prototype':
+      expected.update(profile='warning_runtime_prototype', trial_only=True, raw_logging=True,
+                      raw_sources=[4, 5, 6], adas_enabled=False, source_lease_ms=200, destination_lease_ms=200,
+                      settings=dict(tick_ms=10, event_budget_ms=2000, pulse_window_ms=30, manual_ms=2000,
+                                    display_ms=2000, quiet_ms=20, repeat_cap=3))
     return expected
 
 
@@ -59,6 +64,13 @@ RELEASES = {
     'ea053a8b2e47228e9f7d32352c81fc75b8c11ea6', BUNDLE_DIR / 'build10-warning-counter-logging',
     write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build10-trial-v1',
   ),
+  'build11-warning-runtime-prototype': Release(
+    'build11-warning-runtime-prototype', 11, 1490908,
+    'c6aa064a5620a2824a19e025099f228110d3d92e11fb33699d07a04d27e6e297',
+    '5be935e20b44dae461fe3f5a54fcd4e307172d7f', BUNDLE_DIR / 'build11-warning-runtime-prototype',
+    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build11-trial-v1',
+  ),
+
 }
 
 RETIRED_RELEASE_IDS = ('build3', 'build4', 'build5', 'build5-restore',
