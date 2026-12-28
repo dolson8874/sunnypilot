@@ -9,12 +9,13 @@
 static unsigned usb_calls;
 static int usb_result;
 static bool usb_valid;
+static constexpr unsigned control_timeout_ms = 100;
 extern "C" int LIBUSB_CALL libusb_control_transfer(libusb_device_handle *, uint8_t type, uint8_t request,
     uint16_t index, uint16_t parameter, unsigned char *, uint16_t length, unsigned int timeout) {
   usb_calls++;
   usb_valid = type==(LIBUSB_ENDPOINT_IN|LIBUSB_REQUEST_TYPE_VENDOR|LIBUSB_RECIPIENT_DEVICE) &&
               request==CAN_IRQ_SNAPSHOT_REQUEST && parameter==0 && (index==4||index==0xffff) &&
-              (length==8||length==64) && timeout==1;
+              (length==8||length==64) && timeout==100;
   return usb_result;
 }
 class PandaUsbHandle {
@@ -49,6 +50,19 @@ int main(int argc,char**argv) {
  }
  CanIrqDiagnostics monitor;
  monitor.observe_uptime(2000);
+ if(test>=20) {
+  unsigned reads=0;std::vector<std::string> lines;
+  auto read=[&](uint16_t,uint8_t *,uint16_t)->int { reads++;return -7; };
+  auto report=[&](const std::string &line){lines.push_back(line);};
+  for(uint64_t second=1;second<=40;second++) {
+   monitor.observe_onroad(test==20 || test==22 || (test==23 && second>=2 && second<8));
+   if(test==23 && second==10) monitor.observe_uptime(1);
+   monitor.poll(second*1000000000ULL,test!=20 && test!=21,read,report);
+  }
+  if(test<=22) assert(reads==0 && lines.empty());
+  if(test==23) assert(reads==1 && lines.size()==1 && lines[0].find("optional_usb_suspended=1")!=std::string::npos);
+  return 0;
+ }
  unsigned reads=0,capabilities=0;std::vector<std::string> lines;
  bool reset=false;
  auto read=[&](uint16_t slot,uint8_t *out,uint16_t length)->int {
@@ -63,7 +77,7 @@ int main(int argc,char**argv) {
    std::memcpy(out,&info,8);return 8;
   }
   assert(length==64 && slot<9);
-  if(test==5 && slot==1)return 7; // must not starve later slots
+  if(test==5 && slot==1)return 7; // incomplete exchange must stop optional EP0 traffic
   can_irq_snapshot_t r{};
   if(test==2||test==5||test==6||test==7||test==8||test>=17)if(slot==4) {
    r=record(slot);
@@ -81,7 +95,7 @@ int main(int argc,char**argv) {
    monitor.observe_onroad(second>=12 && (test!=19 || second<25 || second>=30));
    if(test==18 && second==20){monitor.observe_uptime(1);reset=true;}
   }
-  for(unsigned duplicate=0;duplicate<20;duplicate++) monitor.poll(second*1000000000ULL,read,report);
+  for(unsigned duplicate=0;duplicate<20;duplicate++) monitor.poll(second*1000000000ULL,true,read,report);
   if(test==6 && second==20){monitor.observe_uptime(1);reset=true;}
  }
  assert(reads<=40);
@@ -96,17 +110,22 @@ int main(int argc,char**argv) {
   }else errors++;
  }
  if(test==0||test==4||test==9)assert(reads==1 && errors==1 && captures==0);
- if(test==1)assert(reads==40 && lines.empty());
- if(test==2||test==5)assert(captures==1);
- if(test==3)assert(reads==40 && errors==2 && captures==0);
+ if(test==1)assert(reads==10 && lines.empty());
+ if(test==2)assert(captures==1 && reads==10);
+ if(test==5)assert(reads==3 && errors==1 && captures==0);
+ if(test==3)assert(reads==1 && errors==1 && captures==0);
  if(test==6)assert(capabilities==2 && captures==2);
  if(test==7||test==8||test==16)assert(captures==0 && errors>=1 && errors<=2);
  if(test==17)assert(captures==2 && capabilities==1 && errors==0);
- if(test==18)assert(captures==3 && capabilities==2 && errors==0);
+ if(test==18)assert(captures==2 && capabilities==1 && errors==0);
  if(test==19)assert(captures==3 && capabilities==1 && errors==0);
  if(test>=17) {
   assert(lines.front().find("host_onroad=0")!=std::string::npos);
   assert(lines.back().find("host_onroad=1")!=std::string::npos);
+  assert(lines.back().find("source=offroad_cache")!=std::string::npos);
+  assert(lines.front().find("host_observed_ns=6000000000")!=std::string::npos);
+  assert(lines.back().find("host_observed_ns=6000000000")!=std::string::npos);
+  assert(reads==10);
  }
  return 0;
 }

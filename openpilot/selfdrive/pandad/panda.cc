@@ -94,23 +94,30 @@ void Panda::set_ir_pwr(uint16_t ir_pwr) {
 }
 
 std::optional<health_t> Panda::get_state() {
-  health_t health {0};
+  health_t health{};
   int err = handle->control_read(0xd2, 0, 0, (unsigned char*)&health, sizeof(health));
-  if (err == sizeof(health)) can_irq_diagnostics.observe_uptime(health.uptime_pkt);
+  if (err == sizeof(health)) {
+    can_irq_diagnostics.observe_uptime(health.uptime_pkt);
+  } else {
+    LOGE_100("Panda health response invalid: request=0xd2 expected=%zu received=%d", sizeof(health), err);
+  }
   return err == sizeof(health) ? std::make_optional(health) : std::nullopt;
 }
 
-void Panda::poll_can_irq_diagnostics(uint64_t now, bool onroad) {
+void Panda::poll_can_irq_diagnostics(uint64_t now, bool onroad, std::optional<bool> ignition) {
   if (hw_type != cereal::PandaState::PandaType::DOS) return;
   can_irq_diagnostics.observe_onroad(onroad);
-  can_irq_diagnostics.poll(now,
+  const bool known_idle = ignition.has_value() && !*ignition && connected();
+  can_irq_diagnostics.poll(now, known_idle,
     [this](uint16_t index, uint8_t *data, uint16_t length) { return handle->can_irq_diagnostic_read(index, data, length); },
     [](const std::string &line) { LOGW("%s", line.c_str()); });
 }
 
 std::optional<can_health_t> Panda::get_can_state(uint16_t can_number) {
-  can_health_t can_health {0};
+  can_health_t can_health{};
   int err = handle->control_read(0xc2, can_number, 0, (unsigned char*)&can_health, sizeof(can_health));
+  if (err != sizeof(can_health)) LOGE_100("Panda CAN health response invalid: request=0xc2 controller=%u expected=%zu received=%d",
+                                      unsigned(can_number), sizeof(can_health), err);
   return err == sizeof(can_health) ? std::make_optional(can_health) : std::nullopt;
 }
 

@@ -284,11 +284,11 @@ void send_peripheral_state(Panda *panda, PubMaster *pm, Panda *peripherals, Tici
   pm->send("peripheralState", msg);
 }
 
-bool process_panda_state(Panda *panda, PubMaster *pm, bool engaged, bool engaged_mads, bool is_onroad, bool spoofing_started, bool always_offroad) {
+std::optional<bool> process_panda_state(Panda *panda, PubMaster *pm, bool engaged, bool engaged_mads, bool is_onroad, bool spoofing_started, bool always_offroad) {
   auto ignition_opt = send_panda_states(pm, panda, is_onroad, spoofing_started, always_offroad);
   if (!ignition_opt) {
     LOGE("Failed to get ignition_opt");
-    return false;
+    return std::nullopt;
   }
 
   panda->send_heartbeat(engaged, engaged_mads);
@@ -392,6 +392,7 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
   bool engaged_mads = false;
   bool is_onroad = false;
   bool always_offroad = false;
+  std::optional<bool> ignition_on;
 
   // Main loop: receive CAN first, then process lower priority panda and peripheral state.
   Panda *peripherals = dos_peripherals ? dos_peripherals : panda;
@@ -416,10 +417,10 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
       }
       engaged_mads = process_mads_heartbeat(&sm);
       always_offroad = panda_safety.getOffroadMode();
-      const bool ignition_on = process_panda_state(panda, &pm, engaged, engaged_mads, is_onroad, spoofing_started, always_offroad);
+      ignition_on = process_panda_state(panda, &pm, engaged, engaged_mads, is_onroad, spoofing_started, always_offroad);
       // The DOS stays in SILENT and only services the C3 fan and camera IR.
       if (dos_peripherals) dos_peripherals->send_heartbeat(false, false);
-      if (!panda_safety.configureSafetyMode(is_onroad, ignition_on)) {
+      if (!panda_safety.configureSafetyMode(is_onroad, ignition_on.value_or(false))) {
         do_exit = true;
         break;
       }
@@ -430,9 +431,9 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
       send_peripheral_state(panda, &pm, peripherals, tici_power ? &power : nullptr);
     }
 
-    // Retained MCU diagnostics survive debug-ring rollover and offroad periods.
-    // The optional reader internally caps work to one small USB request/second.
-    peripherals->poll_can_irq_diagnostics(nanos_since_boot(), is_onroad);
+    // Never probe optional EP0 diagnostics onroad, with ignition on, or when
+    // state is unknown. Onroad reports use an already observed offroad cache.
+    peripherals->poll_can_irq_diagnostics(nanos_since_boot(), is_onroad, ignition_on);
 
     // Forward logs from panda to cloudlog if available
     std::string log = panda->serial_read();

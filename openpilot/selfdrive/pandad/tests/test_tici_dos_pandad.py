@@ -120,3 +120,32 @@ def test_tici_pandad_selects_one_vehicle_can_source(monkeypatch, platform, red_p
     popen.assert_called_once()
     prepare_dos.assert_called_once()
   assert find_red.call_count == (1 if platform == "KIA_CARNIVAL_4TH_GEN" else 0)
+
+
+@pytest.mark.parametrize("prepare_failure", [False, True])
+def test_internal_dos_session_retries_with_fresh_preparation_after_failure(monkeypatch, prepare_failure):
+  params = MagicMock()
+  params.get.return_value = None
+  monkeypatch.setattr(pandad, "Params", lambda: params)
+  monkeypatch.setattr(pandad.HARDWARE, "get_device_type", lambda: "tici")
+  outcomes = [RuntimeError("simulated unavailable USB"), SERIAL] if prepare_failure else [SERIAL, SERIAL]
+  prepare = MagicMock(side_effect=outcomes)
+  monkeypatch.setattr(pandad, "prepare_tici_panda", prepare)
+  child = MagicMock()
+  child.wait.return_value = 1
+  monkeypatch.setattr(pandad.subprocess, "Popen", popen := MagicMock(return_value=child))
+  monkeypatch.setattr(pandad.signal, "signal", install_handler := MagicMock())
+  monkeypatch.setenv("MANAGER_DAEMON", "test")
+  sleeps = []
+
+  def wait(seconds):
+    sleeps.append(seconds)
+    if len(sleeps) == 2:
+      install_handler.call_args.args[1](pandad.signal.SIGINT, None)
+
+  monkeypatch.setattr(pandad.time, "sleep", wait)
+  pandad.main()
+  assert sleeps == [1, 1]
+  assert prepare.call_count == 2
+  assert popen.call_count == child.wait.call_count == (1 if prepare_failure else 2)
+  assert popen.call_args.args[0] == ["./pandad", SERIAL]

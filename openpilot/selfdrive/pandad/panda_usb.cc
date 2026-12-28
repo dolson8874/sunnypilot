@@ -120,8 +120,9 @@ int PandaUsbHandle::can_irq_diagnostic_read(uint16_t index, unsigned char *data,
   if (!connected) return LIBUSB_ERROR_NO_DEVICE;
   if (length != 8U && length != 64U) return LIBUSB_ERROR_INVALID_PARAM;
   constexpr uint8_t request_type = LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE;
-  // One millisecond USB deadline; optional timeout must not trigger reconnection.
-  return libusb_control_transfer(device, request_type, CAN_IRQ_SNAPSHOT_REQUEST, index, 0U, data, length, 1U);
+  // Offroad only, with the normal control deadline. The monitor suspends this
+  // optional scan after any incomplete exchange instead of retrying EP0.
+  return libusb_control_transfer(device, request_type, CAN_IRQ_SNAPSHOT_REQUEST, index, 0U, data, length, control_timeout_ms);
 }
 
 int PandaUsbHandle::bulk_write(unsigned char endpoint, unsigned char *data, int length, unsigned int timeout) {

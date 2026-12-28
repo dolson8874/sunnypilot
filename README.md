@@ -86,6 +86,14 @@ Run `bash -n /data/continue.sh`, then reboot while the vehicle cable is disconne
 
 On C3, pandad selects the internal DOS USB port and checks the matching firmware signature and protocol. The first bench launch may update the internal Panda firmware. Retain a known-compatible Panda image for rollback as well as the previous app backup.
 
+Optional retained CAN IRQ snapshots are read only while Offroad with a confirmed
+idle Panda state. The reader performs one bounded scan, and stops for that USB
+session after a timeout or incomplete response. Onroad logs can replay a snapshot
+already cached Offroad, with its original observation time, without another USB
+query. Normal Panda fault reporting and the existing communication-loss safety
+behavior remain active. This isolation addresses a suspected diagnostic/USB
+interaction; physical USB recovery still requires device confirmation.
+
 F4 USB, CAN and fan interrupts use Panda's tracked NVIC helpers so the register check sees their actual configuration. The new relay-pin output readback diagnostic is unverified for the C3/DOS open-drain circuit and is not evaluated on that board; this is not a passed readback test. Its firmware startup log states this limitation. Existing C3 relay commands, harness detection and vehicle safety checks remain active. Red Panda, C3X and C4 retain their existing relay-pin readback checks. Device confirmation after rebuilding and installing the matching Panda firmware remains necessary.
 
 ### Update an existing C3 checkout
