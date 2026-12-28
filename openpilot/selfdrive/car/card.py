@@ -16,7 +16,8 @@ from opendbc.car import DT_CTRL, structs
 from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallable
 from opendbc.car.carlog import carlog
 from opendbc.car.fw_versions import ObdCallback
-from opendbc.car.car_helpers import get_car, interfaces
+from opendbc.car.fw_query_definitions import DEFAULT_DIAGNOSTIC_QUERY_POLICY, DiagnosticQueryPolicy
+from opendbc.car.car_helpers import get_car, get_fw_query_policy, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from opendbc.car.landrover.values import CAR as LANDROVER, defender_acc_linked
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
@@ -36,9 +37,17 @@ EventName = log.OnroadEvent.EventName
 carlog.addHandler(ForwardingHandler(cloudlog))
 
 
-def obd_callback(params: Params) -> ObdCallback:
+def obd_callback(params: Params, query_policy: DiagnosticQueryPolicy = DEFAULT_DIAGNOSTIC_QUERY_POLICY) -> ObdCallback:
+  confirmed = False
+
   def set_obd_multiplexing(obd_multiplexing: bool):
-    if params.get_bool("ObdMultiplexingEnabled") != obd_multiplexing:
+    nonlocal confirmed
+    if query_policy.mode(obd_multiplexing) != obd_multiplexing:
+      raise ValueError("OBD multiplexing conflicts with the selected vehicle's reserved CAN port")
+    if query_policy.obd_multiplexing is not None and not confirmed:
+      # A previous card run's completion is not evidence for this new query attempt.
+      params.remove("FirmwareQueryDone")
+    if (query_policy.obd_multiplexing is not None and not confirmed) or params.get_bool("ObdMultiplexingEnabled") != obd_multiplexing:
       cloudlog.warning(f"Setting OBD multiplexing to {obd_multiplexing}")
       params.remove("ObdMultiplexingApplied")
       params.put_bool("ObdMultiplexingEnabled", obd_multiplexing, block=True)
@@ -48,6 +57,7 @@ def obd_callback(params: Params) -> ObdCallback:
       if time.monotonic() >= deadline:
         raise TimeoutError(f"Panda did not confirm OBD multiplexing mode {obd_multiplexing}")
       time.sleep(0.01)
+    confirmed = True
   return set_obd_multiplexing
 
 
@@ -113,10 +123,14 @@ class Car:
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
 
-      fixed_fingerprint = (self.params.get("CarPlatformBundle") or {}).get("platform", None)
+      selection = self.params.get("CarPlatformBundle")
+      fixed_fingerprint = selection.get("platform") if isinstance(selection, dict) else None
+      if not isinstance(fixed_fingerprint, str):
+        fixed_fingerprint = None
+      query_policy = get_fw_query_policy(fixed_fingerprint)
       init_params_list_sp = sunnypilot_interfaces.initialize_params(self.params)
 
-      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
+      self.CI = get_car(*self.can_callbacks, obd_callback(self.params, query_policy), alpha_long_allowed, is_release, cached_params,
                         fixed_fingerprint, init_params_list_sp, is_release_sp)
       sunnypilot_interfaces.setup_interfaces(self.CI, self.params)
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP, self.CI.CP_SP)

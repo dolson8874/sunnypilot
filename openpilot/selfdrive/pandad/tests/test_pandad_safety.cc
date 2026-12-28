@@ -2,10 +2,12 @@
 #include <capnp/serialize.h>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <tuple>
 
 #include "common/tests/native_test.h"
 #include "selfdrive/pandad/pandad.h"
+#include "selfdrive/car/landrover/diagnostic_query.h"
 
 void test_safety_config() {
   using Model = cereal::CarParams::SafetyModel;
@@ -76,6 +78,7 @@ bool no_output_write_succeeds = true;
 std::vector<Model> red_safety_writes;
 unsigned health_reads = 0;
 std::optional<health_t> red_health;
+std::optional<health_t> dos_health;
 
 }  // namespace
 
@@ -102,8 +105,9 @@ bool Panda::set_alternative_experience(uint16_t, uint16_t) {
 }
 
 std::optional<health_t> Panda::get_state() {
-  CHECK(hw_type == cereal::PandaState::PandaType::RED_PANDA);
   ++health_reads;
+  if (hw_type == cereal::PandaState::PandaType::DOS) return dos_health;
+  CHECK(hw_type == cereal::PandaState::PandaType::RED_PANDA);
   return red_health;
 }
 
@@ -145,6 +149,82 @@ void test_obd_multiplexing() {
     CHECK(reconnected_with_obd_on.configureSafetyMode(true, true));
     CHECK(params.get("ObdMultiplexingApplied") == "1");
     CHECK(obd_writes.back() == 0);
+  }
+  std::filesystem::remove_all(path);
+}
+
+void test_defender_normal_can1() {
+  CHECK(!landrover::reserves_normal_can1(""));
+  CHECK(!landrover::reserves_normal_can1("invalid json"));
+  CHECK(!landrover::reserves_normal_can1("[]"));
+  CHECK(!landrover::reserves_normal_can1(R"({"platform": 123})"));
+  CHECK(!landrover::reserves_normal_can1(R"({"platform":"RANGEROVER_VOGUE_2017"})"));
+  CHECK(landrover::reserves_normal_can1(R"({"platform":"LANDROVER_DEFENDER_2023"})"));
+  char path[] = "/tmp/pandad-defender-obd-test-XXXXXX";
+  CHECK(mkdtemp(path) != nullptr);
+  CHECK(setenv("PARAMS_ROOT", path, 1) == 0);
+  {
+    Params params;
+    Panda panda("test");
+    panda.hw_type = cereal::PandaState::PandaType::DOS;
+    CHECK(params.put("CarPlatformBundle", R"({"platform":"LANDROVER_DEFENDER_2023"})") == 0);
+    // Previous OBD ON must never reach the physical mux on startup or reconnect.
+    CHECK(params.putBool("ObdMultiplexingEnabled", true) == 0);
+    CHECK(params.putBool("ObdMultiplexingApplied", true) == 0);
+    obd_writes.clear();
+    health_reads = 0;
+    PandaSafety startup(&panda);
+    dos_health = std::nullopt;
+    CHECK(startup.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingEnabled") == "0");
+    CHECK(params.get("ObdMultiplexingApplied").empty());
+    CHECK(obd_writes == std::vector<uint16_t>{1});
+    health_t ready = {};
+    ready.safety_mode_pkt = static_cast<uint8_t>(Model::ELM327);
+    ready.safety_param_pkt = 0;  // reported OBD route is not an acknowledgement
+    dos_health = ready;
+    CHECK(startup.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied").empty());
+    ready.safety_param_pkt = 1;
+    ready.safety_mode_pkt = static_cast<uint8_t>(Model::NO_OUTPUT);
+    dos_health = ready;
+    CHECK(startup.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied").empty());
+    ready.safety_mode_pkt = static_cast<uint8_t>(Model::ELM327);
+    dos_health = ready;
+    CHECK(startup.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied") == "0");
+    CHECK(health_reads == 4);
+    CHECK(startup.configureSafetyMode(true, true));
+    CHECK(health_reads == 4);  // no new polling after a confirmed, unchanged mode
+
+    CHECK(params.putBool("ObdMultiplexingEnabled", true) == 0);
+    PandaSafety reconnect(&panda);
+    safety_write_succeeds = false;
+    CHECK(reconnect.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied").empty());
+    CHECK(health_reads == 4);
+    safety_write_succeeds = true;
+    CHECK(reconnect.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied") == "0");
+    for (const auto param : obd_writes) CHECK(param == 1);
+
+    CHECK(reconnect.configureSafetyMode(false, false));
+    dos_health = std::nullopt;
+    CHECK(reconnect.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied").empty());
+    dos_health = ready;
+    CHECK(reconnect.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied") == "0");
+    // Previous auto-identification data must not select a protected port policy.
+    CHECK(params.remove("CarPlatformBundle") == 0);
+    CHECK(params.put("CarParamsPersistent", "old Defender history") == 0);
+    CHECK(params.putBool("ObdMultiplexingEnabled", true) == 0);
+    PandaSafety unselected(&panda);
+    CHECK(unselected.configureSafetyMode(true, true));
+    CHECK(obd_writes.back() == 0);
+    CHECK(params.get("ObdMultiplexingApplied") == "1");
+    health_reads = 0;  // preserve the independent Red Panda regression's counters
   }
   std::filesystem::remove_all(path);
 }
@@ -239,6 +319,54 @@ void test_red_panda_safety_activation() {
   std::filesystem::remove_all(path);
 }
 
-int main() {
-  return run_native_test([] { test_safety_config(); test_obd_multiplexing(); test_red_panda_safety_activation(); });
+// Optional sanitized historical input: arrays of ELM327 parameters, in recorded order.
+// The successful readback injected below is a PC assumption, never a corrected vehicle log.
+void replay_defender_obd_requests(const char *fixture) {
+  std::ifstream input(fixture);
+  CHECK(input.good());
+  const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  std::string error;
+  const auto routes = json11::Json::parse(text, error);
+  CHECK(error.empty() && routes.is_array());
+  for (const auto &route : routes.array_items()) {
+    CHECK(route.is_array());
+    char path[] = "/tmp/pandad-obd-replay-XXXXXX";
+    CHECK(mkdtemp(path) != nullptr);
+    CHECK(setenv("PARAMS_ROOT", path, 1) == 0);
+    {
+      Params params;
+      CHECK(params.put("CarPlatformBundle", R"({"platform":"LANDROVER_DEFENDER_2023"})") == 0);
+      Panda panda("test");
+      panda.hw_type = cereal::PandaState::PandaType::DOS;
+      PandaSafety safety(&panda);
+      obd_writes.clear();
+      health_t observed = {};
+      observed.safety_mode_pkt = static_cast<uint8_t>(Model::ELM327);
+      for (const auto &param : route.array_items()) {
+        CHECK(param.is_number() && (param.int_value() == 0 || param.int_value() == 1));
+        CHECK(params.putBool("ObdMultiplexingEnabled", param.int_value() == 0) == 0);
+        observed.safety_param_pkt = param.int_value();
+        dos_health = observed;
+        CHECK(safety.configureSafetyMode(true, true));
+        if (param.int_value() == 0) CHECK(params.get("ObdMultiplexingApplied").empty());
+        observed.safety_param_pkt = 1;
+        dos_health = observed;  // conditional successful readback after the new normal-port write
+        CHECK(safety.configureSafetyMode(true, true));
+        CHECK(params.get("ObdMultiplexingApplied") == "0");
+      }
+      CHECK(!obd_writes.empty());
+      for (const auto param : obd_writes) CHECK(param == 1);
+    }
+    std::filesystem::remove_all(path);
+  }
+}
+
+int main(int argc, char **argv) {
+  return run_native_test([&] {
+    test_safety_config();
+    test_obd_multiplexing();
+    test_defender_normal_can1();
+    test_red_panda_safety_activation();
+    if (argc == 2) replay_defender_obd_requests(argv[1]);
+  });
 }

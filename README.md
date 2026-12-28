@@ -441,6 +441,8 @@ This path requires hardware bench validation with a CAN FD-capable harness befor
 
 This branch records physical CAN through pandad and loggerd. The Defender uses Classic CAN on the Panda, including the FPGA link at CAN1 800 kbps. Use the compatible FPGA and harness configuration.
 
+With **Defender explicitly selected in Vehicle settings**, vehicle identification keeps CAN1 on its normal port before VIN/FW queries, including cached starts and reconnects. CAN1 diagnostic requests and OBD multiplexing are excluded; supported CAN0/CAN2 queries and normal CAN reception remain available. Identification waits for Panda's ELM327 normal-mode readback and stops if it cannot confirm the mode. A past automatic Defender identification alone does not enable this policy. RR2017 and other vehicles retain their existing query behavior. This does not change CAN bitrate or Panda firmware.
+
 ### FlexRay logging on C3
 
 In **Settings → Vehicle**, **FlexRay recording** defaults to on. After the device goes onroad, including dashcam mode, the standalone collector reads an FT4232H on Interface B at 7.5 MHz. It records sources 4, 5, and 6 through loggerd in the route's rlog. For analysis, open the rlog in [Cabana](openpilot/tools/cabana/README.md) or use its live stream. A raw SPI file is optional and can be enabled with `FLEXRAY_LOG_DIR`.

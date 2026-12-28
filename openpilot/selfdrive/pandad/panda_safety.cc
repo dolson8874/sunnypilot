@@ -1,6 +1,7 @@
 #include "selfdrive/pandad/pandad.h"
 #include "openpilot/cereal/messaging/messaging.h"
 #include "common/swaglog.h"
+#include "selfdrive/car/landrover/diagnostic_query.h"
 
 bool PandaSafety::configureSafetyMode(bool is_onroad, bool ignition_on) {
   using Model = cereal::CarParams::SafetyModel;
@@ -33,17 +34,35 @@ bool PandaSafety::configureSafetyMode(bool is_onroad, bool ignition_on) {
 }
 
 bool PandaSafety::updateMultiplexingMode() {
-  const bool requested = params_.getBool("ObdMultiplexingEnabled");
+  const bool normal_can1 = landrover::reserves_normal_can1(params_.get("CarPlatformBundle"));
+  bool requested = params_.getBool("ObdMultiplexingEnabled");
+  if (normal_can1 && requested) {
+    // Do not apply a stale OBD ON value even before card starts its first VIN query.
+    params_.remove("ObdMultiplexingApplied");
+    if (params_.putBool("ObdMultiplexingEnabled", false) != 0) return false;
+    requested = false;
+  }
   const std::string applied = params_.get("ObdMultiplexingApplied");
   if (!initialized_ || requested != prev_obd_multiplexing_ || applied != (requested ? "1" : "0")) {
-    if (!initialized_) {
+    if (!initialized_ || normal_can1) {
       params_.remove("ObdMultiplexingApplied");
     }
 
     // Publish the actual mode even if this Panda connected while OFF was already requested.
     const uint16_t safety_param = requested ? 0U : 1U;
-    if (!panda_->set_safety_model(cereal::CarParams::SafetyModel::ELM327, safety_param) ||
-        params_.putBool("ObdMultiplexingApplied", requested) != 0) {
+    if (!panda_->set_safety_model(cereal::CarParams::SafetyModel::ELM327, safety_param)) {
+      return false;
+    }
+    if (normal_can1) {
+      // Confirm the MCU mode after the control write, not merely the requested Params value.
+      const auto health = panda_->get_state();
+      if (!health || health->safety_mode_pkt != static_cast<uint8_t>(cereal::CarParams::SafetyModel::ELM327) ||
+          health->safety_param_pkt != safety_param) {
+        LOGE("Defender: normal CAN1 mode readback unavailable or mismatched; FW query remains blocked");
+        return false;
+      }
+    }
+    if (params_.putBool("ObdMultiplexingApplied", requested) != 0) {
       return false;
     }
     prev_obd_multiplexing_ = requested;
