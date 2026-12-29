@@ -43,7 +43,8 @@ class TestStarPilotAgnos(unittest.TestCase):
     self.assertEqual(starpilot_agnos.UPDATE_BRANCH, channel)
     for device, version, supported in (
       ('comma tici', '20.5.5', False),
-      ('comma tici', '20.8.3', True),
+      ('comma tici', '20.8.3', False),
+      ('comma tici', '20.8-sunnypilot.2', True),
       ('comma tici', '12.8', False),
       ('comma tici', '20.6', False),
       ('comma tizi', '20.5.5', False),
@@ -68,7 +69,7 @@ class TestStarPilotAgnos(unittest.TestCase):
 
   def copy_app(self, root):
     source = Path(__file__).resolve().parents[5]
-    for relative in (*starpilot_agnos.APP_ENTRYPOINTS, 'openpilot/common/hardware/comma/agnos.json'):
+    for relative in (*starpilot_agnos.APP_ENTRYPOINTS, 'openpilot/common/hardware/comma/agnos.json', 'openpilot/common/hardware/comma/agnos_tici.json'):
       dest = root / relative
       dest.parent.mkdir(parents=True, exist_ok=True)
       shutil.copy2(source / relative, dest)
@@ -103,7 +104,7 @@ class TestStarPilotAgnos(unittest.TestCase):
       self.copy_app(current)
       self.copy_app(candidate)
       env = candidate / 'launch_env.sh'
-      env.write_text(env.read_text().replace('20.8.3', '20.9.1'))
+      env.write_text(env.read_text().replace('20.8-sunnypilot.2', '20.9.1'))
       manifest = candidate / 'openpilot/common/hardware/comma/agnos.json'
       values = json.loads(manifest.read_text())
       values[-1]['url'] = values[-1]['url'].replace('/20.8.3/', '/20.9.1/')
@@ -115,7 +116,7 @@ class TestStarPilotAgnos(unittest.TestCase):
         starpilot_agnos.require_app_update(current, candidate)
 
   def test_rejects_incomplete_or_wrong_hardware_manifest(self):
-    original = json.loads((Path(agnos.__file__).parent / 'agnos.json').read_text())
+    original = json.loads((Path(agnos.__file__).parent / 'agnos_tici.json').read_text())
     changes = (
       lambda m: m.pop(),
       lambda m: m[0].update(has_ab=False),
@@ -133,8 +134,8 @@ class TestStarPilotAgnos(unittest.TestCase):
         value = copy.deepcopy(original)
         change(value)
         with self.assertRaises(RuntimeError):
-          starpilot_agnos.validate_manifest(value, '20.8.3')
-    starpilot_agnos.validate_manifest(original, '20.8.3')
+          starpilot_agnos.validate_manifest(value, '20.8-sunnypilot.2')
+    starpilot_agnos.validate_manifest(original, '20.8-sunnypilot.2')
 
   def test_active_and_unknown_slots_are_rejected_before_io(self):
     with patch.object(starpilot_agnos, 'require_supported_device'), \
@@ -163,7 +164,7 @@ class TestStarPilotAgnos(unittest.TestCase):
         starpilot_agnos.require_inactive_slot(1, partition)
 
   def test_write_entry_points_keep_the_hardware_slot_gate(self):
-    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    manifest = str(Path(agnos.__file__).parent / 'agnos_tici.json')
     partition = json.loads(Path(manifest).read_text())[0]
     calls = (
       (agnos.clear_partition_hash, (1, partition)),
@@ -179,7 +180,7 @@ class TestStarPilotAgnos(unittest.TestCase):
           function(*args)
 
   def test_failed_readback_never_activates(self):
-    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    manifest = str(Path(agnos.__file__).parent / 'agnos_tici.json')
     with patch.object(agnos, 'require_inactive_slot'), \
          patch.object(agnos, 'verify_partition', return_value=False), \
          patch.object(agnos.subprocess, 'check_output', side_effect=AssertionError('slot activated')), \
@@ -187,7 +188,7 @@ class TestStarPilotAgnos(unittest.TestCase):
       agnos.swap(manifest, 1, logging)
 
   def test_slot_activation_retry_is_bounded(self):
-    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    manifest = str(Path(agnos.__file__).parent / 'agnos_tici.json')
     with patch.object(agnos, 'require_inactive_slot'), \
          patch.object(agnos, 'verify_partition', return_value=True), \
          patch.object(agnos, 'clear_partition_hash'), \
@@ -197,7 +198,7 @@ class TestStarPilotAgnos(unittest.TestCase):
     self.assertEqual(activate.call_count, 3)
 
   def test_marker_alone_cannot_skip_readback(self):
-    manifest = str(Path(agnos.__file__).parent / 'agnos.json')
+    manifest = str(Path(agnos.__file__).parent / 'agnos_tici.json')
     with patch.object(agnos, 'verify_partition', return_value=True) as verify:
       self.assertTrue(agnos.verify_agnos_update(manifest, 1))
     self.assertTrue(all(call.kwargs.get('force_full_check') for call in verify.call_args_list))

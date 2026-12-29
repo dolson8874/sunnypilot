@@ -12,13 +12,13 @@ from collections.abc import Generator
 import requests
 
 try:
-  from .starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version, preserve_nvme_mount
+  from .tici_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version, preserve_nvme_mount
 except ImportError:
-  from starpilot_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version, preserve_nvme_mount
+  from tici_agnos import require_inactive_slot, require_supported_device, validate_manifest, target_version, preserve_nvme_mount
 
 SPARSE_CHUNK_FMT = struct.Struct('H2xI4x')
 
-AGNOS_MANIFEST_FILE = "openpilot/common/hardware/comma/agnos.json"
+AGNOS_MANIFEST_FILE = "openpilot/common/hardware/comma/agnos_tici.json"
 
 
 

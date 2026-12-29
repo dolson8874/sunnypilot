@@ -8,13 +8,13 @@
 
 This README describes **`test/lrmaster-SP-tici-flexraylog-v2-wip`**, the C3 branch for standalone FlexRay capture, based on `test/lrmaster-SP-tici-wip`.
 
-The C3 uses **StarPilot AGNOS**, with **20.8.3** selected by the current app deployment. The application, UI, model manager, and vehicle integration come from **sunnypilot `test/lrmaster-SP-wip`**. This port also brings StarPilot’s AR0231 camera support into sunnypilot’s camera service.
+The C3 uses **official sunnypilot AGNOS `20.8-sunnypilot.2`**, with the C3 support from [sunnypilot PR #2222](https://github.com/sunnypilot/sunnypilot/pull/2222). Installing the StarPilot application is unnecessary. This branch retains its Land Rover integration, FlexRay capture, MADS and custom Panda safety rules; it does not replace these with upstream submodule pins.
 
 ### Upstream integration baseline
 
 This WIP integrates sunnypilot master `1f7b11eafae9` (openpilot **1.0**, sunnypilot **2026.003.000**). Land Rover DBCs, MADS behavior, steering limits and branch-specific logging remain enabled. App and submodule commits must be updated together; rebuild the Python environment and native components for the new `raylib_nb` UI and messaging APIs before testing. Native and host checks do not establish vehicle compatibility.
 
-The C3 port uses the **StarPilot C3 AGNOS manifest** and retains F4 support. It does not use the generic C3X/C4 boot chain or modify the separate AGNOS 12.8 branch. Actual C3 OS, camera, USB and steering operation with openpilot 1.0 still require device validation.
+The C3 port uses the **official C3 `agnos_tici.json` manifest** and retains F4 support. It does not use the generic C3X/C4 boot chain or modify the separate AGNOS 12.8 branch. Actual C3 OS, camera, USB and steering operation with openpilot 1.0 still require device validation.
 
 ### First install on comma three
 
@@ -22,13 +22,13 @@ Keep the device powered with the vehicle cable disconnected while preparing the 
 
 #### 1. Check the C3 base operating system
 
-For an existing C3 with a compatible AGNOS 20.5.5 or newer environment, the app can download and install the configured StarPilot C3 OS directly; installing the StarPilot application first is unnecessary. Older base images still need a compatible initial environment using the [StarPilot installation instructions](https://wiki.firestar.link/software/starpilot/). Check the installed OS:
+For an existing C3 with a compatible AGNOS 20.5.5 or newer environment (including an existing StarPilot 20.8.3 installation), the app downloads and verifies the official C3 OS. Installing a separate StarPilot application is unnecessary. This transition is not an installer for an old AGNOS 12.8 userspace; prepare a compatible base environment first. Check the installed OS:
 
 ```sh
 cat /VERSION
 ```
 
-The launcher checks the C3 model, then compares this value with `AGNOS_VERSION` in `launch_env.sh`. The current target is `20.8.3`, not a permanent version restriction. A mismatch opens the OS update screen before manager or driving processes start. Images are written to the inactive slot; full readback must pass before activation. Keep reliable power and Wi-Fi available until reboot and verification finish.
+The launcher checks the C3 model, then compares this value with `AGNOS_VERSION` in `launch_env.sh`. The current target is `20.8-sunnypilot.2`. Future reviewed releases update the app deployment and its matching manifest together. A mismatch opens the OS update screen before manager or driving processes start. Images are written to the inactive slot; full readback must pass before activation. Keep reliable power and Wi-Fi available until reboot and verification finish.
 
 #### 2. Download and activate sunnypilot
 
@@ -38,7 +38,7 @@ Clone to a separate directory and verify the checkout before moving the active a
 GIT_LFS_SKIP_SMUDGE=1 git clone --recurse-submodules --branch test/lrmaster-SP-tici-flexraylog-v2-wip \
   https://github.com/dolson8874/sunnypilot.git /data/openpilot-tici-flexraylog-v2-wip &&
 cd /data/openpilot-tici-flexraylog-v2-wip &&
-python3 openpilot/common/hardware/comma/starpilot_agnos.py &&
+python3 openpilot/common/hardware/comma/tici_agnos.py &&
 ./tools/lfs.sh pull &&
 git submodule status --recursive
 ```
@@ -80,7 +80,7 @@ cd /data/openpilot
 exec ./launch_openpilot.sh
 ```
 
-If an existing script already starts the app this way, keep it. If the standard script is missing or points to another directory, save the example as `/data/continue.sh` and run `chmod +x /data/continue.sh`. If your device uses custom A/B slot conditions or test settings, preserve those and change only the applicable app working directory to `/data/openpilot`. An old path in this script can leave the device on the StarPilot splash screen.
+If an existing script already starts the app this way, keep it. If the standard script is missing or points to another directory, save the example as `/data/continue.sh` and run `chmod +x /data/continue.sh`. If your device uses custom A/B slot conditions or test settings, preserve those and change only the applicable app working directory to `/data/openpilot`. An old path in this script can leave the device on the previous app splash screen.
 
 Run `bash -n /data/continue.sh`, then reboot while the vehicle cable is disconnected. The launcher builds the checkout when there is no `prebuilt` marker. Wait for the sunnypilot UI to open. If it stays on the splash, connect over SSH and check the app path, the startup script, and the startup log with `tmux capture-pane -p -t comma -S -100` or `journalctl -u comma.service -b --no-pager`.
 
@@ -103,10 +103,12 @@ From the already active checkout:
 ```sh
 cd /data/openpilot &&
 test "$(git branch --show-current)" = "test/lrmaster-SP-tici-flexraylog-v2-wip" &&
-git pull --ff-only &&
+git pull --ff-only --no-recurse-submodules origin test/lrmaster-SP-tici-flexraylog-v2-wip &&
 git submodule sync --recursive &&
-git submodule update --init --recursive &&
-git submodule status --recursive
+git submodule update --init --recursive --checkout &&
+git log -1 --oneline &&
+git submodule status --recursive &&
+rm -f -- ./prebuilt
 ```
 
 If the branch check fails, use the first-install procedure to prepare a separate checkout. A source update on the same active path keeps the boot script in place. For a manual update that changes native code or message schemas, remove the `prebuilt` marker after the update succeeds and reboot while offroad to run the normal build. To build the Panda and pandad targets explicitly, run:
@@ -116,17 +118,18 @@ scons -u -j2 openpilot/selfdrive/pandad/pandad \
   panda/board/obj/panda.bin.signed panda/board/obj/bootstub.panda.bin
 ```
 
-The software updater stages this branch's app updates in `/data/safe_staging_starpilot`. Ordinary `tools/op.sh` and updater changes no longer have to be byte-identical. Update snapshots omit the disposable Git LFS cache, retain all materialized app files, and require snapshot space plus 2 GiB for the next native build. Failed copies are removed without activating them. Candidate entry points, the C3 firmware chain, HTTPS image sources, image hashes and the version/manifest pairing are checked. When the deployment changes `AGNOS_VERSION`, the updater prepares its matching StarPilot C3 images on the inactive slot. Activation is deferred to the next launcher boot and requires full readback. AGNOS 12.8 branches are managed separately.
+The software updater stages this branch's app updates in `/data/safe_staging`. Existing `/data/safe_staging_starpilot` files and app backups are preserved; they are not activated or deleted automatically. Ordinary `tools/op.sh` and updater changes no longer have to be byte-identical. Update snapshots omit the disposable Git LFS cache, retain all materialized app files, and require snapshot space plus 2 GiB for the next native build. Failed copies are removed without activating them. Candidate entry points, the C3 firmware chain, HTTPS image sources, image hashes and the version/manifest pairing are checked. When the deployment changes `AGNOS_VERSION`, the updater prepares its matching official C3 images on the inactive slot. Activation is deferred to the next launcher boot and requires full readback. AGNOS 12.8 branches are managed separately.
 
-**First transition from an older app:** versions such as `873047750` contain the previous byte-equality policy and will reject this change in the software menu. A newer candidate cannot change the validator already running in that old app. Use the verified separate-checkout procedure above once, with the vehicle off, preserving the existing app and startup script. After this transition, subsequent supported app/OS releases use the normal menu update path. Do not remove checks from the old running updater to force an installation.
+**First transition from the StarPilot-based updater:** the old running policy rejects the official version/manifest, even if the candidate contains the new policy. With this branch already installed, perform the manual Git update above once while offroad, then reboot. Resolve any reported local changes before updating; do not reset or delete them. Very old installations with the byte-equality policy may use the separate-checkout procedure instead. The first reboot downloads and verifies the official OS on the inactive slot before starting the app. Preserve the previous slot and app backup. After the transition, subsequent supported app/OS updates use the normal Software menu. A newer commit in a branch's history is not an automatically installed intermediate updater.
 
-The current C3 manifest comes from [StarPilotHQ/StarPilot ca8a590ed660](https://github.com/StarPilotHQ/StarPilot/blob/ca8a590ed6604506f637db6b032aae300d2e7d1f/openpilot/common/hardware/comma/agnos-c3.json). Future releases update `launch_env.sh` and `openpilot/common/hardware/comma/agnos.json` together. The app follows the manifest shipped in its verified checkout, not an unpinned live remote manifest. A new C3 bootloader chain also requires compatibility review.
+The active manifest is the [official C3 manifest at merge `8f3e27bd5940`](https://github.com/sunnypilot/sunnypilot/blob/8f3e27bd5940ba82213ffe4ee25d975845e9379a/openpilot/common/hardware/comma/agnos_tici.json). Future reviewed releases update `launch_env.sh`, `agnos_tici.json` and the release/manifest binding in `tici_agnos.py` together. The app reads its checkout's manifest, not an unreviewed live remote manifest. The five C3 bootloader hashes are unchanged from the existing deployment; this is not an OS 12.8 downgrade. `agnos.json` and the `starpilot_agnos.py` compatibility entry point remain only for the legacy transition. They are not the selected official deployment.
 
+After installation, confirm `/VERSION` matches `20.8-sunnypilot.2`, all three cameras and sound work, the expected Panda firmware is loaded, and the existing NVMe media mount is present. PC image/hash and mock checks do not establish successful device boot, onroad operation or steering.
 An existing root-owned `mount-nvme.service` is preserved under `/data/etc/systemd/system` before an OS update and linked at runtime on the new OS. The launcher starts it before manager. The app never formats an SSD or invents a mount configuration; optional storage errors are reported without blocking startup.
 
 ### Set up an NVMe SSD for C3 logs
 
-On comma three with StarPilot AGNOS, mount a detected NVMe SSD at `/data/media` to store route logs under `/data/media/0/realdata`. Do the setup over SSH while offroad. Mounting here also changes where the app sees other media data, including downloaded models and maps. Back up any data you need from `/data/media` before mounting the SSD. The internal files stay on the device and reappear when the SSD is unmounted.
+On comma three with the compatible C3 AGNOS environment, mount a detected NVMe SSD at `/data/media` to store route logs under `/data/media/0/realdata`. Do the setup over SSH while offroad. Mounting here also changes where the app sees other media data, including downloaded models and maps. Back up any data you need from `/data/media` before mounting the SSD. The internal files stay on the device and reappear when the SSD is unmounted.
 
 #### Check the disk and prepare ext4
 

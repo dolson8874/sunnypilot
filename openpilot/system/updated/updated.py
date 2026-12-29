@@ -15,11 +15,11 @@ from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
-from openpilot.common.hardware.comma.starpilot_agnos import UPDATE_BRANCH, require_app_update, require_supported_device
+from openpilot.common.hardware.comma.tici_agnos import UPDATE_BRANCH, require_app_update, require_supported_device
 from openpilot.common.hardware import AGNOS, HARDWARE
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
-STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging_starpilot")
+STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
 
 OVERLAY_UPPER = os.path.join(STAGING_ROOT, "upper")
 OVERLAY_METADATA = os.path.join(STAGING_ROOT, "metadata")
@@ -216,14 +216,14 @@ def finalize_update() -> None:
 
 def handle_agnos_update() -> None:
   from openpilot.common.hardware.comma.agnos import flash_agnos_update, get_target_slot_number
-  from openpilot.common.hardware.comma.starpilot_agnos import target_version
+  from openpilot.common.hardware.comma.tici_agnos import target_version, manifest_path
 
   version = target_version(Path(OVERLAY_MERGED))
   if HARDWARE.get_os_version() == version:
     return
   set_consistent_flag(False)
-  cloudlog.info("Preparing StarPilot C3 AGNOS %s on the inactive slot", version)
-  manifest = os.path.join(OVERLAY_MERGED, "openpilot/common/hardware/comma/agnos.json")
+  cloudlog.info("Preparing C3 AGNOS %s on the inactive slot", version)
+  manifest = str(manifest_path(Path(OVERLAY_MERGED)))
   flash_agnos_update(manifest, get_target_slot_number(), cloudlog)
 
 

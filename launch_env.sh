@@ -15,8 +15,8 @@ export VECLIB_MAXIMUM_THREADS=1
 # headroom for this until ui is moved to the CPU.
 export QCOM_PRIORITY=12
 
-export STAGING_ROOT="/data/safe_staging_starpilot"
+export STAGING_ROOT="/data/safe_staging"
 export UPDATER_STAGING_ROOT="$STAGING_ROOT"
 
-# StarPilot C3 release: update this setting and the C3 manifest together.
-export AGNOS_VERSION="20.8.3"
+# Official C3 release: update this setting and agnos_tici.json together.
+export AGNOS_VERSION="20.8-sunnypilot.2"

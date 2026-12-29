@@ -4,14 +4,15 @@ DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
 source "$DIR/launch_env.sh"
 
-POLICY="$DIR/openpilot/common/hardware/comma/starpilot_agnos.py"
+POLICY="$DIR/openpilot/common/hardware/comma/tici_agnos.py"
 
 function agnos_init {
   # Mark the current boot successful without touching the other slot.
   sudo abctl --set_success || return 1
   if [ "$(</VERSION)" != "$AGNOS_VERSION" ]; then
     local agnos_py="$DIR/openpilot/common/hardware/comma/agnos.py"
-    local manifest="$DIR/openpilot/common/hardware/comma/agnos.json"
+    local manifest
+    manifest="$(python3 "$POLICY" --manifest)" || return 1
     if "$agnos_py" --verify "$manifest"; then
       sudo reboot
       return 1

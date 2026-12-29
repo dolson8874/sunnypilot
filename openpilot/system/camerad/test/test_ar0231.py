@@ -1,4 +1,4 @@
-"""Legacy sensor exposure and BPS configuration without camera hardware."""
+"""AR0231 exposure and official C3 BPS configuration without camera hardware."""
 import re
 import shutil
 import subprocess
@@ -33,6 +33,8 @@ class TestAR0231(unittest.TestCase):
     self.assertNotIn('CAM_RELEASE_DEV, session_handle, sensor_dev_handle', enabled)
     self.assertIn('CAM_RELEASE_DEV, session_handle, sensor_dev_handle', close)
     self.assertIn('CAM_REQ_MGR_DESTROY_SESSION', close)
+    for entry in ('void SpectraCamera::sensors_start()', 'void SpectraCamera::configISP()'):
+      self.assertNotIn('camera_close()', function(source, entry))
 
   def test_build_and_probe_preserve_modern_priority(self):
     source = (CAMERA / 'cameras/spectra.cc').read_text()
@@ -62,8 +64,8 @@ class TestAR0231(unittest.TestCase):
     cycles = match(r'tmp.clk.frame_cycles = ([^;]+);', bps)
     striping = match(r'uint32_t striping_size = ([^;]+);', icp)
     striping_bl = match(r'bps_cdm_striping_bl.init\(m, ([^,]+),', icp)
-    legacy = function(source, 'static bool uses_legacy_bps_config')
-    knees = function(bps, 'if (legacy_bps)')
+    self.assertNotIn('uses_legacy_bps_config', source)
+    knees = function(bps, 'if (bps_lin_reg.size() == 0)')
     probe = function(source, 'bool SpectraCamera::openSensor()')
     condition = match(r'if \((!init_sensor_lambda\(new OS04C10\).*?)\) \{', probe, re.S)
     for name, identity in (('OS04C10', 3), ('OX03C10', 2), ('AR0231', 1)):
@@ -85,7 +87,6 @@ class TestAR0231(unittest.TestCase):
 #include <memory>
 #include "system/camerad/sensors/sensor.h"
 #include "system/camerad/cameras/bps_blobs.h"
-static bool uses_legacy_bps_config(const SensorInfo *sensor) ''' + legacy + '''
 int main() {
   AR0231 ar;
   assert(ar.frame_width == 1928 && ar.frame_height == 1208 && ar.frame_stride == 2896);
@@ -110,29 +111,29 @@ int main() {
     auto sensor=std::make_unique<AR0231>();
     std::vector<uint32_t> bps_lin_reg;
 ''' + knees + '''
-    assert((bps_lin_reg == std::vector<uint32_t>{0x0bff07ff,0x1bff17ff,0x3fff23ff,0x3fff3fff}));
+    assert((bps_lin_reg == std::vector<uint32_t>{0x07ff02a0,0x17ff0bff,0x23ff1bff,0x3fff3fff}));
   }
-  for (int success : {0,1,2,3}) {
+  for (bool is_tici : {false, true}) for (int success : {0,1,2,3}) {
     std::vector<int> called;
     auto init_sensor_lambda=[&](int identity) {called.push_back(identity); return identity==success;};
     bool failed=''' + condition + ''';
-    assert(failed == (success==0));
-    assert((called == (success==3 ? std::vector<int>{3} : success==2 ? std::vector<int>{3,2} : std::vector<int>{3,2,1})));
+    assert(failed == (success==0 || (!is_tici && success==1)));
+    assert((called == (success==3 ? std::vector<int>{3} : success==2 || !is_tici ? std::vector<int>{3,2} : std::vector<int>{3,2,1})));
   }
   for (auto identity : {cereal::FrameData::ImageSensor::AR0231, cereal::FrameData::ImageSensor::OX03C10, cereal::FrameData::ImageSensor::OS04C10}) {
     for (int scale : {1,2}) {
       auto sensor = std::make_unique<SensorInfo>(); sensor->image_sensor=identity; sensor->out_scale=scale;
-      bool legacy_bps=uses_legacy_bps_config(sensor.get());
+
       bool needs_downscale=''' + downscale + ''';
       int num_patches=''' + patches + ''';
       int frame_cycles=''' + cycles + ''';
       unsigned striping_size=''' + striping + ''';
       unsigned striping_bl=''' + striping_bl + ''';
-      assert(needs_downscale == (!legacy_bps && scale>1));
-      assert(num_patches == (legacy_bps ? 9 : scale>1 ? 14 : 12));
-      assert(frame_cycles == (legacy_bps ? 2329024 : 20000000));
-      assert(striping_size == (legacy_bps ? 2464 : 3160));
-      assert(striping_bl == (legacy_bps ? 41216 : 53216));
+      assert(needs_downscale == (scale>1));
+      assert(num_patches == (scale>1 ? 14 : 12));
+      assert(frame_cycles == 20000000);
+      assert(striping_size == 3160);
+      assert(striping_bl == 53216);
     }
   }
 }

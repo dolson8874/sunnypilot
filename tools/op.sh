@@ -356,7 +356,7 @@ function op_docs() {
 
 function op_check_agnos_update() {
   if [[ -f "/AGNOS" ]]; then
-    python3 "$OPENPILOT_ROOT/openpilot/common/hardware/comma/starpilot_agnos.py"
+    python3 "$OPENPILOT_ROOT/openpilot/common/hardware/comma/tici_agnos.py"
   fi
 }
 
