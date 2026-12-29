@@ -68,7 +68,7 @@ def test_manual_two_seconds_no_auto_repeat_cancel_rearm_and_common_tokens(ready)
   assert step(f, 2_700_000_000) == RuntimeCommand(0x21, 2)
 
 
-@pytest.mark.parametrize('change', ['moving','drive','gas','brake','acc','engaged','lat','long','can','passive','fault','rx','heartbeat','mode','param','stale_alert','unready'])
+@pytest.mark.parametrize('change', ['moving','drive','gas','brake','acc','engaged','lat','long','can','passive','rx','heartbeat','mode','param','stale_alert','unready'])
 def test_invalid_context_withdraws_manual_without_delayed_replay(ready, change):
   f=ready;initialize(f);request(f, 300_000_000);assert step(f, 300_000_000)
   cp,cs,sm,params,alerts,x=f
@@ -79,7 +79,6 @@ def test_invalid_context_withdraws_manual_without_delayed_replay(ready, change):
   elif change in ('engaged','lat','long'): setattr(sm['carControl'], dict(engaged='enabled',lat='latActive',long='longActive')[change],True)
   elif change=='can': cs.canValid=False
   elif change=='passive': cp.passive=True
-  elif change=='fault': sm['pandaStates'][0].faults=['mpu']
   elif change=='rx': sm['pandaStates'][0].safetyRxChecksInvalid=True
   elif change=='heartbeat': sm['pandaStates'][0].heartbeatLost=True
   elif change=='mode': sm['pandaStates'][0].safetyModel=car.CarParams.SafetyModel.noOutput
@@ -211,7 +210,7 @@ def test_panda_mads_permission_alone_blocks_manual_even_when_carcontrol_is_idle(
 
 
 @pytest.mark.parametrize('faults', [('mpu',), ('interruptRateCan2', 'mpu'), ('relayMalfunction',)])
-def test_other_panda_faults_reach_status_and_menu_without_enabling_trial(ready, faults):
+def test_other_panda_faults_reach_diagnostics_without_disabling_the_menu(ready, faults):
   from openpilot.cereal import log
   f = ready
   cp = f[0]
@@ -220,20 +219,21 @@ def test_other_panda_faults_reach_status_and_menu_without_enabling_trial(ready, 
     faults=list(faults)).as_reader()]
   assert step(f) is None and step(f, 300_000_000) is None
   status = f[3][STATUS]
-  assert status['eligibilityReason'] == 'PANDA_FAULT' and status['pandaFaults'] == list(faults)
+  assert status['eligible'] and status['eligibilityReason'] == 'READY' and status['pandaFaults'] == list(faults)
   menu = WarningTestMenu(f[3], clock=lambda: NOW + 300_000_000)
   menu.show()
-  assert not menu.enabled()
-  assert all(fault in menu.description() for fault in faults)
+  assert menu.enabled()
   assert 'NO_OUTPUT' not in menu.description()
 
 
 @pytest.mark.parametrize('faults', [
+  ('outputReadback',), ('mpu',), ('relayMalfunction',), ('registerDivergent',),
+  ('interruptRateCan2', 'outputReadback'), ('clock',),
   ('interruptRateCan1',), ('interruptRateCan2',), ('interruptRateCan3',),
   ('interruptRateCan1', 'interruptRateCan2', 'interruptRateCan3'),
 ])
 @pytest.mark.parametrize('kind', [0x21, 0x22, 0x30])
-def test_can_irq_faults_are_diagnostics_and_do_not_block_warning_requests(ready, faults, kind):
+def test_fault_history_is_diagnostic_and_does_not_block_warning_requests(ready, faults, kind):
   from openpilot.cereal import log
   f = ready
   cp = f[0]
@@ -267,14 +267,15 @@ def test_can_irq_faults_are_diagnostics_and_do_not_block_warning_requests(ready,
 
 
 @pytest.mark.parametrize('blocking', ['mpu', 'relayMalfunction', 'clock', 'registerDivergent', 'unknownFutureFault'])
-def test_can_irq_exemption_never_ignores_other_or_unknown_faults(ready, blocking):
+def test_other_or_unknown_fault_changes_do_not_cancel_an_existing_optional_request(ready, blocking):
   f = ready
   initialize(f)
   request(f, 300_000_000)
   assert step(f, 300_000_000)
   f[2]['pandaStates'][0].faults = ['interruptRateCan2', blocking]
-  assert step(f, 400_000_000) is None and f[-1].manual is None
-  assert f[3][STATUS]['eligibilityReason'] == 'PANDA_FAULT'
+  command = step(f, 400_000_000)
+  assert command is not None and f[-1].manual == command
+  assert f[3][STATUS]['pandaFaults'] == ['interruptRateCan2', blocking]
 
 
 @pytest.mark.parametrize('guard', ['can', 'rx', 'heartbeat', 'stale', 'config'])
@@ -316,7 +317,7 @@ def test_expired_panda_state_is_not_described_as_a_current_retained_fault(ready)
   ('can', 'CAN_NOT_READY'), ('count', 'PANDA_COUNT_INVALID'), ('stale', 'STALE_STATE'),
   ('invalid', 'STATE_CHECKS_INVALID'), ('config', 'PANDA_CONFIG_INVALID'),
   ('rx', 'PANDA_RX_INVALID'), ('heartbeat', 'PANDA_HEARTBEAT_LOST'),
-  ('fault', 'PANDA_FAULT'), ('drive', 'PARK_REQUIRED'), ('pedal', 'PEDAL_PRESSED'),
+  ('drive', 'PARK_REQUIRED'), ('pedal', 'PEDAL_PRESSED'),
   ('acc', 'DISENGAGE_REQUIRED'), ('mads', 'DISENGAGE_REQUIRED'),
 ])
 def test_current_eligibility_is_specific_and_does_not_relax_any_guard(ready, case, expected):
@@ -332,7 +333,6 @@ def test_current_eligibility_is_specific_and_does_not_relax_any_guard(ready, cas
   elif case == 'config': p.safetyParam += 1
   elif case == 'rx': p.safetyRxChecksInvalid = True
   elif case == 'heartbeat': p.heartbeatLost = True
-  elif case == 'fault': p.faults = ['mpu']
   elif case == 'drive': cs.gearShifter = car.CarState.GearShifter.drive
   elif case == 'pedal': cs.brakePressed = True
   elif case == 'acc': cs.cruiseState.enabled = True

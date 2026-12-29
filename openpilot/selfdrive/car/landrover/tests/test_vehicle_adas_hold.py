@@ -65,7 +65,7 @@ def test_prepare_requires_a_new_release_press_and_keeps_one_token_beyond_two_sec
   assert ready[3][STATUS]['token'] == cmd.token
 
 
-@pytest.mark.parametrize('change', ['moving', 'reverse', 'gas', 'brake', 'missing', 'bad_button', 'menu', 'warning', 'identity', 'fault'])
+@pytest.mark.parametrize('change', ['moving', 'reverse', 'gas', 'brake', 'missing', 'bad_button', 'menu', 'warning', 'identity'])
 def test_context_change_withdraws_without_automatic_replay(ready, change):
   start(ready)
   kw = {}
@@ -82,7 +82,6 @@ def test_context_change_withdraws_without_automatic_replay(ready, change):
   elif change == 'menu': kw['menu'] = False
   elif change == 'warning': kw['warning'] = True
   elif change == 'identity': kw['identity'] = (2, 0, 0, 11)
-  elif change == 'fault': ready[2]['pandaStates'][0].faults = ['mpu']
   cmd = tick(ready, 800, **kw)
   assert cmd is None or cmd.kind == 0x30
   assert not ready[3][STATUS]['adasArmed']
@@ -229,3 +228,15 @@ def test_existing_keyboard_edits_only_a_local_coordinate_draft(ready,monkeypatch
   assert (menu.coordinate_trial is not None)==(action=='accept')
   assert len(shown)==(2 if action=='invalid'else 1)
   assert ready[3]==before and not menu.enabled()
+
+
+@pytest.mark.parametrize('faults', [['outputReadback'], ['interruptRateCan2', 'outputReadback'], ['mpu'], ['registerDivergent']])
+def test_fault_history_does_not_block_preparation_new_button_or_extend_the_hold(ready, faults):
+  ready[2]['pandaStates'][0].faults = faults
+  cmd = start(ready)
+  assert cmd.kind == 0x40
+  assert ready[3][STATUS]['pandaFaults'] == faults
+  assert tick(ready, 700, down=True) == cmd
+  # Current input expiration still withdraws; fault history is not cleared.
+  assert tick(ready, 1000, frames=[]) is None
+  assert ready[2]['pandaStates'][0].faults == faults

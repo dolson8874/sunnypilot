@@ -51,7 +51,7 @@ public:
   cereal::PandaState::PandaType hw_type = cereal::PandaState::PandaType::DOS;
   PandaUsbHandle usb;
   PandaUsbHandle *handle = &usb;
-  CanIrqDiagnostics can_irq_diagnostics;
+  CanIrqDiagnostics can_irq_diagnostics{true};
   bool connected() const { return linked && usb.connected; }
   void send_heartbeat(bool, bool) { heartbeat_calls++; }
   std::optional<health_t> get_state();

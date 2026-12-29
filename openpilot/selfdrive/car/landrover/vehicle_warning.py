@@ -23,9 +23,8 @@ FRESH_NS = 250_000_000
 IDENTITY_NS = 3_000_000_000
 REQUEST_NS = 500_000_000
 NEUTRAL_NS = 200_000_000  # Existing receiver lease; not a stale-queue flush ACK.
-# These retained CAN IRQ flags are diagnostic history, not warning-test gates.
-# Current receive validity/freshness and every other Panda fault still apply.
-CAN_IRQ_FAULTS = frozenset(('interruptRateCan1', 'interruptRateCan2', 'interruptRateCan3'))
+# Fault history remains diagnostic. Current transport, configuration and
+# per-trial context checks independently decide whether an output is possible.
 
 
 class VehicleWarningBridge:
@@ -149,8 +148,6 @@ class VehicleWarningBridge:
       return 'PANDA_RX_INVALID'
     if p.heartbeatLost:
       return 'PANDA_HEARTBEAT_LOST'
-    if any(str(fault) not in CAN_IRQ_FAULTS for fault in p.faults):
-      return 'PANDA_FAULT'
     return 'READY'
 
   def _token(self):

@@ -33,7 +33,7 @@ def native(tmp_path_factory):
   return binary
 
 
-@pytest.mark.parametrize("case", range(24))
+@pytest.mark.parametrize("case", range(25))
 def test_optional_diagnostic_retention_reader_bounds_failure_isolation_and_reset(native, case):
   run = subprocess.run([str(native), str(case)], text=True, capture_output=True)
   assert run.returncode == 0, run.stderr

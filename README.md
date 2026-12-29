@@ -1129,8 +1129,9 @@ button transmitter. No automatic flash or control activation is added.
 The reviewed low-speed/driver-monitoring warning mapping remains. C1/sound
 requests use2s bounds; fresh LEVEL display and same-token ADAS hold have their
 own lease policies. Logical pulse windows do not prove physical beep counts.
-CAN IRQ history is retained for diagnosis and does not itself block optional
-warning trials; other faults and current receive/safety checks remain.
+Panda fault history (including CAN IRQ and outputReadback) is retained for
+diagnosis and does not itself block optional warning/ADAS trials. Current receive
+validity, freshness, matching Panda configuration and per-trial vehicle conditions remain.
 Host/Panda/FPGA must match and all device services must restart after updating.
 Real cluster/audio/ECU effects and cold-boot stale-queue exclusion remain
 unverified. Device programming is a separate explicit action.
@@ -1198,3 +1199,21 @@ Build6 remains the default/restoration image and build13 remains available uncha
 The image and manifest are pinned and PC-validated; actual board programming,
 vehicle effects, cold-boot residual requests and new DOS checks still require
 device verification. Selecting a firmware never starts programming automatically.
+
+
+### C3 relay readback diagnostics
+
+The DOS relay readback check remains active. A bounded MCU RAM record distinguishes
+the first two-tick mismatch from the latest pin state and a later normal comparison;
+the fault bit itself is not cleared. The existing Offroad, confirmed ignition-off
+USB diagnostic reader retrieves this record once per idle transition, at no more
+than one optional transfer per second. No extra onroad USB query is made. A short
+response or USB failure suspends optional queries until a new connection. Existing
+health/CAN packet formats and normal USB failure handling remain unchanged.
+
+Look for `Panda relay readback` in the regular logs. `first_valid`, `evaluated`,
+`current_mismatch`, `recoveries` and the packed PC10/PC11 pin states distinguish
+history from the last observed comparison. An `offroad_cache` report retains its
+original observation time. It is not a live pin measurement or a relay-function
+confirmation. A fixed `rxBufferOverflow` counter is prior MCU CAN queue history,
+not a new `LIBUSB_ERROR_OVERFLOW`; the two are diagnosed separately.

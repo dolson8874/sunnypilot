@@ -47,7 +47,7 @@ struct can_frame {
 class Panda {
 private:
   std::unique_ptr<PandaCommsHandle> handle;
-  CanIrqDiagnostics can_irq_diagnostics;
+  CanIrqDiagnostics can_irq_diagnostics{true};
 
 public:
   explicit Panda(std::string serial, bool external_red = false);

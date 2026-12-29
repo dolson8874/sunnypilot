@@ -14,7 +14,7 @@ extern "C" int LIBUSB_CALL libusb_control_transfer(libusb_device_handle *, uint8
     uint16_t index, uint16_t parameter, unsigned char *, uint16_t length, unsigned int timeout) {
   usb_calls++;
   usb_valid = type==(LIBUSB_ENDPOINT_IN|LIBUSB_REQUEST_TYPE_VENDOR|LIBUSB_RECIPIENT_DEVICE) &&
-              request==CAN_IRQ_SNAPSHOT_REQUEST && parameter==0 && (index==4||index==0xffff) &&
+              request==CAN_IRQ_SNAPSHOT_REQUEST && parameter==0 && (index==4||index==0xffff||index==RELAY_READBACK_SELECTOR) &&
               (length==8||length==64) && timeout==100;
   return usb_result;
 }
@@ -35,6 +35,11 @@ static can_irq_snapshot_t record(unsigned index) {
 int main(int argc,char**argv) {
  assert(argc==2);int test=std::atoi(argv[1]);
  static_assert(sizeof(can_irq_snapshot_t)==64);
+ if(test==24) {
+  PandaUsbHandle usb;unsigned char data[64]{};usb_result=64;
+  assert(usb.can_irq_diagnostic_read(RELAY_READBACK_SELECTOR,data,64)==64 && usb_calls==1 && usb_valid);
+  assert(usb.connected && usb.comms_healthy); return 0;
+ }
  if(test>=10 && test<=15) {
   PandaUsbHandle usb;unsigned char data[64]{};
   usb_result=test==10?-7:test==11?-4:test==12?-9:test==13?-1:64;
