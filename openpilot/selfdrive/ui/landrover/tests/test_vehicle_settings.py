@@ -181,7 +181,7 @@ def test_current_vehicle_menu_lifecycle_cannot_refresh_or_execute_old_jobs(conte
   panel = view._brand_settings.panel;menu = panel._warning_test_menu
   menu.clock = lambda: NOW + 100_000_000
   view.show_event();menu.tick()
-  assert tuple(dict(menu.choices())) == (*PENDING_MODES, menu.ADAS)
+  assert tuple(dict(menu.choices())) == (*PENDING_MODES, menu.C1_BOTH, menu.C1_HANDS, menu.COORDINATE, menu.SWEEP, menu.ADAS)
   assert menu.visible and not menu.enabled() and not menu.active()
   menu.click()
   if leave == 'close':

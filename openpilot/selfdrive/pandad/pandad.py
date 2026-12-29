@@ -80,7 +80,14 @@ def prepare_tici_panda() -> str | None:
     raise PandaProtocolMismatch("Expected one internal C3 Panda")
 
   with Panda(serials[0], disable_checks=False, usb_port=TICI_DOS_USB_PORT) as panda:
-    if panda.get_type() != Panda.HW_TYPE_DOS:
+    hw_type = panda.get_type()
+    if panda.bootstub and hw_type.startswith(Panda.NO_HW_TYPE_ENDPOINT) and panda.get_mcu_type() == McuType.F4:
+      # The earliest C3 bootstub cannot report a board type. Recovery is
+      # limited to the already selected internal port; the next pass must
+      # identify F4 DFU and then verify the DOS application normally.
+      HARDWARE.recover_internal_panda()
+      return None
+    if hw_type != Panda.HW_TYPE_DOS:
       raise PandaProtocolMismatch("Expected a DOS Panda on the internal C3 USB port")
     expected_signature = get_expected_signature(McuType.F4)
     if panda.bootstub or panda.get_signature() != expected_signature:

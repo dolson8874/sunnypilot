@@ -11,6 +11,8 @@ panel, current_job = _panel, _current_job
 NORMAL = 'Build 6 (default / restore)'
 TRIAL = 'Build 13 (warning and ADAS hold trial)'
 TRIAL_ID = 'build13-warning-adas-hold'
+BYTE = 'Build 14 (single-byte trial)'
+BYTE_ID = 'build14-fr31-byte-trial'
 
 
 def choose(panel, monkeypatch, label):
@@ -19,7 +21,7 @@ def choose(panel, monkeypatch, label):
   monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
   view.choose_firmware()
   dialog = dialogs[-1]
-  assert dialog.options == [NORMAL, TRIAL]
+  assert dialog.options == [NORMAL, TRIAL, BYTE]
   dialog.selection = label
   dialog._callback(DialogResult.CONFIRM)
   return dialogs
@@ -131,4 +133,18 @@ def test_build13_selection_is_separate_and_does_not_start_update(panel, monkeypa
   assert view._release.id == 'build13-warning-adas-hold'
   assert params.get(RELEASE_PARAM) == view._release.id
   assert 'ADAS hold' in view.release_notice()
+  popen.assert_not_called()
+
+
+def test_build14_selection_is_explicit_and_preserves_default_restore(panel, monkeypatch):
+  view, _, popen, params = panel
+  choose(panel, monkeypatch, BYTE)
+  assert params.get(RELEASE_PARAM) == BYTE_ID
+  assert view._release.id == BYTE_ID and view.firmware_values()[1] == '2.0.0 / build 14'
+  assert 'single-byte' in view.release_notice()
+  view.hide_event()
+  view.show_event()
+  assert view._release.id == BYTE_ID
+  choose(panel, monkeypatch, NORMAL)
+  assert view._release.id == 'build6'
   popen.assert_not_called()

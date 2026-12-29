@@ -25,16 +25,19 @@ def test_fresh_old_request_and_heartbeat_cannot_execute_or_rearm(mode, firmware)
   assert params[REQUEST] == old and params[SEQUENCE] == 7  # Not migrated to a new command.
 
 
-def test_new_menu_has_only_two_nonexecuting_probes_and_no_legacy_param_io():
+def test_new_menu_has_current_and_pending_probes_without_legacy_param_io():
   _, _, _, params, _ = setup()
   params[REQUEST] = {'malformed': True}
   before = dict(params)
   menu = WarningTestMenu(params, clock=lambda: NOW)
   menu.show()
-  assert tuple(dict(menu.choices())) == (*PENDING_MODES, menu.ADAS)
+  assert tuple(dict(menu.choices())) == (*PENDING_MODES, menu.C1_BOTH, menu.C1_HANDS, menu.COORDINATE, menu.SWEEP, menu.ADAS)
   for mode in Mode:
     assert menu.select(mode) == (mode in PENDING_MODES)
     assert not menu.enabled() and not menu.mode_available()
+    menu.click()
+  for mode in (menu.C1_BOTH,menu.C1_HANDS,menu.COORDINATE):
+    assert menu.select(mode) and not menu.enabled() and not menu.mode_available()
     menu.click()
   menu.hide()
   assert all(params.get(k) == v for k, v in before.items())

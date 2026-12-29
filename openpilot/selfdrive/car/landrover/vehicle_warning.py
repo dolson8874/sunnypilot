@@ -56,6 +56,8 @@ class VehicleWarningBridge:
     self.last_status = None
     self.diagnostics = WarningTestDiagnostics('vehicle_warning')
     self.state_diagnostics = WarningStateDiagnostics()
+    from openpilot.selfdrive.car.landrover.byte_sweep import VehicleByteSweep
+    self.byte_sweep = VehicleByteSweep(params, self.started)
 
   def observe(self, packets, now):
     count = 0
@@ -88,6 +90,7 @@ class VehicleWarningBridge:
     self.manual, self.runtime_key, self.runtime_command = None, None, None
     self.invalid_before = max(self.invalid_before, now)
     self.reason = reason
+    self.byte_sweep.run.stop(reason)
 
   def _cancel_adas(self, reason):
     self.adas_armed, self.adas_command = False, None
@@ -176,7 +179,9 @@ class VehicleWarningBridge:
       logMonoTime = dict(onroadEvents=sm.logMonoTime['onroadEvents'], selfdriveState=outer.logMonoTime['selfdriveState'])
 
       def all_checks(self, keys):
-        return sm.all_checks(['onroadEvents']) and outer.all_checks(['selfdriveState'])
+        # onroadEvents publishes on change as well as at 1Hz; a burst is valid.
+        # Preparation still enforces its explicit age, timestamp and content checks.
+        return sm.all_alive(['onroadEvents']) and sm.all_valid(['onroadEvents']) and outer.all_checks(['selfdriveState'])
 
       def __getitem__(self, key):
         return sm[key] if key == 'onroadEvents' else outer[key]
@@ -320,6 +325,10 @@ class VehicleWarningBridge:
                        and self._manual_ready(cs, sm['carControl'], p, now))
     adas_eligible = (available and ready and self.reason == 'READY' and menu_visible
                      and self._adas_reason(cs, sm['carControl'], p, now) == 'READY')
+    byte_command, byte_status = self.byte_sweep.update(
+      self, cp, cs, sm, now, identity=identity, identity_stamp=identity_stamp,
+      ready=ready and now >= self.neutral_until, menu_visible=menu_visible,
+      hud_command=command, warning_reason=warning_reason)
     status = dict(controllerStartNs=self.started, firmwareIdentity=list(identity) if identity else None,
                   supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22, 0x40] if available else [],
                   adasSupported=available, adasEligible=bool(adas_eligible), adasArmed=self.adas_armed,
@@ -330,6 +339,9 @@ class VehicleWarningBridge:
                   eligibilityReason=eligibility_reason, pandaFaults=panda_faults, warningReason=warning_reason,
                   deadlineNs=self.manual_until if self.manual is not None else 0,
                   issuedNs=self.last_issued, completion='HOST_REQUEST_ONLY_NO_ECU_ACK')
+    status['byteSweep'] = byte_status
+    if byte_status['running']:
+      status['eligible'] = status['adasEligible'] = False
     if status != self.last_status or now - self.published >= 500_000_000:
       try:
         if self.params.put(STATUS, dict(status, updatedNs=now)) not in (None, 0):
@@ -340,4 +352,7 @@ class VehicleWarningBridge:
         self.diagnostics.failed('successor_status', error, now)
         return None
     self.state_diagnostics.observe(status, now)
+    if byte_command is not None:
+      from opendbc.car.landrover.warning_byte_can import VehicleTrialCommands
+      return VehicleTrialCommands(command, byte_command)
     return command

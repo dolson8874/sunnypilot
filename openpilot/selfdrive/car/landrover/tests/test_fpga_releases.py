@@ -4,6 +4,7 @@ import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
+from itertools import permutations
 
 import pytest
 
@@ -14,10 +15,11 @@ from openpilot.selfdrive.car.landrover.tests.test_fpga_notifications import setu
 from openpilot.selfdrive.car.landrover.tests.test_fpga_update import job_setup as _job_setup
 from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 
+CHOICES = ('build6', 'build13-warning-adas-hold', 'build14-fr31-byte-trial')
 job_setup = _job_setup
 
 
-@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
+@pytest.mark.parametrize('key', CHOICES)
 def test_each_approved_image_has_independent_metadata_hash_and_release_specific_flash_bounds(key):
   release = get_release(key)
   assets, manifest, profile = worker.load_release(release_id=key)
@@ -56,7 +58,7 @@ def test_retired_saved_build4_resolves_to_build6_without_rewriting_settings_or_a
     get_release('build4')
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build13-warning-adas-hold'), ('build13-warning-adas-hold', 'build6')])
+@pytest.mark.parametrize('key,other', list(permutations(CHOICES, 2)))
 def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_image(tmp_path, key, other):
   release = get_release(key)
   for name in ('manifest.json', 'defender.bin'):
@@ -69,7 +71,7 @@ def test_each_release_rejects_the_other_erase_profile_with_the_same_approved_ima
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build13-warning-adas-hold'), ('build13-warning-adas-hold', 'build6')])
+@pytest.mark.parametrize('key,other', list(permutations(CHOICES, 2)))
 def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, key, other):
   release = get_release(other)
   for name in ('manifest.json', 'defender.bin'):
@@ -78,7 +80,7 @@ def test_other_approved_image_cannot_impersonate_the_selected_release(tmp_path, 
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
+@pytest.mark.parametrize('key', CHOICES)
 @pytest.mark.parametrize('damage', ['bit', 'truncated', 'metadata'])
 def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(tmp_path, key, damage):
   release = get_release(key)
@@ -96,7 +98,7 @@ def test_corrupt_image_or_changed_source_metadata_is_rejected_for_both_choices(t
     worker.load_release(tmp_path, release_id=key)
 
 
-@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
+@pytest.mark.parametrize('key', CHOICES)
 def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline(job_setup, key):
   factory, events, meta, assets, _ = job_setup
   job = factory()
@@ -136,7 +138,7 @@ def test_program_uses_the_frozen_choice_and_retains_write_verify_reboot_pipeline
   assert not maintenance.blocked(job.directory)
 
 
-@pytest.mark.parametrize('key,other', [('build6', 'build13-warning-adas-hold'), ('build13-warning-adas-hold', 'build6')])
+@pytest.mark.parametrize('key,other', list(permutations(CHOICES, 2)))
 def test_only_matching_fresh_identity_completes_each_release_receipt(tmp_path, key, other):
   release = get_release(key)
   assets, _, _ = worker.load_release(release_id=key)
@@ -200,7 +202,7 @@ def test_upgrade_to_trial_is_explicit_and_restore_is_not_an_automatic_recommenda
   assert classify(FirmwareIdentity(2, 0, 0, 999), trial) == 'different'
 
 
-@pytest.mark.parametrize('key', ['build6', 'build13-warning-adas-hold'])
+@pytest.mark.parametrize('key', CHOICES)
 def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_subscription(tmp_path, monkeypatch, key):
   import time
   from openpilot.cereal import messaging

@@ -42,7 +42,7 @@ class Release:
       'board_model': 'flexrayGateway',
       'board_revision': None,
     }
-    if self.id == 'build13-warning-adas-hold':
+    if self.id in ('build13-warning-adas-hold', 'build14-fr31-byte-trial'):
       expected.update(profile='warning_runtime_adas_hold', trial_only=True, raw_logging=True,
                       raw_sources=[4, 5, 6], adas_enabled=True, adas_hold=True,
                       original_m63_zero_precheck=False, warm_reset_history_retained=True,
@@ -50,6 +50,17 @@ class Release:
                       source_lease_ms=200, destination_lease_ms=200,
                       settings=dict(tick_ms=10, event_budget_ms=2000, pulse_window_ms=30, manual_ms=2000,
                                     display_ms=2000, quiet_ms=20, repeat_cap=3))
+    if self.id == 'build14-fr31-byte-trial':
+      expected.update(profile='warning_fr31_byte_trial_v1', byte_trial_enabled=True,
+                      byte_can_id='0x1FC', byte_wire_version=1,
+                      byte_kinds=dict(active='50', cancel='00'), byte_operations={'or': '01', 'masked_set': '02'},
+                      byte_period_ms=40, byte_neutral_ms=200, byte_budget_ms=2000,
+                      byte_crc='poly1D/init0/xorCC over bytes1..7',
+                      byte_pdu_policy='previous qualified body + predicted counter + requested mask + regenerated CRC8',
+                      settings=dict(tick_ms=10, event_budget_ms=2000, pulse_window_ms=30, manual_ms=2000,
+                                    display_ms=2000, quiet_ms=20, repeat_cap=3, byte_cache_ms=50,
+                                    adas_pending_ms=0, byte_budget_ms=2000, byte_can_id=508,
+                                    byte_neutral_ms=200, adas_lease_ms=200, byte_lease_ms=200, byte_hz=25))
     return expected
 
 
@@ -64,7 +75,12 @@ RELEASES = {
     'f99ccab7acf53748765264efa22366eca084ecc4', BUNDLE_DIR / 'build13-warning-adas-hold',
     write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build13-trial-v1',
   ),
-
+  'build14-fr31-byte-trial': Release(
+    'build14-fr31-byte-trial', 14, 1505132,
+    '3a6c6eaf5d70d311bc7d3f632035c1de4ed756edda56e1225acca6f567338497',
+    'b600cd80ef3d9f4ee6b0621f038de04c80eb1343', BUNDLE_DIR / 'build14-fr31-byte-trial',
+    write_region_end=0x170000, programmer_profile='flexrayGateway-xa7s50-mt25ql128-build14-trial-v1',
+  ),
 }
 
 RETIRED_RELEASE_IDS = ('build10-warning-counter-logging', 'build11-warning-runtime-prototype', 'build3', 'build4', 'build5', 'build5-restore',

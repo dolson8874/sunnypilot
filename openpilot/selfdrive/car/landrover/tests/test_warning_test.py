@@ -28,6 +28,12 @@ class SM(dict):
   def all_checks(self, keys):
     return self.valid
 
+  def all_alive(self, keys):
+    return self.valid
+
+  def all_valid(self, keys):
+    return self.valid
+
 
 def setup():
   cp = CarInterface.get_non_essential_params(CAR.LANDROVER_DEFENDER_2023)

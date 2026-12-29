@@ -131,3 +131,17 @@ def test_build10_logging_profile_does_not_imply_test_support_for_other_builds():
   assert raw_logging_supported((2, 0, 0, 11)) is True and supported_modes((2, 0, 0, 11)) == ()
   for unknown in ((2, 0, 0, 8), (2, 0, 1, 9), (2, 0, 0, True), None):
     assert raw_logging_supported(unknown) is None and supported_modes(unknown) == ()
+
+
+def test_fresh_build14_resumes_known_raw_capture_without_old_trial_permission():
+  from opendbc.car.landrover.warning_test_modes import raw_logging_supported, supported_modes
+  params = Store(FlexrayLoggingEnabled=True)
+  params[STATUS] = record(BUILD7_TRIAL)
+  profile = CaptureProfile(params)
+  profile.poll(NOW)
+  assert profile.paused
+  identity = (2, 0, 0, 14)
+  params[STATUS] = record(identity, NOW + 200_000_000)
+  profile.poll(NOW + 200_000_000)
+  assert not profile.paused and params['FlexrayLoggingEnabled']
+  assert raw_logging_supported(identity) is True and supported_modes(identity) == ()

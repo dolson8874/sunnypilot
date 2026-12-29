@@ -331,7 +331,7 @@ def test_warning_mode_selector_replaces_sound_button_without_sending(panel, monk
   monkeypatch.setattr(module, 'MultiOptionDialog', dialog)
   monkeypatch.setattr(module.gui_app, 'push_widget', lambda widget: None)
   view._choose_warning_test()
-  assert len(dialogs[-1].options) == 3
+  assert len(dialogs[-1].options) == 7
   for mode, label in view._warning_test_menu.choices():
     dialogs[-1].selection = label
     dialogs[-1].callback(module.DialogResult.CONFIRM)

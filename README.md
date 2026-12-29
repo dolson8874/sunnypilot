@@ -94,7 +94,31 @@ query. Normal Panda fault reporting and the existing communication-loss safety
 behavior remain active. This isolation addresses a suspected diagnostic/USB
 interaction; physical USB recovery still requires device confirmation.
 
-F4 USB, CAN and fan interrupts use Panda's tracked NVIC helpers so the register check sees their actual configuration. The new relay-pin output readback diagnostic is unverified for the C3/DOS open-drain circuit and is not evaluated on that board; this is not a passed readback test. Its firmware startup log states this limitation. Existing C3 relay commands, harness detection and vehicle safety checks remain active. Red Panda, C3X and C4 retain their existing relay-pin readback checks. Device confirmation after rebuilding and installing the matching Panda firmware remains necessary.
+The Panda port now reuses the official sunnypilot F4 RAM/flash/CPU self-tests, clock and ADC checks, DOS fan recovery, and legacy bootstub identification. The DOS relay-pin readback exemption is removed: C3 checks the relay output pins as the official implementation does, allowing one tick for switching and reporting `outputReadback` after two consecutive mismatches. This restores the check; it does not establish that a particular board passes it. Firmware signature and packet checks remain mandatory.
+
+CAN1 stays at **800 kbps**. Land Rover lateral permission reporting, MADS heartbeat handling, the tested F4 Classic CAN queue/overflow fixes, tracked IRQs, and MPU protection remain in place. The health packet layout and version match official sunnypilot; Land Rover's actual lateral permission still uses its existing health field. F4 temperature uses the official stub/encoding and is not an independent temperature measurement. Rebuild the matching Panda firmware and check the board after installation; no automatic fault reset or masking is added.
+
+### What changes when leaving StarPilot AGNOS?
+
+This transition updates both the OS and the app's C3 port. It replaces the
+StarPilot-specific camera BPS configuration with the official sunnypilot C3
+configuration and adopts the needed HAL, USB, audio and updater changes.
+It does not revert Land Rover control, MADS, custom safety, CAN1 at 800kbps,
+FlexRay logging or existing storage settings. Shared upstream fixes and
+vehicle-specific requirements are reviewed separately; a wholesale reset to
+upstream would remove required vehicle integration.
+
+| Existing installation | First transition | Later updates |
+| --- | --- | --- |
+| This sunnypilot WIP using StarPilot AGNOS 20.8.3 | Update the app with Git once as below, then reboot offroad. The app downloads/verifies the official OS and presents its installer. | Normal Software menu for supported deployments. |
+| This WIP already using official sunnypilot AGNOS | Normal Software menu. | Normal Software menu. |
+| The separate StarPilot application/repository | Use the separate sunnypilot first-install checkout above; do not pull this branch into a different repository blindly. | Follow this branch's update instructions. |
+
+The old StarPilot-based app checks a different OS manifest. A newer candidate
+cannot replace the policy that is already running before that check. The first
+manual app update is therefore required for that version; the OS download,
+inactive-slot verification and installation are handled by the app afterwards.
+No standalone StarPilot app or manual partition-writing command is needed.
 
 ### Update an existing C3 checkout
 
@@ -1153,3 +1177,24 @@ number, not source/bitstream attestation.
 The shared radar analysis range subtracts **4.08m**, exactly once, for selection,
 projection and readout. Raw radar observations and model leadOne stay unchanged.
 This user-selected analysis offset is not a universal vehicle calibration.
+
+
+### C3 build14 single-byte trials
+
+Vehicle -> Land Rover -> Vehicle warning test adds **Automatic one-byte value trial**.
+Select `mod byte first last step`, for example `1 0 0x00 0xFF 1` (payload byte0..25).
+Each permitted MASKED_SET request lasts2seconds followed by1second OEM pass-through;
+CRC/counter targets and forbidden warning clears are excluded, with the mask shown.
+The run requires fresh exact build14 identity, P, four stopped wheels, both pedals
+released and disengaged steering/cruise. Cancel, screen close, an alert or input loss
+stops the whole sweep; recovery never resumes it automatically. The settings page
+keeps its owned interaction timer refreshed, while explicit navigation still works.
+Requests, tokens, phase timestamps and provenance are recorded through existing
+sendcan/cloudlog paths; they do not acknowledge the ECU's visible or audible result.
+Select **Build 14 (single-byte trial)** in Vehicle -> Land Rover -> FPGA to
+install this separate trial image manually while offroad. Its BIN is1,505,132bytes,
+SHA-256 `3a6c6eaf5d70d311bc7d3f632035c1de4ed756edda56e1225acca6f567338497`.
+Build6 remains the default/restoration image and build13 remains available unchanged.
+The image and manifest are pinned and PC-validated; actual board programming,
+vehicle effects, cold-boot residual requests and new DOS checks still require
+device verification. Selecting a firmware never starts programming automatically.

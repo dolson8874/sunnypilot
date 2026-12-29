@@ -2827,3 +2827,88 @@ msgstr "ADAS 차량 정보가 없거나 만료되었습니다. 새 정보를 기
 
 msgid "ADAS trial requires D, active stock ACC and all four wheels stopped. Release both pedals and steering assistance."
 msgstr "ADAS 시험은 D단, 순정 ACC 활성 및 네 휠 정차 상태에서 가능합니다. 페달과 조향 보조를 해제하세요."
+
+
+#: openpilot/selfdrive/ui/landrover/warning_test.py
+msgid "HUD warning icon A"
+msgstr "HUD 경고 표시 A"
+
+msgid "HUD warning icon B"
+msgstr "HUD 경고 표시 B"
+
+msgid "Keep stock ACC on and LKAS/MADS steering off. Stop in D with both pedals released, prepare, then release and press ADAS. Closing this menu cancels preparation."
+msgstr "순정 ACC는 켜고 LKAS/MADS 조향은 끄세요. D단 정차, 두 페달 해제 후 준비하고 ADAS 버튼을 해제한 뒤 누르세요. 메뉴를 닫으면 취소됩니다."
+
+msgid "White HUD warning triangle candidate (up to 2 seconds). No chime. The instrument cluster icon is unconfirmed."
+msgstr "HUD 경고 표시 시험입니다(최대 2초). 경고음 요청은 없습니다. 계기판 표시는 미확인입니다."
+
+msgid "ADAS request is being sent. Vehicle response is unconfirmed. Cancel or close this menu to stop."
+msgstr "ADAS 요청 전송 중입니다. 차량 응답은 미확인입니다. 취소하거나 메뉴를 닫으면 중지됩니다. 차량 출력은 미확인입니다."
+
+msgid "Prepared: release and press ADAS. Keep this menu open. Vehicle response is unconfirmed."
+msgstr "준비됨: ADAS 버튼을 해제한 뒤 누르세요. 이 메뉴를 유지하세요. 차량 응답은 미확인입니다."
+
+msgid "Keep stock ACC on and turn off LKAS/MADS steering assistance. Low-speed steering inactivity does not mean steering permission is off."
+msgstr "순정 ACC는 켜고 LKAS/MADS 조향 보조를 끄세요. 저속 조향 제한 상태도 조향 허가는 켜져 있을 수 있습니다."
+
+msgid "Ready for a HUD icon request. Automatic steering warnings and chimes are separate."
+msgstr "HUD 표시 시험 준비 완료. 자동 조향 경고 및 경고음과 별도 시험입니다."
+
+msgid "HUD icon request sent; vehicle output is unconfirmed. Cancel or wait for the 2-second limit."
+msgstr "HUD 표시 요청을 전달했습니다. 차량 출력은 미확인입니다. 취소하거나 최대 2초 후 종료됩니다."
+
+
+msgid "0x31 mod1/2 coordinate trial"
+msgstr "0x31 mod1/2 좌표 시험"
+
+msgid "New FPGA coordinate-test support is required. No request is sent."
+msgstr "새 FPGA 좌표 시험 지원이 필요합니다. 요청은 전송되지 않습니다."
+
+msgid "0x31 cycle % 8 = 1 or 2: raw start bit, length, byte order and value. CRC, counters and framing are protected. Configuration is not yet connected to vehicle transmission."
+msgstr "0x31 cycle % 8 = 1/2: 원시 시작 비트, 비트 수, 바이트 순서 및 값. CRC, 카운터 및 프레임은 보호됩니다. 현재 설정은 차량 전송에 연결되지 않았습니다."
+
+
+msgid "mod start-bit bit-count M/I raw-value (example: 1 69 1 M 1)"
+msgstr "mod 시작비트 비트수 M/I 원시값 (ex: 1 69 1 M 1)"
+
+msgid "Invalid coordinates or protected CRC, counter or framing bits. The previous draft is unchanged."
+msgstr "좌표 오류 / 보호된 CRC, 카운터, 프레임 비트입니다. 이전 설정은 유지됩니다."
+
+msgid "One payload byte only: choose OR or SET for the selected bits. CRC, counters and framing are protected. No vehicle request is sent."
+msgstr "한 바이트 안의 선택 비트만 OR/SET으로 설정합니다. CRC, 카운터 및 프레임은 보호됩니다. 차량 요청은 전송하지 않습니다."
+
+msgid "mod start-bit bit-count M/I raw-value OR/SET (example: 1 69 1 M 1 OR)"
+msgstr "mod 시작비트 비트수 M/I 원시값 OR/SET (ex: 1 69 1 M 1 OR)"
+
+msgid "Use one payload byte and OR or SET. CRC, counters, framing and existing warning bits are protected. The previous draft is unchanged."
+msgstr "한 바이트와 OR/SET을 선택하세요. CRC, 카운터, 프레임 및 기존 경고 비트는 보호됩니다. 이전 설정은 유지됩니다."
+
+msgid "Automatic one-byte value trial"
+msgstr "한 바이트 값 자동 시험"
+
+msgid "One byte only. Each permitted value is held for 2 seconds, followed by 1 second of OEM pass-through. Protected values are excluded. Requires current FPGA build14, P and disengaged steering/cruise."
+msgstr "한 바이트만 시험합니다. 허용된 각 값을 2초 유지한 뒤 1초 동안 순정 전달합니다. 보호된 값은 제외됩니다. 현재 FPGA build14, P단, 조향/크루즈 해제가 필요합니다."
+
+msgid "mod byte first last step (example: 1 0 0x00 0xFF 1)"
+msgstr "mod 바이트 시작값 끝값 증가값 (ex: 1 0 0x00 0xFF 1)"
+
+msgid "Invalid byte range or no permitted values. The previous draft is unchanged."
+msgstr "바이트 입력 오류 / 허용된 값이 없습니다. 이전 설정은 유지됩니다."
+
+msgid "Start automatic trial"
+msgstr "자동 시험 시작"
+
+msgid "FPGA build14 byte-trial support must be received before automatic testing."
+msgstr "자동 시험 전 FPGA build14 바이트 시험 지원을 수신해야 합니다."
+
+msgid "Each value: 2 seconds. Between values: 1 second OEM pass-through. Stop or close this menu to cancel. Vehicle response is unconfirmed."
+msgstr "각 값은 2초 유지합니다. 값 사이 1초는 순정 전달합니다. 취소하거나 메뉴를 닫으면 중지됩니다. 차량 출력은 미확인입니다."
+
+msgid "Build 14 (single-byte trial)"
+msgstr "빌드 14 (한 바이트 시험)"
+
+msgid "Build14 trial: single-byte tests, warnings, ADAS hold and raw logging. Vehicle output requires observation."
+msgstr "빌드14 시험: 한 바이트 시험, 경고, ADAS 유지, 원시 기록. 실제 차량 출력은 확인이 필요합니다."
+
+msgid "FPGA build13 or build14 must be received. Build6 cannot run the new tests."
+msgstr "FPGA 빌드13/빌드14 수신이 필요합니다. 빌드6은 새 시험을 지원하지 않습니다."

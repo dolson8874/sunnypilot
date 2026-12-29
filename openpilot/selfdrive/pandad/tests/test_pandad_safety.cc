@@ -160,6 +160,8 @@ void test_defender_normal_can1() {
   CHECK(!landrover::reserves_normal_can1(R"({"platform": 123})"));
   CHECK(!landrover::reserves_normal_can1(R"({"platform":"RANGEROVER_VOGUE_2017"})"));
   CHECK(landrover::reserves_normal_can1(R"({"platform":"LANDROVER_DEFENDER_2023"})"));
+  CHECK(landrover::reserves_normal_can1("", true));
+  CHECK(!landrover::reserves_normal_can1(R"({"platform":"RANGEROVER_VOGUE_2017"})", true));
   char path[] = "/tmp/pandad-defender-obd-test-XXXXXX";
   CHECK(mkdtemp(path) != nullptr);
   CHECK(setenv("PARAMS_ROOT", path, 1) == 0);
@@ -216,8 +218,21 @@ void test_defender_normal_can1() {
     dos_health = ready;
     CHECK(reconnect.configureSafetyMode(true, true));
     CHECK(params.get("ObdMultiplexingApplied") == "0");
-    // Previous auto-identification data must not select a protected port policy.
+    // Current, transient live-CAN1 reservation also requires a genuine readback.
     CHECK(params.remove("CarPlatformBundle") == 0);
+    CHECK(params.putBool("DefenderCan1Reserved", true) == 0);
+    CHECK(params.putBool("ObdMultiplexingEnabled", true) == 0);
+    PandaSafety live_observed(&panda);
+    dos_health = std::nullopt;
+    CHECK(live_observed.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied").empty());
+    CHECK(obd_writes.back() == 1);
+    dos_health = ready;
+    CHECK(live_observed.configureSafetyMode(true, true));
+    CHECK(params.get("ObdMultiplexingApplied") == "0");
+    CHECK(params.putBool("DefenderCan1Reserved", false) == 0);
+    // Previous auto-identification data must not select a protected port policy.
+    CHECK(params.get("CarPlatformBundle").empty());
     CHECK(params.put("CarParamsPersistent", "old Defender history") == 0);
     CHECK(params.putBool("ObdMultiplexingEnabled", true) == 0);
     PandaSafety unselected(&panda);

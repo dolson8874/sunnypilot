@@ -446,3 +446,16 @@ def test_real_controller_hud_and_native_safety_accept_the_same_command(ready, ki
     _, frames = after.apply(cc.as_reader(), sp, now + tick * 40_000_000)
   frame = next(f for f in frames if f[0] == hud.address)
   assert hud.sigs['WARNING_TEST_COMMAND'].get_raw_value(frame[1]) == 0
+
+
+def test_event_driven_burst_does_not_fail_warning_source_frequency_check(ready):
+  f=ready;initialize(f)
+  sm=f[2]
+  # Nominal 1Hz upper-frequency check fails during a legitimate on-change burst.
+  sm.all_checks=lambda keys: False if keys==['onroadEvents'] else sm.valid
+  assert step(f,300_000_000,events=('belowSteerSpeed',),alert='belowSteerSpeed/warning').kind==0x30
+  assert step(f,400_000_000,events=('belowSteerSpeed',),alert='belowSteerSpeed/warning').kind==0x30
+  sm.valid=False
+  assert step(f,500_000_000,events=('belowSteerSpeed',),alert='belowSteerSpeed/warning') is None
+  sm.valid=True
+  assert step(f,600_000_000,events=('belowSteerSpeed',),alert='belowSteerSpeed/warning') is None

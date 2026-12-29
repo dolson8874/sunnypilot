@@ -189,14 +189,23 @@ class LegacyWarningTestMenu:
 class WarningTestMenu(LegacyWarningTestMenu):
   """Device-local build13 C1 probes and explicit ADAS hold preparation."""
   ADAS = 'adas_m63'
+  C1_BOTH = 'fr31_m69'
+  C1_HANDS = 'fr31_m70'
+  COORDINATE = 'fr31_coordinate'
+  SWEEP = 'fr31_byte_sweep'
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
     self.mode = Mode.HUD_WARN_ICON2
     self.issued = 0
+    self.coordinate_trial = None
+    self.coordinate_operation = 'MASKED_SET'
+    self.sweep_plan = None
 
   def choices(self):
-    return ((Mode.HUD_WARN_ICON2, 'C1 Hud_Warn_Icon2'), (Mode.HUD_WARN_ICON, 'C1 Hud_Warn_Icon'),
+    return ((Mode.HUD_WARN_ICON2, tr('HUD warning icon A')), (Mode.HUD_WARN_ICON, tr('HUD warning icon B')),
+            (self.C1_BOTH, 'WarnDriverHandleBoth (M69)'), (self.C1_HANDS, 'WarnningDriverHandle (M70)'),
+            (self.COORDINATE, tr('0x31 mod1/2 coordinate trial')), (self.SWEEP, tr('Automatic one-byte value trial')),
             (self.ADAS, tr('ADAS restart trial')))
 
   def select(self, mode):
@@ -220,7 +229,8 @@ class WarningTestMenu(LegacyWarningTestMenu):
       self.status = value if (isinstance(value, dict) and type(value.get('updatedNs')) is int
                               and 0 <= now - value['updatedNs'] < 1_000_000_000
                               and type(value.get('controllerStartNs')) is int) else None
-      if self.pending is not None and ((self.status and self.status.get('issuedNs') == self.pending['issuedNs'])
+      if self.pending is not None and ((self.status and (self.status.get('issuedNs') == self.pending['issuedNs']
+                                        or self.status.get('byteSweep', {}).get('issuedNs') == self.pending['issuedNs']))
                                         or now - self.pending['issuedNs'] >= REQUEST_NS):
         self.pending = None
       self.status_error = False
@@ -239,22 +249,27 @@ class WarningTestMenu(LegacyWarningTestMenu):
     self.visible, self.pending, self.status = False, None, None
 
   def active(self):
-    return bool(self.fresh() and (self.status.get('adasArmed') or
+    return bool(self.fresh() and (self.status.get('byteSweep', {}).get('running') or self.status.get('adasArmed') or
                 (self.status.get('active') and self.status.get('kind') in (0x21, 0x22, 0x40))))
 
   def mode_available(self):
+    if self.mode == self.SWEEP:
+      return bool(self.fresh() and self.status.get('byteSweep', {}).get('supported'))
     kind = self._kind()
-    return bool(self.fresh() and kind in self.status.get('supportedKinds', []))
+    return bool(kind is not None and self.fresh() and kind in self.status.get('supportedKinds', []))
 
   def _kind(self):
-    return {Mode.HUD_WARN_ICON2: 0x21, Mode.HUD_WARN_ICON: 0x22, self.ADAS: 0x40}[self.mode]
+    return {Mode.HUD_WARN_ICON2: 0x21, Mode.HUD_WARN_ICON: 0x22, self.ADAS: 0x40}.get(self.mode)
 
   def label(self):
     if self.active():
       return tr('Cancel test')
-    return tr('Prepare ADAS trial') if self.mode == self.ADAS else tr('Start test')
+    return tr('Prepare ADAS trial') if self.mode == self.ADAS else (tr('Start automatic trial') if self.mode == self.SWEEP else tr('Start test'))
 
   def enabled(self):
+    if self.mode == self.SWEEP:
+      return bool(self.visible and self.fresh() and self.pending is None and
+                  (self.active() or (self.sweep_plan is not None and self.mode_available() and self.status.get('byteSweep', {}).get('eligible') is True)))
     eligible = self.status.get('adasEligible') if self.status and self.mode == self.ADAS else (self.status or {}).get('eligible')
     return bool(self.visible and self.fresh() and self.pending is None
                 and (self.active() or (eligible is True and self.mode_available())))
@@ -263,8 +278,24 @@ class WarningTestMenu(LegacyWarningTestMenu):
     return self.pending is None and not self.active()
 
   def send(self, action):
+    if self.mode == self.SWEEP or (self.fresh() and self.status.get('byteSweep', {}).get('running')):
+      if (not self.fresh() or action not in ('start', 'cancel') or (action == 'start' and not self.enabled())
+          or not (self.status.get('byteSweep', {}).get('supported') or self.status.get('byteSweep', {}).get('running'))):
+        return
+      from openpilot.selfdrive.car.landrover.byte_sweep import REQUEST as BYTE_REQUEST
+      now = self.clock()
+      value = dict(action=action, issuedNs=now, controllerStartNs=self.status['controllerStartNs'],
+                   firmwareIdentity=self.status.get('firmwareIdentity'), plan=self.sweep_plan.fields() if action == 'start' else None)
+      try:
+        if self.params.put(BYTE_REQUEST, value, block=True) not in (None, 0):
+          raise OSError('Cannot submit byte sweep')
+        self.pending, self.error = value, False
+      except (OSError, RuntimeError, ValueError) as error:
+        self.error = True
+        self.request_diagnostics.failed('byte_sweep_request', error, now)
+      return
     from openpilot.selfdrive.car.landrover.vehicle_warning import REQUEST as NEW_REQUEST
-    if not self.fresh() or (action == 'start' and not self.enabled()):
+    if self._kind() is None or not self.fresh() or (action == 'start' and not self.enabled()):
       return
     now = self.clock()
     try:
@@ -279,22 +310,86 @@ class WarningTestMenu(LegacyWarningTestMenu):
       self.error = True
       self.request_diagnostics.failed('successor_request', error, now)
 
+  def configure_coordinates(self, text):
+    if self.mode != self.COORDINATE or not self.selection_enabled() or not isinstance(text, str) or len(text) > 96:
+      return False
+    from opendbc.car.landrover.warning_coordinate_trial import CoordinateTrial
+    from opendbc.car.landrover.warning_byte_trial import ByteTrial
+    try:
+      parts = text.split()
+      selector, start, size, order, raw = parts[:5]
+      if len(parts) not in (5, 6):
+        return False
+      operation = {'OR': 'OR', 'SET': 'MASKED_SET'}[parts[5].upper()] if len(parts) == 6 else 'MASKED_SET'
+      byte_order = {'M': 'motorola', 'I': 'intel'}[order.upper()]
+      value = int(raw, 16 if raw.lower().startswith('0x') else 10)
+      candidate = CoordinateTrial(int(selector), int(start), int(size), byte_order, value)
+      ByteTrial.from_coordinate(candidate, operation)  # Initial device draft must fit one byte.
+    except (KeyError, TypeError, ValueError):
+      return False
+    self.coordinate_trial = candidate  # Memory only; selecting/configuring never sends or arms.
+    self.coordinate_operation = operation
+    return True
+
+  def coordinate_pending(self):
+    return self.mode in (self.C1_BOTH, self.C1_HANDS, self.COORDINATE, self.SWEEP)
+
+  def configure_sweep(self, text):
+    if self.mode != self.SWEEP or not self.selection_enabled() or not isinstance(text, str) or len(text) > 96:
+      return False
+    from opendbc.car.landrover.warning_byte_sweep import ByteSweepPlan
+    try:
+      selector, index, first, last, step = text.split()
+      parse = lambda value: int(value, 16 if value.lower().startswith('0x') else 10)
+      plan = ByteSweepPlan(int(selector), int(index), parse(first), parse(last), parse(step))
+    except (TypeError, ValueError):
+      return False
+    self.sweep_plan = plan  # Configuration only. No saved or automatic executable request.
+    return True
+
   def mode_description(self):
+    if self.mode == self.SWEEP:
+      plan = self.sweep_plan
+      chosen = '' if plan is None else (f'C{plan.selector} / P{plan.payload_index:02} / '
+                                       f'mask=0x{plan.mask:02X} / 0x{plan.first:02X}..0x{plan.last:02X} / +{plan.step} / '
+                                       f'{len(plan.cases)} / {len(plan.enumerate()[1])}. ')
+      return chosen + tr('One byte only. Each permitted value is held for 2 seconds, followed by 1 second of OEM pass-through. Protected values are excluded. Requires current FPGA build14, P and disengaged steering/cruise.')
+    if self.mode in (self.C1_BOTH, self.C1_HANDS):
+      from opendbc.car.landrover.warning_coordinate_trial import preset
+      name = 'WarnDriverHandleBoth' if self.mode == self.C1_BOTH else 'WarnningDriverHandle'
+      plan = preset(name).plan()
+      return f"0x{plan['address']:02X} / cycle % 8 = 1 / M{plan['startBit']}:{plan['length']} / OR raw=1. " + tr('New FPGA coordinate-test support is required. No request is sent.')
+    if self.mode == self.COORDINATE:
+      draft = self.coordinate_trial
+      chosen = f'0x31 / mod8={draft.selector} / {"I" if draft.byte_order == "intel" else "M"}{draft.start_bit}:{draft.size} / {self.coordinate_operation} raw={hex(draft.value)}. ' if draft else ''
+      return chosen + tr('One payload byte only: choose OR or SET for the selected bits. CRC, counters and framing are protected. No vehicle request is sent.')
     if self.mode == self.ADAS:
-      return tr('Build13 ADAS trial: prepare in D with ACC active and stopped, then release and press ADAS. Cancel or movement stops the request.')
-    return tr('C1 icon request only (up to 2 seconds). No chime is requested; observe the cluster.')
+      return tr('Keep stock ACC on and LKAS/MADS steering off. Stop in D with both pedals released, prepare, then release and press ADAS. Closing this menu cancels preparation.')
+    return tr('White HUD warning triangle candidate (up to 2 seconds). No chime. The instrument cluster icon is unconfirmed.')
 
   def description(self):
     if self.error or self.status_error:
       return tr('Test request failed. Try again.')
     if not self.fresh():
       return tr('Waiting for current vehicle/Panda status. If this continues, close and reopen Vehicle settings.')
+    if self.mode == self.SWEEP:
+      sweep = self.status.get('byteSweep', {})
+      if not sweep.get('supported'):
+        return tr('FPGA build14 byte-trial support must be received before automatic testing.')
+      value = sweep.get('value')
+      state = sweep.get('state', 'IDLE')
+      detail = '' if type(value) is not int else f"{sweep.get('index', -1) + 1}/{sweep.get('permitted', 0)} / 0x{value:02X} / {value:08b}. "
+      return detail + state + ' / ' + str(sweep.get('reason', 'NOT_READY')) + '. ' + tr('Each value: 2 seconds. Between values: 1 second OEM pass-through. Stop or close this menu to cancel. Vehicle response is unconfirmed.')
     reason = self.status.get('eligibilityReason', self.status.get('reason'))
     if not self.status.get('supported'):
-      return tr('FPGA build13 must be received. Build6 cannot run the new tests.')
+      return tr('FPGA build13 or build14 must be received. Build6 cannot run the new tests.')
+    if self.coordinate_pending():
+      return tr('New FPGA coordinate-test support is required. No request is sent.')
     if self.mode == self.ADAS:
       if self.status.get('adasArmed'):
-        return tr('ADAS trial prepared. Release and press ADAS; the request remains while stopped. Cancel to stop. Vehicle response is not confirmed.')
+        if self.status.get('active') and self.status.get('kind') == 0x40:
+          return tr('ADAS request is being sent. Vehicle response is unconfirmed. Cancel or close this menu to stop.')
+        return tr('Prepared: release and press ADAS. Keep this menu open. Vehicle response is unconfirmed.')
       reason = self.status.get('adasReason', reason)
       if reason in ('ADAS_INPUT_EXPIRED', 'ADAS_INPUT_INVALID'):
         return tr('ADAS vehicle inputs are missing or expired. Wait for current data.')
@@ -303,7 +398,7 @@ class WarningTestMenu(LegacyWarningTestMenu):
       if self.status.get('adasEligible'):
         return self.mode_description()
     if self.pending is not None or self.active():
-      return tr('Request sent; cluster output is not confirmed. Cancel or wait for the 2-second limit.')
+      return tr('HUD icon request sent; vehicle output is unconfirmed. Cancel or wait for the 2-second limit.')
     if reason in ('STALE_STATE', 'STATE_CHECKS_INVALID'):
       # A retained fault name is not evidence of current Panda communication.
       return tr('Vehicle/Panda status expired. Wait for current data before testing.')
@@ -330,6 +425,8 @@ class WarningTestMenu(LegacyWarningTestMenu):
     if reason == 'PEDAL_PRESSED':
       return tr('Icon testing requires P, no pedal input, and disengaged assistance.')
     if reason == 'DISENGAGE_REQUIRED':
+      if self.mode == self.ADAS:
+        return tr('Keep stock ACC on and turn off LKAS/MADS steering assistance. Low-speed steering inactivity does not mean steering permission is off.')
       return tr('Turn off steering assistance and cruise control before testing.')
     if reason == 'WARNING_SOURCE_INVALID':
       return tr('Warning input is missing or expired. Wait for current data.')
@@ -339,4 +436,4 @@ class WarningTestMenu(LegacyWarningTestMenu):
       return tr('A current warning takes priority. This trial will not run later automatically.')
     if not self.status.get('eligible'):
       return tr('Test status unavailable. Close and reopen Vehicle settings.')
-    return tr('Ready for a C1 icon request. Automatic warnings and chimes are separate.')
+    return tr('Ready for a HUD icon request. Automatic steering warnings and chimes are separate.')

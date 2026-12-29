@@ -23,6 +23,7 @@ def dos(monkeypatch):
   usb_list = MagicMock(return_value=[SERIAL])
   open_panda = MagicMock(return_value=board)
   open_panda.usb_list = usb_list
+  open_panda.NO_HW_TYPE_ENDPOINT = b"\xff\x00\xc1\x3e\xde\xad\xd0\x0d"
   open_panda.HW_TYPE_DOS = Panda.HW_TYPE_DOS
   open_panda.HEALTH_PACKET_VERSION = Panda.HEALTH_PACKET_VERSION
   open_panda.CAN_PACKET_VERSION = Panda.CAN_PACKET_VERSION
@@ -149,3 +150,24 @@ def test_internal_dos_session_retries_with_fresh_preparation_after_failure(monke
   assert prepare.call_count == 2
   assert popen.call_count == child.wait.call_count == (1 if prepare_failure else 2)
   assert popen.call_args.args[0] == ["./pandad", SERIAL]
+
+
+@pytest.mark.parametrize("bootstub,mcu,allowed", [(True, McuType.F4, True), (True, McuType.H7, False), (False, McuType.F4, False)])
+def test_old_untyped_bootstub_requires_internal_f4_recovery(dos, monkeypatch, bootstub, mcu, allowed):
+  board, open_panda = dos
+  board.bootstub = bootstub
+  board.get_type.return_value = open_panda.NO_HW_TYPE_ENDPOINT
+  board.get_mcu_type.return_value = mcu
+  recover = MagicMock()
+  monkeypatch.setattr(pandad.HARDWARE, "recover_internal_panda", recover)
+  if allowed:
+    assert pandad.prepare_tici_panda() is None
+    recover.assert_called_once_with()
+    board.get_signature.assert_not_called()
+    board.get_packets_versions.assert_not_called()
+  else:
+    with pytest.raises(PandaProtocolMismatch):
+      pandad.prepare_tici_panda()
+    recover.assert_not_called()
+  board.flash.assert_not_called()
+  board.__exit__.assert_called_once()

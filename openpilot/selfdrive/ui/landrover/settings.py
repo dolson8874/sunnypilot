@@ -4,7 +4,8 @@ import time
 
 from opendbc.car.landrover.values import CAR
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, device
+from openpilot.selfdrive.ui.landrover.fpga_screen import UpdateScreenHold
 from openpilot.selfdrive.ui.landrover.features import FEATURES
 from openpilot.selfdrive.ui.landrover.steering import selected_platform
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
@@ -36,14 +37,19 @@ class WarningTestItem(LanePreferenceItem):
     super().__init__(*args, **kwargs)
     self._menu = menu
     self._shown = False
+    self._screen_hold = UpdateScreenHold(device)
 
   def show_event(self):
     super().show_event()
+    if not self._shown:
+      gui_app.add_nav_stack_tick(self.refresh)
     self._shown = True
     self.refresh()
 
   def hide_event(self):
     self._shown = False
+    gui_app.remove_nav_stack_tick(self.refresh)
+    self._screen_hold.update(False)
     self._menu.hide()
     super().hide_event()
 
@@ -54,6 +60,9 @@ class WarningTestItem(LanePreferenceItem):
       self._menu.tick()
     else:
       self._menu.hide()
+    # Keep configuration/active trials visible through the existing owned
+    # timeout API. Explicit close/navigation still cancels and releases it.
+    self._screen_hold.update(self._shown and self.is_visible and not ui_state.is_offroad() and self._menu.visible)
 
 
 def rr2017_selected():
@@ -218,6 +227,12 @@ class LandRoverLayout(Widget):
       if (result == DialogResult.CONFIRM and dialog.selection in options and
           selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023):
         self._warning_test_menu.select(options[dialog.selection])
+        if self._warning_test_menu.mode == self._warning_test_menu.COORDINATE:
+          from openpilot.selfdrive.ui.landrover.warning_coordinate_editor import open_coordinate_editor
+          open_coordinate_editor(self._warning_test_menu)
+        elif self._warning_test_menu.mode == self._warning_test_menu.SWEEP:
+          from openpilot.selfdrive.ui.landrover.warning_coordinate_editor import open_sweep_editor
+          open_sweep_editor(self._warning_test_menu)
 
     dialog = MultiOptionDialog(tr('Warning test item'), list(options), self._warning_test_menu.selection_label(), callback=choose)
     gui_app.push_widget(dialog)

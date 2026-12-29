@@ -34,7 +34,7 @@ bool PandaSafety::configureSafetyMode(bool is_onroad, bool ignition_on) {
 }
 
 bool PandaSafety::updateMultiplexingMode() {
-  const bool normal_can1 = landrover::reserves_normal_can1(params_.get("CarPlatformBundle"));
+  const bool normal_can1 = landrover::reserves_normal_can1(params_.get("CarPlatformBundle"), params_.getBool("DefenderCan1Reserved"));
   bool requested = params_.getBool("ObdMultiplexingEnabled");
   if (normal_can1 && requested) {
     // Do not apply a stale OBD ON value even before card starts its first VIN query.

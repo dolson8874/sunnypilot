@@ -17,7 +17,7 @@ from opendbc.car.can_definitions import CanData, CanRecvCallable, CanSendCallabl
 from opendbc.car.carlog import carlog
 from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.fw_query_definitions import DEFAULT_DIAGNOSTIC_QUERY_POLICY, DiagnosticQueryPolicy
-from opendbc.car.car_helpers import get_car, get_fw_query_policy, interfaces
+from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from opendbc.car.landrover.values import CAR as LANDROVER, defender_acc_linked
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
@@ -108,6 +108,9 @@ class Car:
     is_release_sp = self.params.get_bool("IsReleaseSpBranch")
 
     if CI is None:
+      from openpilot.selfdrive.car.landrover.diagnostic_query import RESERVED, prepare_query_policy
+      self.params.put_bool(RESERVED, False, block=True)
+      identification_epoch = time.monotonic_ns()
       # wait for one pandaState and one CAN packet
       print("Waiting for CAN messages...")
       while True:
@@ -127,11 +130,13 @@ class Car:
       fixed_fingerprint = selection.get("platform") if isinstance(selection, dict) else None
       if not isinstance(fixed_fingerprint, str):
         fixed_fingerprint = None
-      query_policy = get_fw_query_policy(fixed_fingerprint)
+      query_policy = prepare_query_policy(self.params, fixed_fingerprint,
+                                          lambda: messaging.recv_one_or_none(self.can_sock), obd_callback(self.params),
+                                          epoch_ns=identification_epoch)
       init_params_list_sp = sunnypilot_interfaces.initialize_params(self.params)
 
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params, query_policy), alpha_long_allowed, is_release, cached_params,
-                        fixed_fingerprint, init_params_list_sp, is_release_sp)
+                        fixed_fingerprint, init_params_list_sp, is_release_sp, query_policy=query_policy)
       sunnypilot_interfaces.setup_interfaces(self.CI, self.params)
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP, self.CI.CP_SP)
       self.CP = self.CI.CP

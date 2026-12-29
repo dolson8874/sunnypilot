@@ -157,3 +157,75 @@ def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready):
     else:
       assert before == after
   assert count == 1
+
+
+def test_adas_blocked_lateral_permission_has_acc_on_specific_guidance(ready):
+  tick(ready,0);tick(ready,200)
+  ready[2]['pandaStates'][0].controlsAllowedLateral=True
+  tick(ready,210)
+  menu=WarningTestMenu(ready[3],clock=lambda:NOW+220_000_000)
+  menu.show();assert menu.select(menu.ADAS)
+  assert not menu.enabled()
+  description=menu.description()
+  assert 'ACC' in description and 'LKAS/MADS' in description
+  assert 'cruise control before testing' not in description
+  assert not ready[3][STATUS]['adasEligible']
+
+
+def test_hud_choices_and_description_do_not_claim_instrument_cluster_target(ready):
+  tick(ready,0);tick(ready,200)
+  menu=WarningTestMenu(ready[3],clock=lambda:NOW+220_000_000)
+  assert all('HUD' in label for mode,label in menu.choices() if mode in (menu.choices()[0][0],menu.choices()[1][0]))
+  assert 'HUD' in menu.mode_description() and 'unconfirmed' in menu.mode_description()
+
+
+@pytest.mark.parametrize('index', [2,3,4])
+def test_coordinate_trials_can_be_selected_but_never_mapped_to_existing_wire(ready,index):
+  tick(ready,0);tick(ready,200)
+  menu=WarningTestMenu(ready[3],clock=lambda:NOW+220_000_000)
+  menu.show();mode=menu.choices()[index][0];assert menu.select(mode)
+  assert menu.coordinate_pending() and menu._kind() is None
+  assert not menu.enabled() and not menu.mode_available()
+  before=dict(ready[3]);menu.click();menu.send('start');menu.send('cancel')
+  from openpilot.selfdrive.car.landrover.vehicle_warning import REQUEST
+  assert ready[3].get(REQUEST)==before.get(REQUEST)
+  assert 'No request is sent' in menu.description()
+
+
+@pytest.mark.parametrize('text,accepted', [('1 69 1 M 1',True),('1 70 1 M 1',True),('2 96 8 I 0x5b SET',True),('2 100 8 I 0x5a',False),('1 69 8 I 0x5a',False),('2 92 4 I 0xf OR',True),('1 69 1 M 1 OR',True),('1 69 1 M 0 SET',False),('1 64 1 I 0 SET',True),
+ ('2 80 1 I 1',False),('2 91 1 M 1',False),('3 69 1 M 1',False),('1 69 1 M 2',False),
+ ('1 69 1 X 1',False),('1 69 1 M 1 extra',False),('1 69 1 M -1',False),('x'*97,False)])
+def test_coordinate_editor_draft_is_validated_memory_only_and_never_executable(ready,text,accepted):
+  tick(ready,0);tick(ready,200)
+  menu=WarningTestMenu(ready[3],clock=lambda:NOW+220_000_000)
+  menu.show();assert menu.select(menu.COORDINATE)
+  assert menu.configure_coordinates('1 69 1 M 1')
+  old=menu.coordinate_trial;before=dict(ready[3])
+  assert menu.configure_coordinates(text)==accepted
+  if not accepted:assert menu.coordinate_trial is old
+  assert dict(ready[3])==before and not menu.enabled() and menu._kind() is None
+
+
+@pytest.mark.parametrize('action', ['accept','cancel','invalid','mode_changed'])
+def test_existing_keyboard_edits_only_a_local_coordinate_draft(ready,monkeypatch,action):
+  monkeypatch.setenv('SCALE','1')  # Headless import must not probe a real monitor.
+  from types import SimpleNamespace
+  from openpilot.selfdrive.ui.landrover import warning_coordinate_editor as editor
+  from openpilot.system.ui.widgets import DialogResult
+  class Keyboard:
+    def __init__(self,**kw):self.text='';assert kw['max_text_size']==96
+    def set_title(self,*a):pass
+    def set_text(self,value):self.text=value
+    def set_callback(self,callback):self.callback=callback
+  shown=[]
+  monkeypatch.setattr(editor,'Keyboard',Keyboard)
+  monkeypatch.setattr(editor.gui_app,'push_widget',shown.append)
+  monkeypatch.setattr(editor,'ConfirmDialog',lambda *args:SimpleNamespace(error=args))
+  menu=WarningTestMenu(ready[3],clock=lambda:NOW);menu.select(menu.COORDINATE)
+  before=dict(ready[3]);editor.open_coordinate_editor(menu);keyboard=shown[0]
+  keyboard.text='2 96 8 I 0x5b SET' if action!='invalid'else '2 80 1 I 1'
+  if action=='mode_changed':menu.select(menu.C1_BOTH)
+  keyboard.callback(DialogResult.CANCEL if action=='cancel'else DialogResult.CONFIRM)
+  assert (menu.coordinate_trial is not None)==(action=='accept')
+  assert len(shown)==(2 if action=='invalid'else 1)
+  assert ready[3]==before and not menu.enabled()

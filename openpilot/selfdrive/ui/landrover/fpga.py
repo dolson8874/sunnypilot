@@ -173,7 +173,8 @@ class FpgaUpdateCard(Widget):
     if not self._shown or not self.available() or not self.offroad_ready():
       return
     options = {tr('Build 6 (default / restore)'): 'build6',
-               tr('Build 13 (warning and ADAS hold trial)'): 'build13-warning-adas-hold'}
+               tr('Build 13 (warning and ADAS hold trial)'): 'build13-warning-adas-hold',
+               tr('Build 14 (single-byte trial)'): 'build14-fr31-byte-trial'}
     def choose(result):
       if result != DialogResult.CONFIRM or dialog.selection not in options:
         return
@@ -197,6 +198,8 @@ class FpgaUpdateCard(Widget):
     gui_app.push_widget(dialog)
 
   def release_notice(self):
+    if self._release is not None and self._release.id == 'build14-fr31-byte-trial':
+      return tr('Build14 trial: single-byte tests, warnings, ADAS hold and raw logging. Vehicle output requires observation.')
     if self._release is not None and self._release.id == 'build13-warning-adas-hold':
       return tr('Build13 trial: C1 icons, automatic warnings and ADAS hold. Vehicle output requires observation.')
     return ''
