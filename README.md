@@ -1102,16 +1102,21 @@ inner checksum precedes its protected data; the PC tests include equal-prefix
 inputs that require different early output checksums. No buffering, CDC,
 command layout or additional live firmware mode is implemented by this tool.
 
-### C3 build13 warning runtime and device trials
+### C3 build15 warning runtime and device trials
 
-Build6 is the default/restoration image. The only additional firmware choice is
-**Build13 (warning and ADAS hold trial)** in Vehicle -> Land Rover -> FPGA.
-Build10/11 choices and payloads are retired; old saved selections resolve to
-build6 without starting an update. The build13 BIN is1,490,908 bytes/SHA-256
-`f34ca0ca753477c064fb201e40e6cf7f9c7e9d2e97e17a40095b82470646c77f`.
-SPIx4/address0/erase end0x170000 and raw sources4/5/6 remain.
+Build6 remains the default/restoration image. The additional explicit choice is
+**Build15 (warning trial)** in Vehicle -> Land Rover -> FPGA.
+Build13/14 packages and choices are retired. Saved retired selections resolve
+read-only to build6; retired queued jobs are rejected. No selection starts an update.
+Build15 BIN:1,539,752 bytes, SHA-256
+`e76090ba3b27973436067b4eb32382c7d856a3b92608f1d5bda0e4d0e41e153a`,
+source `dc027bd8b1aa234c64ee3efc258f5523e95d48b0` (FPGA owner's local-only source).
+SPIx4/address0 requires exclusive erase end **0x180000**, unlike build6's0x170000.
+The bundled resident-bridge license and provenance accompany the image.
+Existing build13/14 wire reception remains compatible; removing packages does
+not erase Git history or reprogram an installed board.
 
-Exact live2.0.0/build13 supports the two C1 icon probes. Stop in P, disengage
+Exact live2.0.0/build15 supports the two C1 icon probes. Stop in P, disengage
 steering and cruise and release pedals. Select one item and Start test;
 Cancel/menu close, stale input, warning priority or2s withdraws it.
 C1 requests no additional chime; cluster response requires observation.
@@ -1136,14 +1141,12 @@ Host/Panda/FPGA must match and all device services must restart after updating.
 Real cluster/audio/ECU effects and cold-boot stale-queue exclusion remain
 unverified. Device programming is a separate explicit action.
 
-### Build10 independent-counter logging trial image
+### Historical independent-counter logging trials
 
-Vehicle -> Land Rover -> FPGA firmware -> Select firmware preserves
-two choices: Build 6 (default / restore) and Build 10 (counter trial, FlexRay logging).
-Build10 is an explicit trial choice. It uses firmware2.0.0/build10, source
-`ea053a8b2e47228e9f7d32352c81fc75b8c11ea6`, BIN1,457,180 bytes,
-SHA-256 `0958fda6038ac23cca5e53f61a645557983dc26ba754bbcbe8dd19576775e6af`.
-Changing the file choice does not program the board or start a test.
+Build10 is historical and is no longer a bundled or selectable image.
+Its source `ea053a8b2e47228e9f7d32352c81fc75b8c11ea6` and previous results
+remain analysis evidence. The following describes the counter prediction limitation,
+not an additional firmware choice.
 
 C2 learns its own cycle+8/counter+2 relationship from two qualified originals
 and checks every later qualified completion. It predicts the next counter,
@@ -1159,7 +1162,7 @@ physical timing and cluster/chime effects remain unverified. Regenerating
 internal CRC8 can hide errors in the replaced region or later cache storage
 faults; outer CRC24 syndrome preservation is a separate property.
 
-The preserved build10 image contains the historical twelve tests. The host no longer
+The historical build10 image contained the historical twelve tests. The host no longer
 starts them. Historical PC fixtures retain explicit mode/identity, request age,
 cancellation and the3s absolute limit for regression.
 Retired build7/build9 cannot start a test. Their identities are still observed:
@@ -1180,25 +1183,27 @@ projection and readout. Raw radar observations and model leadOne stay unchanged.
 This user-selected analysis offset is not a universal vehicle calibration.
 
 
-### C3 build14 single-byte trials
+### C3 build15 single-byte trials
 
 Vehicle -> Land Rover -> Vehicle warning test adds **Automatic one-byte value trial**.
 Select `mod byte first last step`, for example `1 0 0x00 0xFF 1` (payload byte0..25).
 Each permitted MASKED_SET request lasts2seconds followed by1second OEM pass-through;
 CRC/counter targets and forbidden warning clears are excluded, with the mask shown.
-The run requires fresh exact build14 identity, P, four stopped wheels, both pedals
+The run requires fresh exact build14 or build15 identity, P, four stopped wheels, both pedals
 released and disengaged steering/cruise. Cancel, screen close, an alert or input loss
 stops the whole sweep; recovery never resumes it automatically. The settings page
 keeps its owned interaction timer refreshed, while explicit navigation still works.
 Requests, tokens, phase timestamps and provenance are recorded through existing
 sendcan/cloudlog paths; they do not acknowledge the ECU's visible or audible result.
-Select **Build 14 (single-byte trial)** in Vehicle -> Land Rover -> FPGA to
-install this separate trial image manually while offroad. Its BIN is1,505,132bytes,
-SHA-256 `3a6c6eaf5d70d311bc7d3f632035c1de4ed756edda56e1225acca6f567338497`.
-Build6 remains the default/restoration image and build13 remains available unchanged.
-The image and manifest are pinned and PC-validated; actual board programming,
-vehicle effects, cold-boot residual requests and new DOS checks still require
-device verification. Selecting a firmware never starts programming automatically.
+Select **Build 15 (warning trial)** to prepare this image manually while offroad.
+Build6 remains the default/restoration choice. Existing build14 reception is retained.
+Build15 additionally provides A/B warning patterns and a resident JTAG-SPI bridge.
+Image verification and package selection are implemented; resident-first-probe
+selection based on a fresh running identity still requires host integration.
+A target filename alone must never select resident mode or trigger an automatic
+helper fallback. PC checks do not prove board programming, ECU acceptance,
+physical sound output or a verified running build15.
+
 
 
 ### C3 relay readback diagnostics

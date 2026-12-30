@@ -60,3 +60,48 @@ def test_prompt_bits_remain_independent_and_do_not_become_a_launch_permission(mo
   assert module.display_lines(status(s), EPOCH, EPOCH)[1] == 'Partial stop history'
   s['gasBinary'] = 1
   assert module.display_lines(status(s), EPOCH, EPOCH)[1] == 'Pedal observed'
+
+
+def test_display_option_changes_only_drawing_and_larger_text_keeps_warning_expiry(monkeypatch):
+  from opendbc.car.landrover.values import CAR
+  from openpilot.selfdrive.car.landrover.tests.test_warning_test import Store
+  values = Store({module.DISPLAY_PARAM: False})
+  now = [1.]
+  c = StockAccObservation(epoch=EPOCH)
+  data = feed(c, 0)
+  snapshot = status(data)
+  class SM(dict):
+    valid = {'carParams': True, 'flexrayStatus': True}
+    recv_frame = {'carParams': 10, 'flexrayStatus': 10}
+    logMonoTime = {'flexrayStatus': EPOCH}
+  sm = SM(carParams=SimpleNamespace(carFingerprint=CAR.LANDROVER_DEFENDER_2023),
+          flexrayStatus=SimpleNamespace(stockAccObservation=snapshot))
+  monkeypatch.setattr(module, 'ui_state', SimpleNamespace(started=True, developer_ui=1, started_frame=0, sm=sm))
+  monkeypatch.setattr(module.gui_app, 'sunnypilot_ui', lambda: True)
+  monkeypatch.setattr(module.time, 'monotonic', lambda: now[0])
+  monkeypatch.setattr(module.time, 'monotonic_ns', lambda: EPOCH)
+  boxes, labels = [], []
+  monkeypatch.setattr(module.rl, 'draw_rectangle_rounded', lambda rect, *args: boxes.append(rect))
+  monkeypatch.setattr(module, 'gui_label', lambda rect, text, size, *a, **k: labels.append((rect, text, size)))
+  r = module.StockAccRenderer(values)
+  rect = module.rl.Rectangle(0, 0, 1000, 540)
+  r.render(rect)
+  assert not labels and not boxes
+  values[module.DISPLAY_PARAM] = True
+  now[0] += .6
+  r.render(rect)
+  assert len(labels) == 2 and [item[2] for item in labels] == [26, 21]
+  assert boxes[0].height == 66 and boxes[0].width <= rect.width
+  assert labels[0][0].y + labels[0][0].height <= labels[1][0].y
+  assert labels[1][0].y + labels[1][0].height <= boxes[0].y + boxes[0].height
+  labels.clear()
+  r.render(rect, allowed=False)
+  assert not labels
+  sm['carParams'].carFingerprint = CAR.RANGEROVER_VOGUE_2017
+  r.render(rect)
+  assert not labels
+  sm['carParams'].carFingerprint = CAR.LANDROVER_DEFENDER_2023
+  monkeypatch.setattr(module.time, 'monotonic_ns', lambda: EPOCH + 300_000_000)
+  r.render(rect)
+  assert not labels
+  assert c.snapshot(EPOCH) == data  # Renderer did not advance observation/control state.

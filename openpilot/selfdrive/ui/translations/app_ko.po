@@ -2912,3 +2912,21 @@ msgstr "빌드14 시험: 한 바이트 시험, 경고, ADAS 유지, 원시 기�
 
 msgid "FPGA build13 or build14 must be received. Build6 cannot run the new tests."
 msgstr "FPGA 빌드13/빌드14 수신이 필요합니다. 빌드6은 새 시험을 지원하지 않습니다."
+
+msgid "Vehicle driving warning icons and sounds"
+msgstr "차량 보조주행 경고 표시·경고음"
+
+msgid "Use supported vehicle warnings for steering and driver attention alerts. Comma sounds remain available when vehicle warning support is unavailable."
+msgstr "조향·운전자 주의 경고를 지원되는 차량 표시와 소리로 알립니다. 차량 경고를 사용할 수 없으면 콤마 소리를 유지합니다."
+
+msgid "Stock ACC stop/restart display"
+msgstr "순정 ACC 정차·재출발 표시"
+
+msgid "Show read-only stop and restart observations when developer display is enabled. This changes the display only; logging and vehicle control are unchanged."
+msgstr "개발자 표시가 켜지면 정차·재출발 상태와 입력 이력을 표시합니다. 화면 표시만 변경하며 기록과 차량 제어는 유지합니다."
+
+msgid "Build 15 (warning trial)"
+msgstr "빌드 15 (경고 시험)"
+
+msgid "Build15 trial: warnings, ADAS hold and single-byte tests. Vehicle output requires observation."
+msgstr "빌드15 시험: 경고, ADAS 유지 및 단일 바이트 시험. 차량 출력 확인이 필요합니다."

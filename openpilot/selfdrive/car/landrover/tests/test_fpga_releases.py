@@ -15,7 +15,7 @@ from openpilot.selfdrive.car.landrover.tests.test_fpga_notifications import setu
 from openpilot.selfdrive.car.landrover.tests.test_fpga_update import job_setup as _job_setup
 from openpilot.system.flexray_logd.diagnostics import FirmwareIdentity
 
-CHOICES = ('build6', 'build13-warning-adas-hold', 'build14-fr31-byte-trial')
+CHOICES = ('build6', 'build15-resident-warning')
 job_setup = _job_setup
 
 
@@ -26,7 +26,7 @@ def test_each_approved_image_has_independent_metadata_hash_and_release_specific_
   assert hashlib.sha256(assets[1]).hexdigest() == release.image_sha256
   assert len(assets[1]) == release.image_bytes == manifest['image_bytes']
   assert all(manifest[k] == v for k, v in release.expected_manifest.items())
-  assert manifest['write_region'] == [0, profile.region_end] == [0, 0x170000]
+  assert manifest['write_region'] == [0, profile.region_end] == [0, release.write_region_end]
   assert profile.flash_program_width == 1 and manifest['boot_interface'] == 'SPIx4'
   assert (len(assets[1]) + 65535) // 65536 * 65536 == profile.region_end
 
@@ -42,8 +42,8 @@ def test_trial_selection_is_explicit_and_missing_defaults_to_build6():
   values = {}
   params = SimpleNamespace(get=values.get)
   assert selected_release(params).build_id == 6
-  values[RELEASE_PARAM] = 'build13-warning-adas-hold'
-  assert selected_release(params).build_id == 13
+  values[RELEASE_PARAM] = 'build15-resident-warning'
+  assert selected_release(params).build_id == 15
   values[RELEASE_PARAM] = 'corrupt'
   with pytest.raises(ValueError, match='selection'):
     selected_release(params)
@@ -171,19 +171,19 @@ def test_monitor_switches_target_discards_old_history_and_does_not_request_rollb
   monitor.update(False)
   original = monitor.receiver
   assert monitor.view.target.build_id == 6
-  values[RELEASE_PARAM] = 'build13-warning-adas-hold'
+  values[RELEASE_PARAM] = 'build15-resident-warning'
   clock[0] += 1.0
   monitor.update(False)
   assert original.stopped and monitor.receiver is not original
-  assert monitor.view.target.build_id == 13 and monitor.receiver.release_id == 'build13-warning-adas-hold'
+  assert monitor.view.target.build_id == 15 and monitor.receiver.release_id == 'build15-resident-warning'
   clock[0] += 1.0
   monitor.update(True)
-  identity = FirmwareIdentity(*get_release('build13-warning-adas-hold').identity)
+  identity = FirmwareIdentity(*get_release('build15-resident-warning').identity)
   monitor.receiver.events.extend(((identity, clock[0]), (identity, clock[0] + 0.5)))
   clock[0] += 0.5
   monitor.update(True, force=True)
   assert monitor.view.state == 'matching' and not monitor.view.onroad_due
-  assert monitor.receiver.saved_values[-1]['release'] == get_release('build13-warning-adas-hold').image_sha256
+  assert monitor.receiver.saved_values[-1]['release'] == get_release('build15-resident-warning').image_sha256
   trial_receiver = monitor.receiver
   values[RELEASE_PARAM] = 'build6'
   clock[0] += 1.0
@@ -196,7 +196,7 @@ def test_upgrade_to_trial_is_explicit_and_restore_is_not_an_automatic_recommenda
   from openpilot.selfdrive.car.landrover.fpga.update_policy import classify
 
   normal = FirmwareIdentity(*get_release('build6').identity)
-  trial = FirmwareIdentity(*get_release('build13-warning-adas-hold').identity)
+  trial = FirmwareIdentity(*get_release('build15-resident-warning').identity)
   assert classify(normal, trial) == 'recommended'
   assert classify(trial, normal) == 'different'
   assert classify(FirmwareIdentity(2, 0, 0, 999), trial) == 'different'
@@ -227,7 +227,8 @@ def test_real_identity_receiver_verifies_selected_manifest_without_usb_or_can_su
 
 
 @pytest.mark.parametrize('saved', [None, 'build3', 'build4', 'build5', 'build5-restore',
-                                    'build6', 'build7-warning-test-nolog', 'build9-warning-cache-logging'])
+                                    'build6', 'build7-warning-test-nolog', 'build9-warning-cache-logging',
+                                    'build13-warning-adas-hold', 'build14-fr31-byte-trial'])
 def test_retired_saved_selections_default_to_build6_read_only_and_old_jobs_are_rejected(saved):
   values = {} if saved is None else {RELEASE_PARAM: saved}
   before = dict(values)
@@ -236,3 +237,27 @@ def test_retired_saved_selections_default_to_build6_read_only_and_old_jobs_are_r
   if saved not in (None, 'build6'):
     with pytest.raises(ValueError, match='selection'):
       worker.Job(SimpleNamespace(), release_id=saved)
+
+
+@pytest.mark.parametrize('key', ['build13-warning-adas-hold', 'build14-fr31-byte-trial'])
+def test_retired_payloads_are_not_shipped_or_accepted_as_queued_jobs(key):
+  from opendbc.car.landrover.firmware_bundle import BUNDLE_DIR
+
+  assert not (BUNDLE_DIR / key).exists()
+  with pytest.raises(ValueError, match='selection'):
+    worker.Job(SimpleNamespace(), release_id=key)
+
+
+@pytest.mark.parametrize('field,value', [
+  ('write_region', [0, 0x170000]), ('resident_jtag_enabled', False),
+  ('jtag_hz', 7_500_000), ('b_audio_enabled', False), ('settings', {}),
+])
+def test_build15_pinned_contract_rejects_old_bounds_and_modified_capabilities(tmp_path, field, value):
+  release = get_release('build15-resident-warning')
+  for name in ('manifest.json', 'defender.bin'):
+    (tmp_path / name).write_bytes((release.directory / name).read_bytes())
+  manifest = json.loads((tmp_path / 'manifest.json').read_text())
+  manifest[field] = value
+  (tmp_path / 'manifest.json').write_text(json.dumps(manifest))
+  with pytest.raises(ValueError):
+    worker.load_release(tmp_path, release_id=release.id)

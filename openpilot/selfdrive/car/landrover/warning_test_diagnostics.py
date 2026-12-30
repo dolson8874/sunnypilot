@@ -61,10 +61,14 @@ class WarningStateDiagnostics:
     # Fixed state labels, fault enums and command provenance only. No Params,
     # exception messages, raw CAN or device identifiers enter this record.
     state = (status['reason'], status['eligibilityReason'], tuple(status['pandaFaults']),
-             status['warningReason'], status['kind'], status['token'], status['eligible'], status.get('adasState'))
+             status['warningReason'], status['kind'], status['token'], status['eligible'], status.get('adasState'),
+             status.get('automaticEnabled'), status.get('requestedWarningProfile'), status.get('requestedProfileSupported'),
+             status.get('profileReason'))
     if state != self.last:
       record = dict(reason=state[0], eligibilityReason=state[1], pandaFaults=list(state[2]),
-                    warningReason=state[3], kind=state[4], token=state[5], eligible=state[6], adasState=state[7], observedNs=now)
+                    warningReason=state[3], kind=state[4], token=state[5], eligible=state[6], adasState=state[7], observedNs=now,
+                    automaticEnabled=state[8], requestedWarningProfile=state[9], requestedProfileSupported=state[10],
+                    profileReason=state[11])
       if self.pending is not None:
         self.coalesced += 1
       else:

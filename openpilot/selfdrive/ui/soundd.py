@@ -15,6 +15,7 @@ from openpilot.system import micd
 from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.selfdrive.ui.quiet_mode import QuietMode
+from openpilot.selfdrive.ui.landrover.warning_audio import VehicleWarningAudio
 
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
@@ -78,6 +79,7 @@ def check_selfdrive_timeout_alert(sm):
 class Soundd(QuietMode):
   def __init__(self):
     super().__init__()
+    self.vehicle_warning_audio = VehicleWarningAudio(self.params)
 
     self.load_sounds()
 
@@ -112,6 +114,11 @@ class Soundd(QuietMode):
 
     ret = np.zeros(frames, dtype=np.float32)
 
+    if self.vehicle_warning_audio.muted(time.monotonic_ns()):
+      # Advance the one-shot timeline while replaced; do not play it late when
+      # the short vehicle request expires. The callback does no Params I/O.
+      self.current_sound_frame += frames
+      return ret
     if self.should_play_sound(self.current_alert):
       num_loops = sound_list[self.current_alert][1]
       sound_data = self.loaded_sounds[self.current_alert]
@@ -159,6 +166,8 @@ class Soundd(QuietMode):
       self.current_sound_frame = 0
 
   def get_audible_alert(self, sm):
+    self.vehicle_warning_audio.update(sm['selfdriveState'].alertType, sm.logMonoTime['selfdriveState'], time.monotonic_ns(),
+                                     valid=sm.all_checks(['selfdriveState']))
     if sm.updated['selfdriveState']:
       new_alert = sm['selfdriveState'].alertSound.raw
       self.update_alert(new_alert)

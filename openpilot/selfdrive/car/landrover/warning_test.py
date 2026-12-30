@@ -210,6 +210,9 @@ class WarningTestBridge(LegacyWarningTestBridge):
     from openpilot.selfdrive.car.landrover.vehicle_warning import VehicleWarningBridge
     self.vehicle_warning = VehicleWarningBridge(params, started_ns=self.started)
 
+  def report_output(self, command, frames, now):
+    self.vehicle_warning.report_output(command, frames, now)
+
   def observe(self, packets, now):
     super().observe(packets, now)
     self.vehicle_warning.observe(packets, now)

@@ -1,7 +1,7 @@
 """Local explicit byte sweep; no independent publisher, transport or auto-arm."""
 from opendbc.car.landrover.warning_byte_sweep import ByteSweepPlan, ByteSweepRun
 from opendbc.car.landrover.warning_byte_can import ByteRequest
-from opendbc.car.landrover.warning_runtime_can import BUILD14
+from opendbc.car.landrover.warning_runtime_can import BUILD14, BUILD15
 from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningTestDiagnostics
 
 REQUEST = 'DefenderByteSweepRequest'
@@ -51,7 +51,7 @@ class VehicleByteSweep:
     return 'READY'
 
   def update(self, parent, cp, cs, sm, now, *, identity, identity_stamp, ready, menu_visible, hud_command, warning_reason):
-    supported = type(identity) is tuple and identity == BUILD14 and 0 <= now - identity_stamp < 3_000_000_000
+    supported = type(identity) is tuple and identity in (BUILD14, BUILD15) and 0 <= now - identity_stamp < 3_000_000_000
     command = None
     eligible = False
     try:

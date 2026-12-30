@@ -2,7 +2,7 @@
 
 Caller-supplied age budgets are PC inputs until the operational contract is
 agreed. The 1Hz event stream and fast selected-alert stream keep separate ages.
-This module is not registered in card, and does not grant firmware support.
+The runtime bridge reuses this preparation; it does not grant firmware support.
 """
 from dataclasses import dataclass
 

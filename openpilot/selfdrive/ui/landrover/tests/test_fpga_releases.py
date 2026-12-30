@@ -9,10 +9,8 @@ from openpilot.system.ui.widgets import DialogResult
 
 panel, current_job = _panel, _current_job
 NORMAL = 'Build 6 (default / restore)'
-TRIAL = 'Build 13 (warning and ADAS hold trial)'
-TRIAL_ID = 'build13-warning-adas-hold'
-BYTE = 'Build 14 (single-byte trial)'
-BYTE_ID = 'build14-fr31-byte-trial'
+TRIAL = 'Build 15 (warning trial)'
+TRIAL_ID = 'build15-resident-warning'
 
 
 def choose(panel, monkeypatch, label):
@@ -21,7 +19,7 @@ def choose(panel, monkeypatch, label):
   monkeypatch.setattr(fpga.gui_app, 'push_widget', dialogs.append)
   view.choose_firmware()
   dialog = dialogs[-1]
-  assert dialog.options == [NORMAL, TRIAL, BYTE]
+  assert dialog.options == [NORMAL, TRIAL]
   dialog.selection = label
   dialog._callback(DialogResult.CONFIRM)
   return dialogs
@@ -35,7 +33,7 @@ def test_default_restore_and_explicit_trial_persist_without_launching(panel, mon
   assert params.get(RELEASE_PARAM) == TRIAL_ID
   view.hide_event()
   view.show_event()
-  assert view._release.id == TRIAL_ID and view.firmware_values()[1] == '2.0.0 / build 13'
+  assert view._release.id == TRIAL_ID and view.firmware_values()[1] == '2.0.0 / build 15'
   assert 'ADAS hold' in view.release_notice()
   assert 'observation' in view.release_notice()
   choose(panel, monkeypatch, NORMAL)
@@ -44,7 +42,8 @@ def test_default_restore_and_explicit_trial_persist_without_launching(panel, mon
   popen.assert_not_called()
 
 
-@pytest.mark.parametrize('retired', ['build5-restore', 'build7-warning-test-nolog', 'build9-warning-cache-logging'])
+@pytest.mark.parametrize('retired', ['build5-restore', 'build7-warning-test-nolog', 'build9-warning-cache-logging',
+                                     'build13-warning-adas-hold', 'build14-fr31-byte-trial'])
 def test_retired_choice_is_displayed_as_build6_without_automatic_write_or_launch(panel, retired):
   view, _, popen, params = panel
   params.put(RELEASE_PARAM, retired, block=True)
@@ -94,7 +93,7 @@ def test_changed_choice_after_confirmation_requires_a_new_confirmation(current_j
   assert popen.call_count == before
 
 
-def test_start_freezes_build13_in_worker_arguments(panel, monkeypatch):
+def test_start_freezes_build15_in_worker_arguments(panel, monkeypatch):
   view, _, popen, params = panel
   from openpilot.selfdrive.car.landrover.fpga.programmer import Device
 
@@ -116,7 +115,7 @@ def test_switching_file_clears_current_job_evidence_but_preserves_history(curren
   view.params.put(RELEASE_PARAM, TRIAL_ID, block=True)
   view.refresh_release()
   assert view._job_context is None and not view.current_receipt()
-  assert view.status == saved and view.firmware_values()[1] == '2.0.0 / build 13'
+  assert view.status == saved and view.firmware_values()[1] == '2.0.0 / build 15'
 
 
 def test_malformed_selection_disables_programming_until_a_known_file_is_selected(panel):
@@ -127,24 +126,10 @@ def test_malformed_selection_disables_programming_until_a_known_file_is_selected
   popen.assert_not_called()
 
 
-def test_build13_selection_is_separate_and_does_not_start_update(panel, monkeypatch):
+@pytest.mark.parametrize('removed', ['Build 13 (warning and ADAS hold trial)', 'Build 14 (single-byte trial)'])
+def test_removed_dialog_choices_cannot_change_selection_or_launch(panel, monkeypatch, removed):
   view, _, popen, params = panel
-  choose(panel, monkeypatch, 'Build 13 (warning and ADAS hold trial)')
-  assert view._release.id == 'build13-warning-adas-hold'
-  assert params.get(RELEASE_PARAM) == view._release.id
-  assert 'ADAS hold' in view.release_notice()
-  popen.assert_not_called()
-
-
-def test_build14_selection_is_explicit_and_preserves_default_restore(panel, monkeypatch):
-  view, _, popen, params = panel
-  choose(panel, monkeypatch, BYTE)
-  assert params.get(RELEASE_PARAM) == BYTE_ID
-  assert view._release.id == BYTE_ID and view.firmware_values()[1] == '2.0.0 / build 14'
-  assert 'single-byte' in view.release_notice()
-  view.hide_event()
-  view.show_event()
-  assert view._release.id == BYTE_ID
-  choose(panel, monkeypatch, NORMAL)
-  assert view._release.id == 'build6'
+  before = params.get(RELEASE_PARAM)
+  choose(panel, monkeypatch, removed)
+  assert params.get(RELEASE_PARAM) == before and view._release.id == 'build6'
   popen.assert_not_called()

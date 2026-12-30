@@ -8,6 +8,8 @@ from openpilot.selfdrive.ui.ui_state import ui_state, device
 from openpilot.selfdrive.ui.landrover.fpga_screen import UpdateScreenHold
 from openpilot.selfdrive.ui.landrover.features import FEATURES
 from openpilot.selfdrive.ui.landrover.steering import selected_platform
+from openpilot.selfdrive.car.landrover.warning_audio import ENABLED, automatic_enabled
+from openpilot.selfdrive.ui.landrover.stock_acc import DISPLAY_PARAM, display_enabled
 from openpilot.selfdrive.ui.sunnypilot.model_info import (current_lane_preference, lane_preference_available, lane_preference_edit_allowed,
                                                         lane_preference_label, save_lane_preference)
 from openpilot.sunnypilot.modeld_v2.constants import PREFERENCE_LEVELS, PREFERENCE_PARAM
@@ -102,6 +104,17 @@ class LandRoverLayout(Widget):
                                             description=self._lane_preference_description)
     self.items.append(self.lane_preference)
 
+    warning_toggle = toggle_item(
+      lambda: tr("Vehicle driving warning icons and sounds"),
+      description=lambda: tr("Use supported vehicle warnings for steering and driver attention alerts. " +
+                             "Comma sounds remain available when vehicle warning support is unavailable."),
+      initial_state=automatic_enabled(self._params),
+      callback=lambda enabled: self._params.put_bool(ENABLED, enabled, block=True),
+    )
+    warning_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+    self.items.append(warning_toggle)
+    self._bindings.append((ENABLED, warning_toggle))
+
     if FEATURES.radar:
       self._lead_markers_toggle = toggle_item(
         lambda: tr("Lead markers"),
@@ -143,6 +156,16 @@ class LandRoverLayout(Widget):
       self._gear_candidate_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
       self.items.append(self._gear_candidate_toggle)
     if FEATURES.flexray:
+      stock_acc_toggle = toggle_item(
+        lambda: tr("Stock ACC stop/restart display"),
+        description=lambda: tr("Show read-only stop and restart observations when developer display is enabled. " +
+                               "This changes the display only; logging and vehicle control are unchanged."),
+        initial_state=display_enabled(self._params),
+        callback=lambda enabled: self._params.put_bool(DISPLAY_PARAM, enabled, block=True),
+      )
+      stock_acc_toggle.set_visible(lambda: selected_platform(ui_state) == CAR.LANDROVER_DEFENDER_2023)
+      self._bindings.append((DISPLAY_PARAM, stock_acc_toggle))
+      self.items.append(stock_acc_toggle)
       self._record_flexray_toggle = toggle_item(
         lambda: tr("FlexRay recording"),
         description=lambda: tr("Record FlexRay data with the driving logs when the vehicle is on, including dashcam mode. " +
@@ -274,7 +297,8 @@ class LandRoverLayout(Widget):
       self._oem_warning_test.refresh()
     self.lane_preference_control.current_value = current_lane_preference()
     for key, item in self._bindings:
-      value = self._params.get_bool(key)
+      value = (automatic_enabled(self._params) if key == ENABLED else display_enabled(self._params)
+               if key == DISPLAY_PARAM else self._params.get_bool(key))
       item.action_item.set_state(bool(value))
     if FEATURES.recording:
       self._screen_recording_mode.action_item.set_selected_button(self._recording_modes.index(ui_state.ui_recording_mode))

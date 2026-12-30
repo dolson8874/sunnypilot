@@ -332,6 +332,9 @@ class Car:
         self.CI.CC.set_warning_test(warning_command, now_nanos)
       self.last_actuators_output, can_sends = self.CI.apply(CC, CC_SP, now_nanos)
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
+      report_warning_output = getattr(self._defender_warning_test, 'report_output', None)
+      if callable(report_warning_output):
+        report_warning_output(warning_command, can_sends, time.monotonic_ns())
 
       self.CC_prev = CC
 
