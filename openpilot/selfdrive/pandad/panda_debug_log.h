@@ -7,6 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "selfdrive/pandad/can_irq_debug_parser.h"
+
 // Only pandad's existing debug reader feeds this host cache. No USB or files.
 // Debug text is not an MCU snapshot or an acknowledgement of log delivery.
 class PandaDebugLog {
@@ -31,8 +33,21 @@ public:
 
   template <typename Irq>
   void append(std::string_view data, uint64_t now, Irq irq) {
+    append(data, now, irq, [](const can_irq_snapshot_t &, uint64_t) { return CanIrqDiagnostics::DebugRecordResult::ADDED; });
+  }
+
+  template <typename Irq, typename Capture>
+  void append(std::string_view data, uint64_t now, Irq irq, Capture capture) {
     if (closed) return;
     expire(now);
+    // Existing reader result only: no extra USB transaction. Empty strings
+    // mean no payload delivered here, not necessarily an empty MCU buffer.
+    reader_polls++;
+    reader_bytes += data.size();
+    if (!data.empty()) {
+      if (!first_payload_ns) first_payload_ns = now;
+      last_payload_ns = now;
+    }
     const size_t count = std::min(data.size(), CHUNK_BYTES);
     for (size_t i = 0; i < count; i++) {
       const char c = data[i];
@@ -42,6 +57,24 @@ public:
           unsigned number, fault, calls, limit, window;
           if (std::sscanf(partial.c_str(), "CAN IRQ rate first: irq=0x%x fault=0x%x count=0x%x limit=0x%x window=0x%x",
                           &number, &fault, &calls, &limit, &window) == 5 && calls > limit && limit > 0) irq(number);
+          if (partial.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0) {
+            CanIrqDebugRecord parsed;
+            if (!parse_can_irq_debug(partial, parsed)) {
+              invalid_records++;
+              partial.clear();
+              discarding = false;
+              continue;
+            }
+            const auto accepted = capture(parsed.record, now);
+            if (accepted != CanIrqDiagnostics::DebugRecordResult::ADDED) {
+              if (accepted == CanIrqDiagnostics::DebugRecordResult::CONFLICT) conflicting_records++;
+              else if (accepted == CanIrqDiagnostics::DebugRecordResult::INVALID) invalid_records++;
+              else duplicate_records++;
+              partial.clear();
+              discarding = false;
+              continue;
+            }
+          }
           bool duplicate = false;
           for (const auto &line : lines) duplicate |= line.text == partial;
           if (duplicate) duplicates++;
@@ -130,7 +163,8 @@ public:
 private:
   struct Line { std::string text; uint64_t sequence, observed_ns, completed_ns; };
   static bool interesting(const std::string &line) {
-    return line.rfind("CAN IRQ rate first", 0) == 0 || line.rfind("Temporary fault occurred", 0) == 0;
+    return line.rfind("CAN IRQ rate first", 0) == 0 || line.rfind("Temporary fault occurred", 0) == 0 ||
+           line.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0;
   }
   void expire(uint64_t now) {
     if (!partial.empty() && now >= partial_ns && now - partial_ns >= RETAIN_NS) {
@@ -150,13 +184,17 @@ private:
     std::snprintf(text, sizeof(text),
       "Panda initial debug summary host_reported_ns=%llu host_mcu_epoch=%llu closing=%u retained=%zu queue_dropped=%llu "
       "queue_dropped_bytes=%llu input_dropped=%llu truncated_lines=%llu partial_dropped_bytes=%llu duplicate_lines=%llu expired=%llu "
-      "cleared_on_reset=%llu expired_partials=%llu mcu_debug_loss=unknown delivery=best_effort",
+      "cleared_on_reset=%llu expired_partials=%llu invalid_records=%llu duplicate_records=%llu conflicting_records=%llu "
+      "reader_polls=%llu reader_bytes=%llu first_payload_ns=%llu last_payload_ns=%llu mcu_debug_loss=unknown delivery=best_effort",
       static_cast<unsigned long long>(now), static_cast<unsigned long long>(epoch), unsigned(closing), lines.size(),
       static_cast<unsigned long long>(queue_dropped), static_cast<unsigned long long>(queue_dropped_bytes),
       static_cast<unsigned long long>(input_dropped),
       static_cast<unsigned long long>(truncated), static_cast<unsigned long long>(partial_dropped),
       static_cast<unsigned long long>(duplicates), static_cast<unsigned long long>(expired),
-      static_cast<unsigned long long>(cleared_on_reset), static_cast<unsigned long long>(expired_partials));
+      static_cast<unsigned long long>(cleared_on_reset), static_cast<unsigned long long>(expired_partials),
+      static_cast<unsigned long long>(invalid_records), static_cast<unsigned long long>(duplicate_records),
+      static_cast<unsigned long long>(conflicting_records), static_cast<unsigned long long>(reader_polls),
+      static_cast<unsigned long long>(reader_bytes), static_cast<unsigned long long>(first_payload_ns), static_cast<unsigned long long>(last_payload_ns));
     report(std::string(text));
   }
   std::deque<Line> lines;
@@ -165,5 +203,7 @@ private:
   uint32_t last_uptime = 0;
   unsigned pass = 0;
   uint64_t epoch = 0, sequence = 0, partial_ns = 0, cursor = 0, next_emit_ns = 0, next_start_ns = 0, session_ns = 0;
+  uint64_t reader_polls = 0, reader_bytes = 0, first_payload_ns = 0, last_payload_ns = 0;
+  uint64_t invalid_records = 0, duplicate_records = 0, conflicting_records = 0;
   uint64_t queue_dropped = 0, queue_dropped_bytes = 0, input_dropped = 0, truncated = 0, partial_dropped = 0, duplicates = 0, expired = 0, cleared_on_reset = 0, expired_partials = 0;
 };

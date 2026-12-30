@@ -82,7 +82,10 @@ std::string Panda::serial_read(int port_number) {
 
 void Panda::forward_debug_logs(uint64_t now, bool onroad, bool logger_running, const std::string &log) {
   if (hw_type != cereal::PandaState::PandaType::DOS) return;
-  debug_log.append(log, now, [this](uint32_t irq) { can_irq_diagnostics.observe_debug_irq(irq); });
+  debug_log.append(log, now, [this](uint32_t irq) { can_irq_diagnostics.observe_debug_irq(irq); },
+    [this](const can_irq_snapshot_t &record, uint64_t stamp) {
+      return can_irq_diagnostics.observe_debug_record(record, stamp, [](const std::string &line) { LOGW("%s", line.c_str()); });
+    });
   debug_log.poll(now, onroad, logger_running, [](const std::string &line) { LOGW("%s", line.c_str()); });
 }
 

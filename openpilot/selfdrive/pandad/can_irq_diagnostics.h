@@ -30,6 +30,7 @@ public:
       unsupported = false;
       index = 0;
       records = {};
+      from_debug = {};
       observed_ns = {};
       session_ns = 0;
       scan_done = false;
@@ -78,6 +79,32 @@ public:
         }
       }
     }
+  }
+
+  static bool valid_record(const can_irq_snapshot_t &record, uint8_t slot) {
+    return slot < CAN_IRQ_SNAPSHOT_COUNT && record.magic == CAN_IRQ_SNAPSHOT_MAGIC && record.version == CAN_IRQ_SNAPSHOT_VERSION &&
+      record.size == sizeof(record) && record.index == slot && (record.flags & CAN_IRQ_SNAPSHOT_VALID) != 0U &&
+      (record.flags & ~7U) == 0U && record.can_number == slot / 3U && record.irq == f4_irqs[slot] &&
+      record.fault == (1U << (slot / 3U + 2U)) && record.nvic_enabled <= 1U && record.nvic_pending <= 1U && record.count > record.limit && record.limit > 0U;
+  }
+
+  enum class DebugRecordResult { ADDED, DUPLICATE, CONFLICT, INVALID };
+
+  template <typename Report>
+  DebugRecordResult observe_debug_record(const can_irq_snapshot_t &record, uint64_t now, Report report) {
+    const uint8_t slot = record.index;
+    if (!valid_record(record, slot)) return DebugRecordResult::INVALID;
+    if ((records[slot].flags & CAN_IRQ_SNAPSHOT_VALID) != 0U) {
+      // First record wins within the observed MCU epoch. A replay or conflict
+      // cannot replace it or create another USB query.
+      return std::memcmp(&record, &records[slot], sizeof(record)) == 0 ? DebugRecordResult::DUPLICATE : DebugRecordResult::CONFLICT;
+    }
+    records[slot] = record;
+    observed_ns[slot] = now;
+    from_debug[slot] = true;
+    requested_slots &= uint16_t(~(1U << slot));
+    report_record(slot, now, false, report);
+    return DebugRecordResult::ADDED;
   }
 
   template <typename Read, typename Report>
@@ -157,17 +184,14 @@ public:
     if (n != int(sizeof(record))) { suspend(now, report, "record", n); return; }
     const can_irq_snapshot_t empty{};
     if (memcmp(&record, &empty, sizeof(record)) == 0) return;  // not captured
-    if (record.magic != CAN_IRQ_SNAPSHOT_MAGIC || record.version != CAN_IRQ_SNAPSHOT_VERSION ||
-        record.size != sizeof(record) || record.index != slot || (record.flags & CAN_IRQ_SNAPSHOT_VALID) == 0U ||
-        (record.flags & ~7U) != 0U || record.can_number != slot / 3U || record.irq != f4_irqs[slot] ||
-        record.fault != (1U << (slot / 3U + 2U)) ||
-        record.nvic_enabled > 1U || record.nvic_pending > 1U || record.count <= record.limit) {
+    if (!valid_record(record, slot)) {
       suspend(now, report, "invalid_record", n);
       return;
     }
     if (memcmp(&record, &records[slot], sizeof(record)) == 0) return;
     records[slot] = record;
     observed_ns[slot] = now;
+    from_debug[slot] = false;
     report_record(slot, now, false, report);
   }
 
@@ -211,7 +235,8 @@ private:
       record.uptime_s, record.timer_us, record.ier, record.rf0r, record.msr, record.esr,
       record.nvic_enabled, record.nvic_pending,
       unsigned((record.flags & CAN_IRQ_SNAPSHOT_POWER_SAVE) != 0U), unsigned((record.flags & CAN_IRQ_SNAPSHOT_FLIPPED) != 0U),
-      static_cast<unsigned long long>(now), cached ? "offroad_cache" : "offroad_usb");
+      static_cast<unsigned long long>(now), from_debug[slot] ? (cached ? "mcu_b6_cache" : "mcu_b6_retained") :
+        (cached ? "offroad_cache" : "offroad_usb"));
     report(std::string(line));
   }
 
@@ -242,5 +267,6 @@ private:
   uint8_t index = 0;
   uint64_t next_read_ns = 0, next_error_ns = 0, session_ns = 0;
   std::array<can_irq_snapshot_t, CAN_IRQ_SNAPSHOT_COUNT> records{};
+  std::array<bool, CAN_IRQ_SNAPSHOT_COUNT> from_debug{};
   std::array<uint64_t, CAN_IRQ_SNAPSHOT_COUNT> observed_ns{};
 };
