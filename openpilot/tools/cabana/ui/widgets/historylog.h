@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "tools/cabana/core/signalfilter.h"
 #include "imgui_internal.h"
 #include "tools/cabana/dbc/dbcmanager.h"
 #include "tools/cabana/streams/abstractstream.h"
@@ -18,6 +19,9 @@ public:
   void updateState() { load(false); }  // appends what arrived since the last call
   void onShown() { load(true); }       // reloads the log when the Logs tab becomes visible
   void draw();
+  void clearFilter();
+  const SignalValueFilter &valueFilter() const { return value_filter_; }
+  Observable<const SignalValueFilter &> valueFilterChanged;
 
 private:
   struct Message {
@@ -46,9 +50,7 @@ private:
   std::deque<Message> messages_;
   CanData hex_colors_;
   bool hex_mode_ = false;
-  int filter_sig_idx_ = -1;
-  double filter_value_ = 0;
-  std::function<bool(double, double)> filter_cmp_;
+  SignalValueFilter value_filter_;
   int signals_cb_ = 0, comp_box_ = 0, display_type_cb_ = 0;  // current combo box indices
   std::string value_edit_;
   bool value_edit_modified_ = false;

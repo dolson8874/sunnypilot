@@ -60,9 +60,12 @@ BinaryView::BinaryView() {
   connections_.push_back(can->eventsMerged.connect([this](const MessageEventsMap &events) {
     if (events.count(msg_id_)) {
       bit_flip_tracker_.valid = false;
+      const auto &incoming = events.at(msg_id_);
+      if (!incoming.empty() && incoming.front()->mono_time <= filtered_data_.through) filtered_data_.reset();
       if (!heatmap_live_mode_) updateState();
     }
   }));
+  connections_.push_back(can->seekedTo.connect([this](double) { filtered_data_.reset(); updateState(); }));
   connections_.push_back(dbc()->fileChanged.connect([this]() { refresh(); }));
   connections_.push_back(UndoStack::instance()->indexChanged.connect([this]() { refresh(); }));
 }
@@ -205,6 +208,7 @@ void BinaryView::handleMouseRelease(const ImVec2 &pos) {
 
 void BinaryView::setMessage(const MessageId &message_id) {
   msg_id_ = message_id;
+  value_filter_ = {};
   scroll_to_top_ = true;
   refresh();
 }
@@ -215,6 +219,7 @@ void BinaryView::refresh() {
   resize_sig_ = nullptr;
   hovered_sig_ = nullptr;
   bit_flip_tracker_ = {};
+  filtered_data_.reset();
   cells_.clear();
   visible_signals_.clear();
   const auto *msg = dbc()->msg(msg_id_);
@@ -224,8 +229,7 @@ void BinaryView::refresh() {
   if (under_mouse_) highlightPosition(last_mouse_pos_);
 }
 
-void BinaryView::updateSignals() {
-  const auto &data = can->lastMessage(msg_id_).dat;
+void BinaryView::updateSignals(const std::vector<uint8_t> &data) {
   auto signals = binaryViewSignals(dbc()->msg(msg_id_), data.data(), data.size());
   if (signals == visible_signals_) return;
   visible_signals_ = std::move(signals);
@@ -311,7 +315,13 @@ ImRect BinaryView::visualRect(const BinaryIndex &index) const {
 }
 
 void BinaryView::draw() {
-  is_message_active_ = can->isMessageActive(msg_id_);
+  if (value_filter_.active()) {
+    const auto &data = displayData();
+    const double age = can->currentSec() - data.ts;
+    is_message_active_ = data.count && age >= 0 && age < (data.freq > 0 ? 5.0 / data.freq + 1.0 / STREAM_UPDATE_FPS : 1.5);
+  } else {
+    is_message_active_ = can->isMessageActive(msg_id_);
+  }
   if (scroll_to_top_) {
     ImGui::SetScrollY(0.0f);
     scroll_to_top_ = false;
@@ -398,8 +408,21 @@ void BinaryView::setCell(int row, int col, uint8_t val, const CabanaColor &color
   item.bg_color = color;
 }
 
+void BinaryView::setValueFilter(const SignalValueFilter &filter) {
+  if (value_filter_ == filter) return;
+  value_filter_ = filter;
+  refresh();
+}
+
+const CanData &BinaryView::displayData() {
+  if (!value_filter_.active()) return can->lastMessage(msg_id_);
+  filtered_data_.update(can->events(msg_id_), msg_id_, dbc()->msg(msg_id_), value_filter_,
+                        can->toMonoTime(can->currentSec()), [](uint64_t time) { return can->toSeconds(time); }, can->getSpeed());
+  return filtered_data_.data;
+}
+
 void BinaryView::updateState() {
-  const auto &last_msg = can->lastMessage(msg_id_);
+  const auto &last_msg = displayData();
   const auto &binary = last_msg.dat;
   if (binary.size() > row_count_) {
     row_count_ = binary.size();
@@ -407,7 +430,7 @@ void BinaryView::updateState() {
   }
 
   for (auto &cell : cells_) cell.valid = false;
-  updateSignals();
+  updateSignals(binary);
 
   auto &bit_flips = heatmap_live_mode_ ? last_msg.bit_flip_counts : bitFlipChanges(binary.size());
   uint32_t max_bit_flip_count = 1;  // 1 to avoid division by zero
@@ -462,7 +485,10 @@ const std::vector<std::array<uint32_t, 8>> &BinaryView::bitFlipChanges(size_t ms
   bit_flip_tracker_.time_range = time_range;
   bit_flip_tracker_.counts = HeatmapCounts(msg_size);
   auto [first, last] = can->eventsInRange(msg_id_, time_range);
-  for (auto it = first; it != last; ++it) bit_flip_tracker_.counts.add((*it)->dat, (*it)->size);
+  for (auto it = first; it != last; ++it) {
+    if (value_filter_.matches(dbc()->msg(msg_id_), (*it)->dat, (*it)->size))
+      bit_flip_tracker_.counts.add((*it)->dat, (*it)->size);
+  }
   bit_flip_tracker_.valid = true;
   return bit_flip_tracker_.counts.bits;
 }

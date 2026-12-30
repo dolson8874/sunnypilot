@@ -3,6 +3,8 @@
 #include "common/tests/native_test.h"
 #include "tools/cabana/streams/abstractstream.h"
 #include "tools/cabana/dbc/dbcfile.h"
+#include "tools/cabana/core/signalfilter.h"
+#include "tools/cabana/core/heatmap.h"
 
 void test_flexray_cycle() {
   DBCFile diagnostics("openpilot/tools/cabana/dbc/examples/fpga_logging_diagnostics.dbc");
@@ -137,4 +139,106 @@ void test_flexray_stream() {
   times.clear();
   for (const auto *item : stream.events({.source = 2, .address = 15})) times.push_back(item->mono_time);
   REQUIRE(times == std::vector<uint64_t>({10, 25, 30, 40}));
+}
+
+
+void test_flexray_grid_filter() {
+  PayloadTestStream stream;
+  DBCFile file("", R"(BO_ 49 HUD: 3 XXX
+ SG_ CYCLE_MOD8 M : 8|3@1+ (1,0) [0|7] "" XXX
+ SG_ AEB_C2 m2 : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ OTHER_C1 m1 : 16|8@1+ (1,0) [0|255] "" XXX
+)");
+  auto *msg = file.msg(49);
+  const MessageId id{6, 49};
+  SignalValueFilter filter{"CYCLE_MOD8", SignalValueFilter::Compare::Equal, 2};
+  std::vector<const CanEvent *> events;
+  capnp::MallocMessageBuilder message;
+  auto frame = message.initRoot<cereal::Event>().initCan(1)[0];
+  frame.setAddress(id.address);
+  frame.setSrc(id.source);
+  for (int cycle = 0; cycle < 64; ++cycle) {
+    const uint8_t payload = cycle % 8 == 2 ? (cycle < 18 ? 0xa5 : 0xa4) : (cycle % 2 ? 0xff : 0);
+    const uint8_t data[] = {0, static_cast<uint8_t>(cycle), payload};
+    frame.setDat(kj::arrayPtr(data, sizeof(data)));
+    events.push_back(stream.newEvent(100 + cycle * 1000000, frame.asReader()));
+    REQUIRE(filter.matches(msg, data, sizeof(data)) == (cycle % 8 == 2));
+  }
+  const auto seconds = [](uint64_t t) { return t / 1e9; };
+  FilteredMessageData view;
+  view.update(events, id, msg, filter, events[1]->mono_time, seconds, 1);
+  REQUIRE(view.data.dat.empty());  // never take a future matching frame
+  for (int cycle = 2; cycle < 64; ++cycle) {
+    view.update(events, id, msg, filter, events[cycle]->mono_time, seconds, 1);
+    REQUIRE(view.data.dat[1] % 8 == 2);
+    REQUIRE(view.data.count == static_cast<unsigned>(1 + (cycle - 2) / 8));
+  }
+  REQUIRE(view.data.dat[1] == 58);
+  REQUIRE(view.data.count == 8);
+  REQUIRE(view.data.bit_flip_counts[2] == std::array<uint32_t, 8>({0, 0, 0, 0, 0, 0, 0, 1}));
+  const auto saved = view.data.bit_flip_counts;
+  view.update(events, id, msg, filter, events.back()->mono_time, seconds, 1);
+  REQUIRE(view.data.count == 8);  // repeated draw does not add a sample or a flip
+  REQUIRE(view.data.bit_flip_counts == saved);
+
+  // Seeking backwards must clear both the latest bytes and live heatmap history.
+  view.update(events, id, msg, filter, events[3]->mono_time, seconds, 1);
+  REQUIRE(view.data.count == 1);
+  REQUIRE(view.data.dat[1] == 2 && view.data.dat[2] == 0xa5);
+  REQUIRE(view.data.bit_flip_counts[2] == std::array<uint32_t, 8>{});
+  view.update(events, id, msg, filter, events[1]->mono_time, seconds, 1);
+  REQUIRE(view.data.dat.empty());
+
+  // Filter changes/clear rebuild the cache; no cycle-2 counts leak into cycle 1.
+  view.reset();
+  filter.value = 1;
+  view.update(events, id, msg, filter, events.back()->mono_time, seconds, 1);
+  REQUIRE(view.data.count == 8 && view.data.dat[1] == 57 && view.data.dat[2] == 0xff);
+  REQUIRE(view.data.bit_flip_counts[2] == std::array<uint32_t, 8>{});
+  view.reset();
+  view.update(events, id, msg, {}, events.back()->mono_time, seconds, 1);
+  REQUIRE(view.data.count == 64 && view.data.dat[1] == 63);
+  filter.value = 99;
+  view.reset();
+  view.update(events, id, msg, filter, events.back()->mono_time, seconds, 1);
+  REQUIRE(view.data.dat.empty());
+
+  // All/range heatmaps must compare adjacent accepted samples, not other cycles.
+  HeatmapCounts counts(3);
+  filter.value = 2;
+  for (const auto *event : events) {
+    if (filter.matches(msg, event->dat, event->size)) counts.add(event->dat, event->size);
+  }
+  REQUIRE(counts.bytes[2] == 1);
+  REQUIRE(counts.bits[2] == saved[2]);
+  HeatmapCounts range(3);
+  for (int i = 17; i < 27; ++i) {
+    if (filter.matches(msg, events[i]->dat, events[i]->size)) range.add(events[i]->dat, events[i]->size);
+  }
+  REQUIRE(range.bytes[2] == 0);  // no transition from a sample outside the range
+
+  const uint8_t short_data[] = {0};
+  REQUIRE(!filter.matches(msg, short_data, 1));
+  filter.compare = SignalValueFilter::Compare::NotEqual;
+  REQUIRE(!filter.matches(msg, short_data, 1));  // truncated selector is not zero
+  REQUIRE(!filter.matches(nullptr, events[2]->dat, 3));
+  filter.signal_name = "missing";
+  REQUIRE(!filter.matches(msg, events[2]->dat, 3));
+  filter = {"AEB_C2", SignalValueFilter::Compare::Equal, 0};
+  REQUIRE(!filter.matches(msg, events[1]->dat, 3));  // inactive mux is not zero
+  filter = {"CYCLE_MOD8", SignalValueFilter::Compare::Less, 2};
+  REQUIRE(filter.matches(msg, events[1]->dat, 3));
+  filter.compare = SignalValueFilter::Compare::Greater;
+  REQUIRE(filter.matches(msg, events[3]->dat, 3));
+  filter.value = std::numeric_limits<double>::quiet_NaN();
+  REQUIRE(!filter.matches(msg, events[3]->dat, 3));
+
+  // Source/ID isolation even if a caller accidentally passes a mixed history.
+  view.reset();
+  view.update(events, MessageId{4, 49}, msg, {}, events.back()->mono_time, seconds, 1);
+  REQUIRE(view.data.dat.empty());
+  view.reset();
+  view.update(events, MessageId{6, 50}, msg, {}, events.back()->mono_time, seconds, 1);
+  REQUIRE(view.data.dat.empty());
+  REQUIRE(filter.text().find("CYCLE_MOD8") != std::string::npos);
 }

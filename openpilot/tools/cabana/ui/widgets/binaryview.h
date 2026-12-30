@@ -10,6 +10,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "tools/cabana/core/heatmap.h"
+#include "tools/cabana/core/signalfilter.h"
 #include "tools/cabana/core/observable.h"
 #include "tools/cabana/dbc/dbcmanager.h"
 #include "tools/cabana/streams/abstractstream.h"
@@ -33,6 +34,8 @@ public:
   void highlight(const cabana::Signal *sig);
   std::set<const cabana::Signal *> getOverlappingSignals() const;
   void updateState();
+  void setValueFilter(const SignalValueFilter &filter);
+  const CanData &displayData();
   // draws inline into the current (scrollable) window and handles the mouse/keyboard
   void draw();
   ImVec2 minimumSizeHint() const;
@@ -55,7 +58,7 @@ private:
     bool valid = false;
   };
 
-  void updateSignals();
+  void updateSignals(const std::vector<uint8_t> &data);
   void refresh();  // rebuilds the grid from the DBC message
   void setCell(int row, int col, uint8_t val, const CabanaColor &color);
   const std::vector<std::array<uint32_t, 8>> &bitFlipChanges(size_t msg_size);
@@ -80,6 +83,8 @@ private:
   void drawSignalCell(ImDrawList *painter, const ImRect &rect, const BinaryIndex &index, const cabana::Signal *sig) const;
 
   MessageId msg_id_;
+  SignalValueFilter value_filter_;
+  FilteredMessageData filtered_data_;
   std::vector<Cell> cells_;
   std::vector<const cabana::Signal *> visible_signals_;
   int row_count_ = 0;

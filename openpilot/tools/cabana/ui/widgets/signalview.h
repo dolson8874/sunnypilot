@@ -11,6 +11,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "tools/cabana/core/observable.h"
+#include "tools/cabana/core/signalfilter.h"
 #include "tools/cabana/ui/chart/chartswidget.h"
 #include "tools/cabana/ui/chart/sparkline.h"
 #include "tools/cabana/utils/strings.h"
@@ -107,6 +108,8 @@ private:
 class SignalView {
 public:
   SignalView(ChartsWidget *charts);
+  void setValueFilter(const SignalValueFilter &filter) { value_filter_ = filter; updateState(); }
+  void setValueSource(std::function<const CanData &()> source) { value_source_ = std::move(source); }
   void setMessage(const MessageId &id);
   void draw();
   static float minimumWidth();
@@ -121,6 +124,8 @@ public:
   Observable<const MessageId &, const cabana::Signal *, bool, bool> showChart;
 
 private:
+  SignalValueFilter value_filter_;
+  std::function<const CanData &()> value_source_;
   void rowsChanged();
   void rowClicked(SignalModel::Item *item);
   static float toolBarRightWidth(const std::string &range_label);

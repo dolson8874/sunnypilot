@@ -438,10 +438,12 @@ void test_heatmap_counts() {
 
 void test_flexray_cycle();
 void test_flexray_stream();
+void test_flexray_grid_filter();
 
 void test_cabana_core() {
   test_flexray_cycle();
   test_flexray_stream();
+  test_flexray_grid_filter();
   test_heatmap_counts();
   test_pixel_envelope();
   test_format_seconds();

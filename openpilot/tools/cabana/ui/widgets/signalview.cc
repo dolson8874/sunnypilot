@@ -636,16 +636,22 @@ float SignalView::widestValueWidth(const cabana::Signal *sig) {
 }
 
 void SignalView::updateState(const std::set<MessageId> *msgs) {
-  const auto &last_msg = can->lastMessage(model_.msgId());
-  if (model_.rowCount() == 0 || (msgs && !msgs->count(model_.msgId())) || last_msg.dat.size() == 0) return;
+  const auto &last_msg = value_filter_.active() && value_source_ ? value_source_() : can->lastMessage(model_.msgId());
+  if (model_.rowCount() == 0 || (msgs && !msgs->count(model_.msgId()))) return;
+  const uint8_t *data = last_msg.dat.data();
+  size_t data_size = last_msg.dat.size();
+  if (!data_size && !value_filter_.active()) return;
 
   // sized for the widest value the signals can produce, not the widest one in the last message: sizing
   // to the current values moved the sparklines every time a value changed length
   float max_value_width = 0;
   for (auto item : model_.root()->children) {
     double value = 0;
-    if (item->sig->getValue(last_msg.dat.data(), last_msg.dat.size(), &value)) {
+    if (data_size && (!value_filter_.active() || SignalValueFilter::fits(*item->sig, data_size)) &&
+        item->sig->getValue(data, data_size, &value)) {
       item->sig_val = item->sig->formatValue(value);
+    } else if (value_filter_.active()) {
+      item->sig_val = "-";
     }
     max_value_width = std::max(max_value_width, widestValueWidth(item->sig));
   }

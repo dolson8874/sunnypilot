@@ -362,10 +362,10 @@ void MainWindow::openStream(std::unique_ptr<AbstractStream> stream, const std::s
 void MainWindow::startStream(std::unique_ptr<AbstractStream> stream, const std::string &dbc_file) {
   stream_ = std::move(stream);
   can = stream_.get();
-  stream_connections_.push_back(can->error.connect([](const std::string &msg) {
+  stream_connections_.push_back(can->error.connect([this](const std::string &msg) {
+    wait_dlg_.open = false;
     MessageBox::warning("Error", msg);
   }));
-  can->start();
   updateWindowTitle();
 
   loadFile(dbc_file, SOURCE_ALL, [this]() {
@@ -379,7 +379,7 @@ void MainWindow::startStream(std::unique_ptr<AbstractStream> stream, const std::
 
     stream_connections_.push_back(can->eventsMerged.connect([this](const MessageEventsMap &) { eventsMerged(); }));
 
-    if (hasStream()) {
+    if (hasStream() && can->allEvents().empty()) {
       wait_dlg_.text = can->liveStreaming() ? "Waiting for the live stream to start..." : "Loading segment data...";
       wait_dlg_.value = 0;
       wait_dlg_.open = true;
@@ -389,6 +389,9 @@ void MainWindow::startStream(std::unique_ptr<AbstractStream> stream, const std::
         wait_dlg_.connection.disconnect();
       });
     }
+    // Arm readiness/error handlers before a stream can deliver its first batch.
+    // A DBC dialog may have delayed this continuation after the stream was selected.
+    can->start();
   });
 }
 
@@ -687,15 +690,20 @@ void MainWindow::restoreSessionState() {
   }
 }
 
-void MainWindow::handleShortcuts() {
+void MainWindow::handleShortcuts(bool allow_content_shortcuts) {
   const ImGuiIO &io = ImGui::GetIO();
   for (const KeyEvent &e : takeKeyEvents()) {
     const bool ctrl = e.mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER);
     const bool shift = e.mods & GLFW_MOD_SHIFT;
+    // Window management remains available while a modal is loading; content actions do not.
+    if (e.key == GLFW_KEY_F11 && ctrl) {
+      toggleFullScreen();
+      continue;
+    }
+    if (!allow_content_shortcuts) continue;
     // a focused text input consumes Space but not the Ctrl/F-key sequences
     if (e.key == GLFW_KEY_SPACE && !ctrl && can && !io.WantTextInput) can->pause(!can->isPaused());
     if (e.key == GLFW_KEY_F1) toggleHelp();
-    if (e.key == GLFW_KEY_F11 && ctrl) toggleFullScreen();
     // an open popup or a focused text input takes Esc first
     if (e.key == GLFW_KEY_ESCAPE && full_screen_ && !io.WantTextInput &&
         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
@@ -770,12 +778,12 @@ void MainWindow::drawStatusBar() {
 }
 
 void MainWindow::drawWaitDialog() {
-  const char *id = "###WaitDialog";
+  const char *id = "Loading###WaitDialog";
   if (wait_dlg_.open && !ImGui::IsPopupOpen(id) && ImGui::GetTime() >= wait_dlg_.show_at) ImGui::OpenPopup(id);
   if (!ImGui::IsPopupOpen(id)) return;  // keep submitting until CloseCurrentPopup ran, a stale modal blocks all input
   ImGui::SetNextWindowSize(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
   setNextDialogWindow(ImVec2(0.0f, 0.0f));
-  if (ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) {
+  if (ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
     ImGui::TextUnformatted(wait_dlg_.text.c_str());
     // no text until the progress is set
     ImGui::ProgressBar(wait_dlg_.value / 100.0f, ImVec2(-1.0f, 0.0f), wait_dlg_.value == 0 ? "" : (const char *)nullptr);
@@ -898,12 +906,13 @@ void MainWindow::draw() {
   next_frame_.clear();
   for (auto &fn : pending) fn();
 
-  if (ImGui::GetTopMostPopupModal() == nullptr) {
-    handleShortcuts();
+  handleShortcuts(ImGui::GetTopMostPopupModal() == nullptr);
+  if (!full_screen_) {
+    if (window_controls_.draw(window_)) close();
+    drawMenuBar();
   } else {
-    takeKeyEvents();  // modal dialogs swallow the shortcuts
+    window_controls_.reset();
   }
-  if (!full_screen_) drawMenuBar();
   drawDockspace();
 
   // the central widget has no scrollbars of its own (the views inside scroll)

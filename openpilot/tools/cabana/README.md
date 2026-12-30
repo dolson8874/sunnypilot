@@ -2,6 +2,39 @@
 
 Cabana is a tool developed to view raw CAN data. One use for this is creating and editing [CAN Dictionaries](http://socialledge.com/sjsu/index.php/DBC_Format) (DBC files), and the tool provides direct integration with [commaai/opendbc](https://github.com/commaai/opendbc) (a collection of DBC files), allowing you to load the DBC files direct from source, and save to your fork. In addition, you can load routes from [comma connect](https://connect.comma.ai).
 
+## Window movement on Linux / WSLg
+
+Cabana prefers GLFW's X11 backend when `DISPLAY` is available. Its detached
+windows need global positions, which GLFW's Wayland backend cannot provide.
+This selection is local to Cabana; it does not change WSL or desktop settings.
+Without an X11 display, native Wayland keeps panels in the main window.
+
+Drag the **Cabana** strip at the top of the main window to move it. Its right-hand
+controls minimize, maximize/restore, and close through the normal unsaved-changes
+prompt. This strip remains usable while a loading or selection dialog is open.
+`Ctrl+F11` also toggles full screen while a modal is open; content-editing shortcuts
+remain blocked. The loading dialog has its own draggable title bar.
+
+The launcher preserves the caller's working directory and resolves Python helper
+packages from the source tree. It respects an active virtualenv; otherwise it
+reuses the Python environment recorded at build time when that environment is
+still available. This also supports loading local compressed logs without first
+activating a shell environment. Rebuild Cabana if its build environment was moved.
+
+## Cycle filters in Logs and the message grid
+
+Select a message, open **Logs**, choose its DBC cycle selector and enter a
+comparison (for example `CYCLE_MOD8 = 2`). The same filter applies to the
+**Messages** byte/bit grid, live/all/range heatmaps, and current signal values.
+Only matching frames contribute to change colors; unrelated cycles remain in
+the original log. Charts and sparklines retain their original samples and DBC multiplexing.
+
+The filter remains selected when switching Signal/Hex display or seeking.
+**Clear filter** restores the unfiltered view. Selecting another message or
+changing the DBC clears the filter. If playback has not reached a matching frame,
+the grid has no sample; it never substitutes a different cycle or a future frame.
+Colors can still change when the selected cycle's own data changes.
+
 ## Usage Instructions
 
 ```bash

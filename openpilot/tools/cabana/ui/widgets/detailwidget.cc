@@ -51,8 +51,13 @@ DetailWidget::DetailWidget(ChartsWidget *charts) : charts_(charts) {
   heatmap_live_ = can->liveStreaming();
   binary_view_ = std::make_unique<BinaryView>();
   signal_view_ = std::make_unique<SignalView>(charts);
+  signal_view_->setValueSource([this]() -> const CanData & { return binary_view_->displayData(); });
 
   history_log_ = std::make_unique<LogsWidget>();
+  connections_.push_back(history_log_->valueFilterChanged.connect([this](const SignalValueFilter &filter) {
+    binary_view_->setValueFilter(filter);
+    signal_view_->setValueFilter(filter);
+  }));
   page_tabs_.addTab("Messages");
   page_tabs_.addTab("Logs");
   connections_.push_back(page_tabs_.currentChanged.connect([this](int index) {
@@ -231,6 +236,12 @@ void DetailWidget::editMsg(float parent_width) {
 void DetailWidget::drawTabWidget() {
   const ImGuiStyle &style = ImGui::GetStyle();
   page_tabs_.draw();
+  if (const auto filter = history_log_->valueFilter(); filter.active()) {
+    if (ImGui::SmallButton("Clear filter")) history_log_->clearFilter();
+    ImGui::SameLine();
+    ImGui::TextWrapped("Logs / grid: %s", filter.text().c_str());
+    ImGui::SetItemTooltip("Filters Logs, current signal values and grid heatmaps. Charts and sparklines retain their original samples.");
+  }
   if (tab_widget_index_ == 0) {
     if (heatmap_visible_) {
       // Allow the heatmap to grow while reserving room for signal rows.

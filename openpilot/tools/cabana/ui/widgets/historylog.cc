@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
+#include <limits>
 #include <iterator>
 
 #include "tools/cabana/commands.h"
@@ -29,7 +31,7 @@ std::string formatTime(uint64_t mono_time) {
 }  // namespace
 
 LogsWidget::LogsWidget() {
-  connections_.push_back(can->seekedTo.connect([this](double) { reset(); }));
+  connections_.push_back(can->seekedTo.connect([this](double) { load(true); }));
   connections_.push_back(dbc()->fileChanged.connect([this]() { reset(); }));
   connections_.push_back(UndoStack::instance()->indexChanged.connect([this]() { reset(); }));
 }
@@ -53,18 +55,27 @@ void LogsWidget::reset() {
 }
 
 void LogsWidget::setFilter(int sig_idx, const std::string &value, std::function<bool(double, double)> cmp) {
-  filter_sig_idx_ = sig_idx;
-  filter_value_ = utils::toDouble(value);
-  filter_cmp_ = value.empty() ? nullptr : cmp;
+  value_filter_ = {};
+  if (!value.empty() && cmp && sig_idx >= 0 && sig_idx < sigs_.size()) {
+    value_filter_ = {sigs_[sig_idx]->name, static_cast<SignalValueFilter::Compare>(comp_box_), utils::toDouble(value)};
+  }
   load(true);
+  valueFilterChanged(value_filter_);
+}
+
+void LogsWidget::clearFilter() {
+  value_edit_.clear();
+  value_edit_modified_ = false;
+  setFilter(0, "", nullptr);
 }
 
 void LogsWidget::load(bool clear) {
-  if (clear && !messages_.empty()) {
+  if (clear) {
+    hex_colors_ = {};
     messages_.clear();
     selected_row_ = selected_col_ = -1;
   }
-  const uint64_t current_time = can->toMonoTime(can->lastMessage(msg_id_).ts) + 1;
+  const uint64_t current_time = can->toMonoTime(can->currentSec()) + 1;
   fetch(messages_.begin(), current_time, messages_.empty() ? 0 : messages_.front().mono_time);
 }
 
@@ -83,9 +94,10 @@ void LogsWidget::fetch(std::deque<Message>::iterator insert_pos, uint64_t from_t
   for (; first != events.rend() && (*first)->mono_time > min_time; ++first) {
     const CanEvent *e = *first;
     for (int i = 0; i < sigs_.size(); ++i) {
-      sigs_[i]->getValue(e->dat, e->size, &values[i]);
+      values[i] = std::numeric_limits<double>::quiet_NaN();
+      if (SignalValueFilter::fits(*sigs_[i], e->size)) sigs_[i]->getValue(e->dat, e->size, &values[i]);
     }
-    if (!filter_cmp_ || filter_cmp_(values[filter_sig_idx_], filter_value_)) {
+    if (value_filter_.matches(dbc()->msg(msg_id_), e->dat, e->size)) {
       msgs.emplace_back(Message{e->mono_time, values, {e->dat, e->dat + e->size}});
       if (msgs.size() >= BATCH_SIZE && min_time == 0) break;
     }
@@ -144,7 +156,7 @@ void LogsWidget::draw() {
     ImGui::SetNextItemWidth(DISPLAY_TYPE_WIDTH);
     if (dropdown::Combo("##display_type", &display_type_cb_, "Signal\0Hex\0")) {
       hex_mode_ = display_type_cb_;
-      reset();
+      load(true);
     }
     ImGui::SetItemTooltip("Display signal value or raw hex value");
     ImGui::SameLine();
@@ -295,7 +307,7 @@ void LogsWidget::drawTable() {
           } else if (hexMode()) {
             drawBytesCell(painter, rect, m.data, &m.colors, cell_selected, false, false);
           } else {
-            drawTextCell(painter, rect, sigs_[col - 1]->formatValue(m.sig_values[col - 1], false), cell_selected, false);
+            drawTextCell(painter, rect, std::isfinite(m.sig_values[col - 1]) ? sigs_[col - 1]->formatValue(m.sig_values[col - 1], false) : "-", cell_selected, false);
           }
         }
         ImGui::PopID();

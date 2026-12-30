@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import bootstrap_icons
@@ -53,7 +54,16 @@ ui_env['CXXFLAGS'] += [
 ]
 ui_objs = [ui_env.Object('ui/obj/' + src.replace('/', '_')[:-3], src) for src in core_srcs]
 ui_objs += [ui_env.Object('ui/obj/bootstrap_icons', bootstrap_icons_src)]
-ui_objs += ui_env.Glob('ui/*.cc') + ui_env.Glob('ui/widgets/*.cc') + ui_env.Glob('ui/dialogs/*.cc') + ui_env.Glob('ui/chart/*.cc') + ui_env.Glob('ui/tools/*.cc')
+ui_objs += [src for src in ui_env.Glob('ui/*.cc') if src.name != 'main.cc']
+ui_objs += ui_env.Glob('ui/widgets/*.cc') + ui_env.Glob('ui/dialogs/*.cc') + ui_env.Glob('ui/chart/*.cc') + ui_env.Glob('ui/tools/*.cc')
+# Only the launcher needs build-time fallbacks for Python helpers. Keep all other
+# translation units independent of the local Python executable.
+launcher_env = ui_env.Clone()
+launcher_env.Append(CXXFLAGS=[
+  '-DCABANA_SOURCE_ROOT=\'"%s"\'' % os.path.realpath(BASEDIR),
+  '-DCABANA_PYTHON_DIR=\'"%s"\'' % Path(sys.executable).parent,
+])
+ui_objs += [launcher_env.Object('ui/main.cc')]
 ui_libs = [replay_lib, common, messaging, visionipc, cereal, File(f"{imgui.LIB_DIR}/libimgui.a"), File(f"{imgui.LIB_DIR}/libglfw3.a")] + \
           ffmpeg_libs + ['zstd', 'm', 'pthread', 'usb-1.0']
 if arch == "Darwin":

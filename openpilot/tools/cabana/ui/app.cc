@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -133,6 +134,14 @@ public:
 #ifdef __APPLE__
     setMacAppName("Cabana");
 #endif
+#ifdef __linux__
+    // Multi-viewport docking needs global window positions. WSLg exposes both
+    // backends, but GLFW's native Wayland backend cannot move these windows.
+    const char *display = std::getenv("DISPLAY");
+    if (display != nullptr && display[0] != '\0' && glfwPlatformSupported(GLFW_PLATFORM_X11)) {
+      glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+    }
+#endif
     if (!glfwInit()) throw std::runtime_error("glfwInit failed");
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -142,6 +151,7 @@ public:
 #endif
     // Restore geometry and render the initial layout before mapping the window.
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
     window_ = glfwCreateWindow(1600, 900, "Cabana", nullptr, nullptr);
     if (window_ == nullptr) {
       glfwTerminate();
@@ -172,8 +182,9 @@ public:
     ImPlot::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
-    io.ConfigViewportsNoDecoration = true;
+    // Native Wayland has no global-position API; keep its panels in one window.
+    if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    io.ConfigViewportsNoDecoration = false;
     io.ConfigDockingTransparentPayload = true;
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;

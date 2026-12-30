@@ -10,6 +10,7 @@
 #include "tools/cabana/dbc/dbcmanager.h"
 #include "tools/cabana/streams/abstractstream.h"
 #include "tools/cabana/ui/app.h"
+#include "tools/cabana/ui/windowcontrols.h"
 #include "tools/cabana/ui/dialogs/settingsdialog.h"
 #include "tools/cabana/ui/dialogs/streamselector.h"
 #include "tools/cabana/ui/helpoverlay.h"
@@ -75,7 +76,7 @@ private:
   void nextFrame(std::function<void()> fn) { next_frame_.push_back(std::move(fn)); }
   void createDockWidgets();
 
-  void handleShortcuts();
+  void handleShortcuts(bool allow_content_shortcuts);
   void drawMenuBar();
   void drawFileMenu();
   void drawManageDBCsMenu();
@@ -87,6 +88,7 @@ private:
   void drawWaitDialog();
 
   GLFWwindow *window_;
+  WindowControls window_controls_;
   std::unique_ptr<AbstractStream> startup_stream_;  // opened on the first frame
   StreamLoader startup_loader_;  // run on a worker after the first frame
   std::unique_ptr<AbstractStream> stream_;  // `can` points here, or at dummy_ when no stream is open

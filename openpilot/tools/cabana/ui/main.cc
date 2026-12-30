@@ -1,4 +1,6 @@
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -20,6 +22,34 @@
 #endif
 
 namespace {
+
+bool preparePythonHelpers() {
+  // Preserve the caller's working directory, including relative route/DBC paths.
+  // Python children still need absolute package roots after launch from another folder.
+  auto root = executableDir().parent_path().parent_path().parent_path();
+  if (!std::filesystem::exists(root / "openpilot/tools/lib/file_downloader.py")) root = CABANA_SOURCE_ROOT;
+  if (!std::filesystem::exists(root / "openpilot/tools/lib/file_downloader.py")) {
+    fprintf(stderr, "Cabana source tree not found; rebuild Cabana in the repository.\n");
+    return false;
+  }
+  std::string pythonpath;
+  for (const auto &dir : {root, root / "opendbc_repo", root / "msgq_repo", root / "rednose_repo", root / "teleoprtc_repo", root / "tinygrad_repo"}) {
+    if (std::filesystem::is_directory(dir)) pythonpath += (pythonpath.empty() ? "" : ":") + dir.string();
+  }
+  if (const char *previous = std::getenv("PYTHONPATH"); previous != nullptr && previous[0]) pythonpath += ":" + std::string(previous);
+  if (setenv("PYTHONPATH", pythonpath.c_str(), 1) != 0) return false;
+
+  // Respect an explicitly active virtualenv. Otherwise reuse the environment that
+  // built this binary; system python may lack zstandard/capnp even for local logs.
+  const char *active_env = std::getenv("VIRTUAL_ENV");
+  const std::filesystem::path python_dir = CABANA_PYTHON_DIR;
+  if ((active_env == nullptr || !active_env[0]) && std::filesystem::exists(python_dir / "python3")) {
+    const char *previous = std::getenv("PATH");
+    const std::string path = python_dir.string() + (previous != nullptr ? ":" + std::string(previous) : "");
+    if (setenv("PATH", path.c_str(), 1) != 0) return false;
+  }
+  return true;
+}
 
 struct CabanaArgs {
   bool demo = false;
@@ -139,12 +169,9 @@ int main(int argc, char *argv[]) {
   // arenas fragment without bound (RSS grew ~3 MB/min with charts open). macOS has a single allocator zone.
   mallopt(M_ARENA_MAX, 1);
 #endif
-  // ensure the current dir matches the executable's directory
-  std::error_code ec;
-  std::filesystem::current_path(executableDir(), ec);
-
   CabanaArgs args;
   if (auto code = parseArgs(argc, argv, args)) return *code;
+  if (!preparePythonHelpers()) return 1;
 
   std::unique_ptr<AbstractStream> stream;
   StreamLoader stream_loader;
