@@ -760,10 +760,19 @@ request. The exact green B0/mode 6 driver-override report and normal green
 30/mode 3 report belong to the same active ACC session. With UEM On, a valid
 inactive-to-active transition into either report can request steering once;
 returning from override does not create another request. The gray 50/mode 6
-report can only retain an already authorized lateral session. Other flag/mode
+report and observed ASL-related 00/mode 6 report can only retain an already
+authorized lateral session. The latter remains unconfirmed as ACC ON/OFF and
+cannot request a new session. Other flag/mode
 combinations remain unconfirmed. Startup or input recovery already in an active
 state cannot create an automatic request. CRC, freshness, brake mode, explicit
 button disengagement and steering-speed limits remain enforced.
+The warning bridge checks source times after polling its alert input. For a
+continuous low-speed warning, a matching Panda TX echo can also identify an
+already-notified one-shot when the same warning is selected again. This is
+separate from a live audio receipt and is not speaker/ECU acknowledgement.
+Invalid input, expiry, option Off or a different urgent alert restores device
+audio. First device-audio onset before the echo is not guaranteed suppressed.
+
 The host and the pinned opendbc safety implementation must be updated together;
 Panda firmware must be rebuilt with that safety header.
 
@@ -777,6 +786,9 @@ left unchanged.
   one LKAS button action and toggles steering, including while ACC remains active.
 - **UEM Off:** ACC activation does not enable steering; use the LKAS button.
 - **Remain Active:** braking cancels stock ACC while steering remains enabled.
+  A fresh LKAS button action can also enable MADS while stopped with the brake
+  held. Actual steering output still requires the normal minimum steering speed;
+  neither brake release nor an ACC edge while braking creates this button request.
 - **Pause:** steering pauses while braking and resumes after brake release if
   the same valid session remains. A button action or input fault cancels it.
 - **Disengage:** braking disables steering. Brake release alone cannot restart it;
@@ -1122,14 +1134,19 @@ Cancel/menu close, stale input, warning priority or2s withdraws it.
 C1 requests no additional chime; cluster response requires observation.
 
 The separate ADAS hold trial requires D, active stock ACC, all four wheels
-stopped, no pedal input and inactive openpilot lateral/longitudinal control.
-Choose ADAS and Prepare; after the neutral interval release and press the
-physical ADAS button. One event token is held through the existing single25Hz
+stopped, no pedal input and inactive openpilot longitudinal control.
+Existing LKAS/MADS engagement and Panda lateral permission may remain active;
+this trial does not change steering authorization or steering limits.
+There is no ADAS menu or Prepare button.
+Once those conditions are current, release and press the physical ADAS button
+after the neutral interval. Eligibility alone or an already-held button sends
+no request. One event token is held through the existing single25Hz
 HUD sender. Movement, pedal input, ACC disengagement, warning priority,
-missing input, menu close or Cancel ends the request. Recovery never resumes
-an old hold: explicitly prepare again and make a new release/press.
+missing input or loss of the required current state ends the request.
+Recovery requires another fresh release/press; an old menu request cannot start
+or cancel this physical-button lifecycle.
 This tests an M63 context hypothesis, not a proven launch permission or RES
-button transmitter. No automatic flash or control activation is added.
+button transmitter. Opening or closing the warning-test menu does not arm it.
 
 The reviewed low-speed/driver-monitoring warning mapping remains. C1/sound
 requests use2s bounds; fresh LEVEL display and same-token ADAS hold have their

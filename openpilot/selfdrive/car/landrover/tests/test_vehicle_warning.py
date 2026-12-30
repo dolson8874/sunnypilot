@@ -22,7 +22,7 @@ def ready():
   cp, cs, sm, params, _ = setup()
   alerts = Alerts(selfdriveState=NS(alertType=''));alerts.valid = True
   sm['onroadEvents'] = []
-  x = VehicleWarningBridge(params, started_ns=NOW, alert_source=alerts)
+  x = VehicleWarningBridge(params, started_ns=NOW, alert_source=alerts, clock=lambda: sm.logMonoTime['carControl'])
   return cp, cs, sm, params, alerts, x
 
 
@@ -143,7 +143,7 @@ def test_real_hud_packer_preserves_normal_fields_and_has_exact_type_flags_crc():
     assert frame[1][0]==defender_crc(frame[1][1:5])
 
 
-def test_menu_lifecycle_new_params_only_and_disabled_adas_reason(ready):
+def test_menu_lifecycle_new_params_only_and_no_adas_choice(ready):
   f=ready;initialize(f);now=NOW+300_000_000
   menu=WarningTestMenu(f[3],clock=lambda:now);menu.show();step(f,300_000_000)
   now+=200_000_000;menu.tick()
@@ -151,8 +151,10 @@ def test_menu_lifecycle_new_params_only_and_disabled_adas_reason(ready):
   assert f[3][REQUEST]['kind']==0x21
   menu.hide();assert f[3][MENU_TIME]==0
   assert 'DefenderWarningTestRequest' not in f[3]
-  menu.show();menu.pending=None;assert menu.select(menu.ADAS)
-  assert not menu.enabled() and 'inputs' in menu.description()
+  menu.show()
+  menu.pending = None
+  assert not menu.select('adas_m63')
+  assert 'adas_m63' not in dict(menu.choices())
 
 
 def test_token_wrap_and_restart_preserve_history(ready):
@@ -185,6 +187,7 @@ def test_native_params_successor_keys_preserve_types_and_have_no_executable_defa
 def test_expired_or_conflicting_gear_withdraws_manual(ready):
   f=ready;initialize(f);request(f,300_000_000);assert step(f,300_000_000)
   cp,cs,sm,params,alerts,x=f
+  x.clock = lambda: NOW + 500_000_000
   assert x.update(cp,cs,sm,NOW+500_000_000,identity=BUILD13,identity_stamp=NOW,controller_ready=True) is None
   assert x.manual is None
   assert not x._park_fresh(NOW+500_000_000)

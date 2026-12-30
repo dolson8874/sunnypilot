@@ -50,16 +50,17 @@ def test_warning_and_vehicle_gates_prevent_draw_calls(monkeypatch):
   assert not calls
 
 
-def test_prompt_bits_remain_independent_and_do_not_become_a_launch_permission(monkeypatch):
+def test_current_pedal_and_prompt_do_not_overwrite_the_history_line(monkeypatch):
   monkeypatch.setattr(module, 'tr', lambda s: s)
   c = StockAccObservation(epoch=EPOCH)
   s = feed(c, 0)
   s['restartPromptRaw'] = [1, 1]
-  assert module.display_lines(status(s), EPOCH, EPOCH)[1] == 'Restart prompt candidate (1/1)'
+  assert module.display_lines(status(s), EPOCH, EPOCH)[1] == 'Partial stop history'
   s['restartPromptRaw'] = [0, 1]
   assert module.display_lines(status(s), EPOCH, EPOCH)[1] == 'Partial stop history'
   s['gasBinary'] = 1
-  assert module.display_lines(status(s), EPOCH, EPOCH)[1] == 'Pedal observed'
+  s['brakeBinary'] = True
+  assert module.display_lines(status(s), EPOCH, EPOCH)[1] == 'Partial stop history'
 
 
 def test_display_option_changes_only_drawing_and_larger_text_keeps_warning_expiry(monkeypatch):
@@ -90,8 +91,8 @@ def test_display_option_changes_only_drawing_and_larger_text_keeps_warning_expir
   values[module.DISPLAY_PARAM] = True
   now[0] += .6
   r.render(rect)
-  assert len(labels) == 2 and [item[2] for item in labels] == [26, 21]
-  assert boxes[0].height == 66 and boxes[0].width <= rect.width
+  assert len(labels) == 2 and [item[2] for item in labels] == [26, 26]
+  assert boxes[0].height == 71 and boxes[0].width <= rect.width
   assert labels[0][0].y + labels[0][0].height <= labels[1][0].y
   assert labels[1][0].y + labels[1][0].height <= boxes[0].y + boxes[0].height
   labels.clear()
@@ -105,3 +106,56 @@ def test_display_option_changes_only_drawing_and_larger_text_keeps_warning_expir
   r.render(rect)
   assert not labels
   assert c.snapshot(EPOCH) == data  # Renderer did not advance observation/control state.
+
+
+def test_only_labelled_past_departure_gets_reading_time_and_repeated_draws_do_not_extend_it(monkeypatch):
+  monkeypatch.setattr(module, 'tr', lambda s: s)
+  _, data = scenario('res')
+  now = data['snapshotMonoTime']
+  text = module.StockAccText()
+
+  def current(offset=0, **changes):
+    stamp = now + offset
+    sample = dict(data, snapshotMonoTime=stamp,
+                  inputMonoTimes=[stamp if data['validMask'] & (1 << i) else 0
+                                  for i in range(len(data['inputMonoTimes']))])
+    sample.update(changes)
+    return status(sample), stamp
+
+  sample, stamp = current()
+  assert text.update(sample, stamp, stamp)[1] == 'Last restart: RES history'
+  deadline = text.until
+  for offset in range(100_000_000, 2_000_000_000, 100_000_000):
+    sample, stamp = current(offset, historyState='tracking', historyInputMask=0, historyComplete=True)
+    assert text.update(sample, stamp, stamp)[1] == 'Last restart: RES history'
+    assert text.until == deadline
+  sample, stamp = current(2_000_000_000, historyState='tracking', historyInputMask=0, historyComplete=True)
+  assert text.update(sample, stamp, stamp)[1] == 'Recording stop inputs'
+
+
+@pytest.mark.parametrize('change', ['expiry', 'channel', 'invalid_history', 'epoch', 'clock'])
+def test_readability_never_hides_expiry_invalidated_history_epoch_or_clock_change(monkeypatch, change):
+  monkeypatch.setattr(module, 'tr', lambda s: s)
+  _, data = scenario('res')
+  now = data['snapshotMonoTime']
+  text = module.StockAccText()
+  assert text.update(status(data), now, now)[1] == 'Last restart: RES history'
+  sample = dict(data)
+  if change == 'expiry':
+    assert text.update(status(sample), now + 300_000_000, now) is None
+  elif change == 'channel':
+    sample['validMask'] &= ~(1 << module.HUD)
+    assert text.update(status(sample), now, now)[1] == 'Waiting for current ACC data'
+  elif change == 'invalid_history':
+    sample['departureKind'] = 'unknown'
+    assert text.update(status(sample), now, now)[1] == 'Restart history unconfirmed'
+  else:
+    sample.update(historyState='tracking', historyInputMask=0, historyComplete=True)
+    if change == 'epoch':
+      sample['sourceEpoch'] += 1
+    else:
+      now -= 1
+      sample['snapshotMonoTime'] = now
+      sample['inputMonoTimes'] = [now if sample['validMask'] & (1 << i) else 0
+                                 for i in range(len(sample['inputMonoTimes']))]
+    assert text.update(status(sample), now, now)[1] == 'Recording stop inputs'

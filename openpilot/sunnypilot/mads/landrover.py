@@ -194,7 +194,8 @@ class LandroverMadsPolicy:
       if mads_enabled:
         events_sp.add(EventNameSP.silentLkasDisable)
       return
-    if (edge or button_request) and not braking and not mads_enabled and not self.pending_until_ns:
+    request_allowed = not braking or (button_request and not disengage and not pause)
+    if (edge or button_request) and request_allowed and not mads_enabled and not self.pending_until_ns:
       # One bounded wait per actual request; repeated ON reports cannot extend it.
       self.pending_until_ns = now_ns + 250_000_000
       self.pending_started_ns = now_ns

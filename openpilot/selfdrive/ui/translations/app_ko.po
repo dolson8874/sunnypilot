@@ -2675,6 +2675,10 @@ msgstr "재출발 표시 후보"
 msgid "No restart observed"
 msgstr "재이동 관측 전"
 
+#: ../landrover/stock_acc.py
+msgid "Waiting for current ACC data"
+msgstr "ACC 수신 대기"
+
 #: openpilot/selfdrive/ui/landrover/settings.py
 msgid "Vehicle CAN reception is not ready."
 msgstr "차량 CAN 수신을 확인하세요."

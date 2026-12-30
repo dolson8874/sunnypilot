@@ -1,10 +1,10 @@
-"""Build13 UI/host trial lifecycle using production DBC; no hardware output."""
+"""Physical ADAS lifecycle using production DBC; no hardware output."""
 import pytest
 
 from opendbc.can.packer import CANPacker
 from opendbc.car.structs import car
 from opendbc.car.landrover.landrovercan import defender_adas_crc8
-from opendbc.car.landrover.warning_runtime_can import BUILD13
+from opendbc.car.landrover.warning_runtime_can import BUILD13, BUILD15
 from openpilot.selfdrive.car.landrover.tests.test_vehicle_warning import ready as _ready, request
 from openpilot.selfdrive.car.landrover.tests.test_warning_test import NOW
 from openpilot.selfdrive.car.landrover.vehicle_warning import STATUS, MENU_TIME
@@ -25,7 +25,7 @@ def inputs(down=False, *, gear=3, wheel=0, gas=0, brake=0):
   return frames
 
 
-def tick(f, ms, *, down=False, frames=None, warning=False, menu=True, identity=BUILD13):
+def tick(f, ms, *, down=False, frames=None, warning=False, menu=False, identity=BUILD13):
   cp, cs, sm, params, alerts, bridge = f
   now = NOW + ms * 1_000_000
   cs.gearShifter = car.CarState.GearShifter.drive
@@ -42,8 +42,8 @@ def tick(f, ms, *, down=False, frames=None, warning=False, menu=True, identity=B
 
 def arm(f):
   assert tick(f, 0) is None and tick(f, 200) is None
-  request(f, 300_000_000, kind=0x40)
-  assert tick(f, 300) is None and f[3][STATUS]['adasArmed']
+  assert f[3][STATUS]['adasArmed']
+  assert f[3][MENU_TIME] == 0
 
 
 def start(f):
@@ -54,7 +54,7 @@ def start(f):
   return command
 
 
-def test_prepare_requires_a_new_release_press_and_keeps_one_token_beyond_two_seconds(ready):
+def test_eligible_context_requires_a_new_release_press_and_keeps_one_token_beyond_two_seconds(ready):
   arm(ready)
   assert tick(ready, 510, down=True) is None  # Initial/held is not a new press.
   assert tick(ready, 550) is None
@@ -65,7 +65,40 @@ def test_prepare_requires_a_new_release_press_and_keeps_one_token_beyond_two_sec
   assert ready[3][STATUS]['token'] == cmd.token
 
 
-@pytest.mark.parametrize('change', ['moving', 'reverse', 'gas', 'brake', 'missing', 'bad_button', 'menu', 'warning', 'identity'])
+def test_entering_context_with_button_held_cannot_replay_an_old_press(ready):
+  assert tick(ready, 0, down=True) is None
+  assert tick(ready, 200, down=True) is None
+  for ms in (410, 500, 700):
+    assert tick(ready, ms, down=True) is None
+  assert tick(ready, 750) is None
+  assert tick(ready, 790, down=True).kind == 0x40
+
+
+@pytest.mark.parametrize('identity', [BUILD13, BUILD15])
+def test_supported_firmware_uses_physical_button_with_no_menu_or_saved_request(ready, identity):
+  assert tick(ready, 0, identity=identity) is None
+  assert tick(ready, 200, identity=identity) is None
+  assert tick(ready, 410, identity=identity) is None
+  command = tick(ready, 450, down=True, identity=identity)
+  assert command.kind == 0x40
+  assert ready[3][MENU_TIME] == 0
+  from openpilot.selfdrive.car.landrover.vehicle_warning import REQUEST
+  assert REQUEST not in ready[3]
+
+
+def test_warning_recovery_requires_a_release_after_the_new_context_bound(ready):
+  command = start(ready)
+  assert tick(ready, 700, down=True, warning=True).kind == 0x30
+  assert not ready[3][STATUS]['adasArmed']
+  assert not ready[3][STATUS]['adasEligible']
+  assert tick(ready, 800, down=True) is None
+  assert tick(ready, 1100, down=True) is None
+  assert tick(ready, 1140) is None
+  fresh = tick(ready, 1180, down=True)
+  assert fresh.kind == 0x40 and fresh.token != command.token
+
+
+@pytest.mark.parametrize('change', ['moving', 'reverse', 'gas', 'brake', 'missing', 'bad_button', 'warning', 'identity'])
 def test_context_change_withdraws_without_automatic_replay(ready, change):
   start(ready)
   kw = {}
@@ -79,7 +112,6 @@ def test_context_change_withdraws_without_automatic_replay(ready, change):
     a, d, b = frames[-1]
     frames[-1] = a, bytes([d[0] ^ 1]) + d[1:], b
     kw['frames'] = frames
-  elif change == 'menu': kw['menu'] = False
   elif change == 'warning': kw['warning'] = True
   elif change == 'identity': kw['identity'] = (2, 0, 0, 11)
   cmd = tick(ready, 800, **kw)
@@ -90,13 +122,16 @@ def test_context_change_withdraws_without_automatic_replay(ready, change):
   assert tick(ready, 1400) is None
 
 
-def test_manual_cancel_does_not_disable_stock_acc_or_change_steering(ready):
-  start(ready)
+def test_retired_menu_request_cannot_start_or_cancel_physical_button_lifecycle(ready):
+  command = start(ready)
   request(ready, 800_000_000, kind=0x40, action='cancel')
-  assert tick(ready, 800, down=True) is None
-  assert not ready[3][STATUS]['adasArmed']
+  assert tick(ready, 800, down=True) == command
+  assert ready[3][STATUS]['adasArmed']
   assert ready[1].cruiseState.enabled and not ready[2]['carControl'].latActive
-  assert tick(ready, 900, down=True) is None
+  request(ready, 900_000_000, kind=0x40)
+  assert tick(ready, 900, down=True) == command
+  assert tick(ready, 1000, frames=inputs(True, brake=1)) is None
+  assert not ready[3][STATUS]['adasArmed']
 
 
 def test_stock_acc_permission_is_not_mistaken_for_active_openpilot_actuation(ready):
@@ -107,26 +142,27 @@ def test_stock_acc_permission_is_not_mistaken_for_active_openpilot_actuation(rea
   assert start(ready).kind == 0x40
 
 
-def test_adas_menu_can_prepare_and_cancel_separately_from_c1_park_conditions(ready):
+def test_adas_is_not_a_menu_choice_and_closing_menu_does_not_change_it(ready):
   tick(ready, 0)
   tick(ready, 200)
   params = ready[3]
   assert params[STATUS]['adasEligible'] and not params[STATUS]['eligible']
   menu = WarningTestMenu(params, clock=lambda: NOW + 210_000_000)
   menu.show()
-  assert menu.select(menu.ADAS)
-  assert menu.enabled() and menu.mode_available()
-  menu.click()
-  assert tick(ready, 300) is None and params[STATUS]['adasArmed']
-  menu.mode = menu.ADAS
+  assert 'adas_m63' not in dict(menu.choices())
+  assert not menu.select('adas_m63')
+  assert not menu.enabled() and not menu.active()
+  assert tick(ready, 300, menu=True) is None and params[STATUS]['adasArmed']
   menu.clock = lambda: NOW + 410_000_000
   menu.tick()
-  assert menu.active() and menu.enabled()
   menu.hide()
-  assert tick(ready, 510, menu=False) is None and not params[STATUS]['adasArmed']
+  assert tick(ready, 510, menu=False) is None and params[STATUS]['adasArmed']
+  assert tick(ready, 550, down=True).kind == 0x40
+  assert not menu.active()
 
 
-def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready):
+@pytest.mark.parametrize('lateral', [False, True])
+def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready, lateral):
   from opendbc.can.dbc import DBC
   from opendbc.car import structs
   from opendbc.car.landrover.interface import CarInterface
@@ -134,6 +170,9 @@ def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready):
   from opendbc.safety.tests.test_landrover_adas_hold import prepared
   from opendbc.safety.tests.libsafety import libsafety_py
 
+  ready[2]['carControl'].enabled = lateral
+  ready[2]['carControl'].latActive = lateral
+  ready[2]['pandaStates'][0].controlsAllowedLateral = lateral
   command = start(ready)
   cp, cs, sm, _, _, _ = ready
   cp_sp = CarInterface.get_non_essential_params_sp(cp, cp.carFingerprint)
@@ -146,6 +185,7 @@ def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready):
   msg = DBC('landrover_defender_2023').name_to_msg['HUD_OP_TO_FLEXRAY']
   native = native_fixture.__wrapped__()
   prepared(native)
+  native.set_controls_allowed_lateral(lateral)
   count = 0
   for before, after in zip(base, actual, strict=True):
     if after[0] == msg.address:
@@ -156,19 +196,32 @@ def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready):
     else:
       assert before == after
   assert count == 1
+  assert bool(native.get_controls_allowed_lateral()) == lateral
 
 
-def test_adas_blocked_lateral_permission_has_acc_on_specific_guidance(ready):
-  tick(ready,0);tick(ready,200)
-  ready[2]['pandaStates'][0].controlsAllowedLateral=True
-  tick(ready,210)
-  menu=WarningTestMenu(ready[3],clock=lambda:NOW+220_000_000)
-  menu.show();assert menu.select(menu.ADAS)
-  assert not menu.enabled()
-  description=menu.description()
-  assert 'ACC' in description and 'LKAS/MADS' in description
-  assert 'cruise control before testing' not in description
-  assert not ready[3][STATUS]['adasEligible']
+@pytest.mark.parametrize('permission,active', [(False, False), (True, False), (True, True), (False, True)])
+def test_adas_button_admission_does_not_change_lkas_or_require_a_menu(ready, permission, active):
+  cc = ready[2]['carControl']
+  panda = ready[2]['pandaStates'][0]
+  cc.enabled = cc.latActive = active
+  panda.controlsAllowedLateral = permission
+  command = start(ready)
+  assert ready[3][STATUS]['adasEligible'] and ready[3][STATUS]['adasArmed']
+  assert tick(ready, 700, down=True) == command
+  assert cc.latActive == active and panda.controlsAllowedLateral == permission
+  assert tick(ready, 800, down=True, warning=True).kind == 0x30
+  assert not ready[3][STATUS]['adasArmed']
+  assert cc.latActive == active and panda.controlsAllowedLateral == permission
+
+
+def test_openpilot_longitudinal_actuation_still_blocks_adas_with_lkas_active(ready):
+  ready[2]['carControl'].latActive = True
+  ready[2]['carControl'].longActive = True
+  ready[2]['pandaStates'][0].controlsAllowedLateral = True
+  for ms, down in [(0, False), (200, False), (510, False), (550, True)]:
+    assert tick(ready, ms, down=down) is None
+  assert not ready[3][STATUS]['adasArmed']
+  assert ready[3][STATUS]['adasReason'] == 'DISENGAGE_REQUIRED'
 
 
 def test_hud_choices_and_description_do_not_claim_instrument_cluster_target(ready):

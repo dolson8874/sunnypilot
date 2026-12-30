@@ -30,13 +30,15 @@ NEUTRAL_NS = 200_000_000  # Existing receiver lease; not a stale-queue flush ACK
 
 
 class VehicleWarningBridge:
-  def __init__(self, params, *, started_ns=None, alert_source=None):
+  def __init__(self, params, *, started_ns=None, alert_source=None, clock=time.monotonic_ns):
     self.gear_message = DBC('landrover_defender_2023').name_to_msg['GearPRND']
     self.hud_message = DBC('landrover_defender_2023').name_to_msg['HUD_OP_TO_FLEXRAY']
     self.gear_stamp, self.gear_park = None, False
     self.params = params
     self.started = time.monotonic_ns() if started_ns is None else started_ns
     self.alert_source = alert_source
+    self.clock = clock
+    self.notified_low = None
     self.profile = None
     self.adas_inputs = HoldInputs(self.started)
     self.adas_armed = False
@@ -47,6 +49,7 @@ class VehicleWarningBridge:
     self.auto_enabled = None
     self.auto_poll_at = 0
     self.audio_context = None
+    self.audio_event_stamp = 0
     self.audio_published = 0
     self.audio_active = False
     self.audio_pending = None
@@ -89,6 +92,7 @@ class VehicleWarningBridge:
                 self.audio_echo = sent, published, stamp
               else:
                 self.audio_echo = None
+                self.notified_low = None
                 self.diagnostics.failed('warning_audio_tx_rejected', RuntimeError(), now)
               break
         self.adas_inputs.observe(address, bus, data, stamp, now)
@@ -132,7 +136,10 @@ class VehicleWarningBridge:
       return 'PEDAL_PRESSED'
     if not cs.cruiseState.enabled:
       return 'ACC_REQUIRED'
-    if cc.latActive or cc.longActive or p.controlsAllowedLateral:
+    # Stock-ACC trial admission is independent of an existing LKAS session.
+    # Do not enable/disable lateral controls here; openpilot longitudinal
+    # actuation is still incompatible with this stock-ACC-only request.
+    if cc.longActive:
       return 'DISENGAGE_REQUIRED'
     return 'READY'
 
@@ -220,20 +227,22 @@ class VehicleWarningBridge:
       from opendbc.car.landrover.warning_byte_can import VehicleTrialCommands
       if isinstance(command, VehicleTrialCommands):
         command = command.hud
-      if context is None or command != context[0] or now >= context[3]:
+      notified = context is not None and context[0] is None
+      if context is None or (not notified and command != context[0]) or now >= context[3]:
         self.audio_active = False  # The old receipt expires; do not queue a clear behind it.
         self.audio_sent.clear()
         self.audio_echo = None
         return
-      expected = command.dbc_values()
-      for address, data, bus in frames[:128]:
+      expected = command.dbc_values() if not notified else {}
+      for address, data, bus in (() if notified else frames[:128]):
         if (bus == 1 and address == self.hud_message.address and len(data) == self.hud_message.size
             and all(self.hud_message.sigs[name].get_raw_value(data) == value for name, value in expected.items())):
           self.audio_sent.append((bytes(data), now))
-      if self.audio_echo is None:
+      evidence = self.notified_low if notified else self.audio_echo
+      if evidence is None:
         return
-      sent, published, echoed = self.audio_echo
-      if (not 0 <= now - published < LEASE_NS or not published <= echoed <= now
+      sent, published, echoed = evidence[:3]
+      if ((not notified and not 0 <= now - published < LEASE_NS) or not published <= echoed <= now
           or not all(self.hud_message.sigs[name].get_raw_value(sent) == value for name, value in expected.items())):
         return
       if now - self.audio_published < 100_000_000 or now < self.audio_poll_at:
@@ -249,9 +258,17 @@ class VehicleWarningBridge:
           return
         self.audio_pending, self.audio_poll_at = None, 0
       _, alert, stamp, deadline, identity = context
-      receipt = {'controllerStartNs': self.started, 'firmwareIdentity': list(identity), 'alertType': alert,
-                 'alertNs': stamp, 'outputNs': now, 'validUntilNs': min(published + LEASE_NS, deadline), 'token': command.token,
-                 'txPublishedNs': published, 'txEchoNs': echoed, 'basis': 'PANDA_TX_ECHO_NO_ECU_ACK'}
+      token = self.notified_low[3] if notified else command.token
+      if not notified and alert == 'belowSteerSpeed/warning':
+        intent = self.proposal.consumed.get('belowSteerSpeed')
+        if intent is not None:
+          self.notified_low = (sent, published, echoed, token, intent.sound_event, intent.episode)
+      episode, sound_event = (self.notified_low[5], self.notified_low[4]) if notified else self.runtime_key
+      receipt = {'controllerStartNs': self.started, 'episode': episode, 'soundEvent': sound_event,
+                 'eventNs': self.audio_event_stamp, 'firmwareIdentity': list(identity), 'alertType': alert,
+                 'alertNs': stamp, 'outputNs': now, 'validUntilNs': min(now + LEASE_NS if notified else published + LEASE_NS, deadline), 'token': token,
+                 'txPublishedNs': published, 'txEchoNs': echoed,
+                 'basis': 'NOTIFIED_EVENT_ACTIVE_NO_ECU_ACK' if notified else 'PANDA_TX_ECHO_NO_ECU_ACK'}
       if self.params.put(ROUTE, receipt) not in (None, 0):
         raise OSError('Cannot publish vehicle warning audio route')
       self.audio_published, self.audio_active = now, True
@@ -271,7 +288,15 @@ class VehicleWarningBridge:
     p = None
     eligibility_reason, warning_reason = 'NEW_FIRMWARE_REQUIRED', 'NOT_EVALUATED'
     panda_faults = []
+    sources = None
     try:
+      # Poll first. A message produced during this poll must be checked against
+      # a clock sampled afterwards, not the caller's earlier card tick. Never
+      # advance the clock to a source stamp or relax genuine future/age checks.
+      if supported(identity):
+        sources = self._sources(sm)
+      now = self.clock()
+      available = supported(identity) and 0 <= now - identity_stamp < IDENTITY_NS
       enabled = self.auto_enabled
       if enabled is None or now >= self.auto_poll_at:
         enabled = automatic_enabled(self.params)
@@ -304,11 +329,15 @@ class VehicleWarningBridge:
           panda_faults = [str(fault)[:64] for fault in islice(p.faults, 8)]
         eligibility_reason = self._vehicle_reason(cp, cs, sm, now, onroad, controller_ready)
         ready = eligibility_reason == 'READY'
-        sources = self._sources(sm)
         prepared = self.preparation.prepare(sources, now, source_epoch=self.started, onroad=bool(ready))
         warning_reason = prepared.reason
         alert = sources['selfdriveState'].alertType
         selected_alert = alert
+        self.audio_event_stamp = sources.logMonoTime['onroadEvents']
+        low = self.proposal.consumed.get('belowSteerSpeed')
+        if (not enabled or not ready or self.proposal.blocked or low is None
+            or (self.notified_low is not None and self.notified_low[4] != low.sound_event)):
+          self.notified_low = None
         current = self.params.get(MENU_TIME)
         menu_visible = type(current) is int and self.started <= current <= now and now - current < 1_000_000_000
         if not ready or now < self.neutral_until:
@@ -322,7 +351,6 @@ class VehicleWarningBridge:
             warning_reason = 'AUTOMATIC_DISABLED'
           if not menu_visible:
             self.manual = None
-            self._cancel_adas('MENU_CLOSED')
           if warning is not None:
             self.manual = None  # Never queue a manual trial behind a warning.
             self._cancel_adas('WARNING_PRIORITY')
@@ -356,22 +384,29 @@ class VehicleWarningBridge:
             self.runtime_priority = 0
             if alert or prepared.reason in ('INVALID_OR_STALE', 'INVALID_SOURCE_STAMPS', 'OLD_OBSERVATION', 'CONFLICTING_OBSERVATION'):
               self.cancel(now, 'WARNING_OR_SOURCE_PREEMPTED')
-            elif self.adas_armed:
+            elif self.manual is not None and now < self.manual_until:
+              command, self.reason = self.manual, 'MANUAL_REQUESTED_NOT_ACKNOWLEDGED'
+            else:
+              self.manual = None
               reason = self._adas_reason(cs, sm['carControl'], p, now)
-              if reason != 'READY' or (self.adas_command is None and self.adas_inputs.arm_after is None):
-                self._cancel_adas(reason if reason != 'READY' else 'ADAS_INPUT_INVALID')
+              if reason != 'READY':
+                self._cancel_adas(reason)
+                self.reason = 'READY'
+              elif self.adas_armed and self.adas_command is None and self.adas_inputs.arm_after is None:
+                self._cancel_adas('ADAS_INPUT_INVALID')
                 self.reason = 'ADAS_CANCELLED'
               else:
+                # The physical button is the request. A menu or persisted
+                # request cannot arm it. Every new eligible context requires
+                # a fresh release followed by a press after the neutral bound.
+                if not self.adas_armed:
+                  self.adas_inputs.arm(now + NEUTRAL_NS)
+                  self.adas_armed = True
                 if self.adas_command is None and self.adas_inputs.take_edge(now) is not None:
                   self.adas_command = RuntimeCommand(0x40, self._token(), hold=True)
                 command = self.adas_command
                 self.reason = 'ADAS_HOLD_NOT_ACKNOWLEDGED' if command else 'ADAS_WAIT_RELEASE_PRESS'
                 self.adas_reason = self.reason
-            elif self.manual is not None and now < self.manual_until:
-              command, self.reason = self.manual, 'MANUAL_REQUESTED_NOT_ACKNOWLEDGED'
-            else:
-              self.manual = None
-              self.reason = 'READY'
           # Requests are fresh per-controller/identity, and never interpreted as
           # the retired legacy schema. Even a busy request is consumed/dropped.
           if now >= self.poll_at:
@@ -388,26 +423,17 @@ class VehicleWarningBridge:
                 self.last_issued = issued
                 fresh = (self.invalid_before < issued <= now and now - issued < REQUEST_NS
                          and pending['controllerStartNs'] == self.started and pending['firmwareIdentity'] == list(identity))
-                if fresh and pending['action'] == 'cancel':
+                if fresh and pending['kind'] not in (0x21, 0x22):
+                  # Retired ADAS menu requests never create/cancel the
+                  # independent physical-button lifecycle.
+                  self.reason = 'UNSUPPORTED_KIND'
+                elif fresh and pending['action'] == 'cancel':
                   self.manual = None
-                  self._cancel_adas('CANCELLED')
-                  if command is not None and command.kind not in (0x30, 0x31):
+                  if command is not None and command.kind in (0x21, 0x22):
                     command = None
                   self.reason = 'CANCELLED' if command is None else self.reason
                 elif fresh and menu_visible and now >= self.neutral_until:
-                  if pending['kind'] == 0x40:
-                    reason = self._adas_reason(cs, sm['carControl'], p, now)
-                    if command is not None or self.adas_armed or alert:
-                      self.reason = 'BUSY_REQUEST_DROPPED'
-                    elif reason != 'READY':
-                      self.adas_reason, self.reason = reason, 'ADAS_NOT_READY'
-                    else:
-                      self.adas_inputs.arm(now + NEUTRAL_NS)
-                      self.adas_armed = True
-                      self.adas_reason = self.reason = 'ADAS_WAIT_RELEASE_PRESS'
-                  elif pending['kind'] not in (0x21, 0x22):
-                    self.reason = 'UNSUPPORTED_KIND'
-                  elif command is not None or alert:
+                  if command is not None or alert:
                     self.reason = 'BUSY_REQUEST_DROPPED'
                   elif not self._manual_ready(cs, sm['carControl'], p, now):
                     self.reason = 'PARK_DISENGAGED_REQUIRED'
@@ -429,7 +455,16 @@ class VehicleWarningBridge:
             eligibility_reason = 'MENU_CLOSED'
           else:
             eligibility_reason = self._manual_reason(cs, sm['carControl'], p, now)
+        # A confirmed one-shot is not a currently playing vehicle sound.
+        # While the same fresh event remains present, avoid restarting the
+        # device prompt when another selected alert temporarily hid it.
+        if (ready and enabled and command is None and self.notified_low is not None and alert == 'belowSteerSpeed/warning'
+            and warning_reason == 'CONSUMED_UNTIL_CLEAR'):
+          self.audio_context = (None, alert, sources.logMonoTime['selfdriveState'],
+                                min(sources.logMonoTime['onroadEvents'] + 1_500_000_000,
+                                    sources.logMonoTime['selfdriveState'] + FRESH_NS), identity)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as error:
+      self.notified_low = None
       self.cancel(now, 'REQUEST_OR_STATE_ERROR')
       ready = False
       eligibility_reason = 'REQUEST_OR_STATE_ERROR'
@@ -437,14 +472,15 @@ class VehicleWarningBridge:
       command = None
     manual_eligible = (available and ready and now >= self.neutral_until and self.reason == 'READY' and menu_visible
                        and self._manual_ready(cs, sm['carControl'], p, now))
-    adas_eligible = (available and ready and now >= self.neutral_until and self.reason == 'READY' and menu_visible
+    adas_eligible = (available and ready and now >= self.neutral_until and self.adas_armed
+                     and self.adas_reason in ('ADAS_WAIT_RELEASE_PRESS', 'ADAS_HOLD_NOT_ACKNOWLEDGED')
                      and self._adas_reason(cs, sm['carControl'], p, now) == 'READY')
     byte_command, byte_status = self.byte_sweep.update(
       self, cp, cs, sm, now, identity=identity, identity_stamp=identity_stamp,
       ready=ready and now >= self.neutral_until, menu_visible=menu_visible,
       hud_command=command, warning_reason=warning_reason)
     status = dict(controllerStartNs=self.started, firmwareIdentity=list(identity) if identity else None,
-                  supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22, 0x40] if available else [],
+                  supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22] if available else [],
                   adasSupported=available, adasEligible=bool(adas_eligible), adasArmed=self.adas_armed,
                   adasState=self.adas_reason,
                   adasReason=self.adas_reason if self.adas_armed else (self._adas_reason(cs, sm['carControl'], p, now) if ready else eligibility_reason),
@@ -474,7 +510,9 @@ class VehicleWarningBridge:
         self.cancel(now, 'STATUS_ERROR')
         self.diagnostics.failed('successor_status', error, now)
         return None
-    self.state_diagnostics.observe(status, now)
+    if not available:
+      self.notified_low = None
+    self.state_diagnostics.observe(status, now, source_stamps=sources.logMonoTime if sources is not None else None)
     if byte_command is not None:
       from opendbc.car.landrover.warning_byte_can import VehicleTrialCommands
       return VehicleTrialCommands(command, byte_command)

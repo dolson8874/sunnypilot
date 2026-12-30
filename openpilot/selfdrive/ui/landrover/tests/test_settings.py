@@ -331,7 +331,7 @@ def test_warning_mode_selector_replaces_sound_button_without_sending(panel, monk
   monkeypatch.setattr(module, 'MultiOptionDialog', dialog)
   monkeypatch.setattr(module.gui_app, 'push_widget', lambda widget: None)
   view._choose_warning_test()
-  assert len(dialogs[-1].options) == 7
+  assert len(dialogs[-1].options) == 6
   for mode, label in view._warning_test_menu.choices():
     dialogs[-1].selection = label
     dialogs[-1].callback(module.DialogResult.CONFIRM)
@@ -339,7 +339,7 @@ def test_warning_mode_selector_replaces_sound_button_without_sending(panel, monk
     assert not view._oem_warning_test.action_item.enabled  # No fresh onroad status.
   dialogs[-1].selection = dialogs[-1].options[0]
   dialogs[-1].callback(module.DialogResult.CANCEL)
-  assert view._warning_test_menu.mode == view._warning_test_menu.ADAS
+  assert view._warning_test_menu.mode == view._warning_test_menu.SWEEP
   for platform in (CAR.LANDROVER_DEFENDER_2023, CAR.RANGEROVER_VOGUE_2017, 'OTHER_CAR'):
     state.params.put('CarPlatformBundle', {'platform': platform}, block=True)
     assert selector.is_visible == (platform == CAR.LANDROVER_DEFENDER_2023)

@@ -88,7 +88,7 @@ def coupled(linked, monkeypatch, request):
     # The focused fixture supplies only HUD/button/brake; unrelated CAN parser presence is mocked healthy.
     cs.canValid = True
     cs.vEgo = speed / 3.6
-    cs.standstill = False
+    cs.standstill = speed == 0.
     sd.events.clear()
     sd.events_sp.clear()
     if speed <= 50.:
@@ -122,7 +122,7 @@ def coupled(linked, monkeypatch, request):
 
 
 @pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
-@pytest.mark.parametrize('flags', (0x50, 0xB0))
+@pytest.mark.parametrize('flags', (0x00, 0x50, 0xB0))
 def test_override_and_gray_hold_respect_selected_brake_mode(coupled, flags):
   update, interface, safety = coupled
   update(1, 0x1FB, 1, hud(0, 0xC0, 6), 55.)
@@ -349,3 +349,20 @@ def test_mode0_off_gray_does_not_turn_startup_or_recovery_on_into_requests(coupl
   update(160_001, 0x1FB, 1, hud(6, 0xC0, 0), 55.)
   _, engine, command = update(170_001, 0x1FB, 1, hud(7, 0x30, 3), 55.)
   assert engine.enabled and command.latActive
+
+
+@pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
+def test_stopped_explicit_request_does_not_bypass_the_actual_control_speed_gate(coupled):
+  update, _, safety = coupled
+  update(1, 0x1FB, 1, hud(0, 0xC0, 6), 0.)
+  update(5_001, 0x24, 0, bytes(8), 0.)
+  update(10_001, 0x84, 0, BRAKE, 0.)
+  cs, engine, command = update(20_001, 0x24, 0, ON, 0.)
+  assert cs.standstill
+  expected = engine.steering_mode_on_brake == 0
+  assert engine.active == expected and bool(safety.get_controls_allowed_lateral()) == expected
+  assert not command.latActive
+  _, engine, command = update(30_001, 0x84, 0, bytes(8), 0.)
+  assert engine.active == expected and not command.latActive
+  _, engine, command = update(40_001, 0x24, 0, ON, 55.)
+  assert engine.active == expected and command.latActive == expected

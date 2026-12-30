@@ -31,7 +31,7 @@ def test_new_menu_has_current_and_pending_probes_without_legacy_param_io():
   before = dict(params)
   menu = WarningTestMenu(params, clock=lambda: NOW)
   menu.show()
-  assert tuple(dict(menu.choices())) == (*PENDING_MODES, menu.C1_BOTH, menu.C1_HANDS, menu.COORDINATE, menu.SWEEP, menu.ADAS)
+  assert tuple(dict(menu.choices())) == (*PENDING_MODES, menu.C1_BOTH, menu.C1_HANDS, menu.COORDINATE, menu.SWEEP)
   for mode in Mode:
     assert menu.select(mode) == (mode in PENDING_MODES)
     assert not menu.enabled() and not menu.mode_available()

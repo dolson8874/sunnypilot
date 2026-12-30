@@ -187,8 +187,7 @@ class LegacyWarningTestMenu:
 
 
 class WarningTestMenu(LegacyWarningTestMenu):
-  """Device-local build13 C1 probes and explicit ADAS hold preparation."""
-  ADAS = 'adas_m63'
+  """Device-local C1/byte probes; the physical ADAS input has no menu."""
   C1_BOTH = 'fr31_m69'
   C1_HANDS = 'fr31_m70'
   COORDINATE = 'fr31_coordinate'
@@ -205,8 +204,7 @@ class WarningTestMenu(LegacyWarningTestMenu):
   def choices(self):
     return ((Mode.HUD_WARN_ICON2, tr('HUD warning icon A')), (Mode.HUD_WARN_ICON, tr('HUD warning icon B')),
             (self.C1_BOTH, 'WarnDriverHandleBoth (M69)'), (self.C1_HANDS, 'WarnningDriverHandle (M70)'),
-            (self.COORDINATE, tr('0x31 mod1/2 coordinate trial')), (self.SWEEP, tr('Automatic one-byte value trial')),
-            (self.ADAS, tr('ADAS restart trial')))
+            (self.COORDINATE, tr('0x31 mod1/2 coordinate trial')), (self.SWEEP, tr('Automatic one-byte value trial')))
 
   def select(self, mode):
     if not self.selection_enabled() or mode not in dict(self.choices()):
@@ -249,8 +247,8 @@ class WarningTestMenu(LegacyWarningTestMenu):
     self.visible, self.pending, self.status = False, None, None
 
   def active(self):
-    return bool(self.fresh() and (self.status.get('byteSweep', {}).get('running') or self.status.get('adasArmed') or
-                (self.status.get('active') and self.status.get('kind') in (0x21, 0x22, 0x40))))
+    return bool(self.fresh() and (self.status.get('byteSweep', {}).get('running') or
+                (self.status.get('active') and self.status.get('kind') in (0x21, 0x22))))
 
   def mode_available(self):
     if self.mode == self.SWEEP:
@@ -259,18 +257,18 @@ class WarningTestMenu(LegacyWarningTestMenu):
     return bool(kind is not None and self.fresh() and kind in self.status.get('supportedKinds', []))
 
   def _kind(self):
-    return {Mode.HUD_WARN_ICON2: 0x21, Mode.HUD_WARN_ICON: 0x22, self.ADAS: 0x40}.get(self.mode)
+    return {Mode.HUD_WARN_ICON2: 0x21, Mode.HUD_WARN_ICON: 0x22}.get(self.mode)
 
   def label(self):
     if self.active():
       return tr('Cancel test')
-    return tr('Prepare ADAS trial') if self.mode == self.ADAS else (tr('Start automatic trial') if self.mode == self.SWEEP else tr('Start test'))
+    return tr('Start automatic trial') if self.mode == self.SWEEP else tr('Start test')
 
   def enabled(self):
     if self.mode == self.SWEEP:
       return bool(self.visible and self.fresh() and self.pending is None and
                   (self.active() or (self.sweep_plan is not None and self.mode_available() and self.status.get('byteSweep', {}).get('eligible') is True)))
-    eligible = self.status.get('adasEligible') if self.status and self.mode == self.ADAS else (self.status or {}).get('eligible')
+    eligible = (self.status or {}).get('eligible')
     return bool(self.visible and self.fresh() and self.pending is None
                 and (self.active() or (eligible is True and self.mode_available())))
 
@@ -363,8 +361,6 @@ class WarningTestMenu(LegacyWarningTestMenu):
       draft = self.coordinate_trial
       chosen = f'0x31 / mod8={draft.selector} / {"I" if draft.byte_order == "intel" else "M"}{draft.start_bit}:{draft.size} / {self.coordinate_operation} raw={hex(draft.value)}. ' if draft else ''
       return chosen + tr('One payload byte only: choose OR or SET for the selected bits. CRC, counters and framing are protected. No vehicle request is sent.')
-    if self.mode == self.ADAS:
-      return tr('Keep stock ACC on and LKAS/MADS steering off. Stop in D with both pedals released, prepare, then release and press ADAS. Closing this menu cancels preparation.')
     return tr('White HUD warning triangle candidate (up to 2 seconds). No chime. The instrument cluster icon is unconfirmed.')
 
   def description(self):
@@ -385,18 +381,6 @@ class WarningTestMenu(LegacyWarningTestMenu):
       return tr('FPGA build13 or build14 must be received. Build6 cannot run the new tests.')
     if self.coordinate_pending():
       return tr('New FPGA coordinate-test support is required. No request is sent.')
-    if self.mode == self.ADAS:
-      if self.status.get('adasArmed'):
-        if self.status.get('active') and self.status.get('kind') == 0x40:
-          return tr('ADAS request is being sent. Vehicle response is unconfirmed. Cancel or close this menu to stop.')
-        return tr('Prepared: release and press ADAS. Keep this menu open. Vehicle response is unconfirmed.')
-      reason = self.status.get('adasReason', reason)
-      if reason in ('ADAS_INPUT_EXPIRED', 'ADAS_INPUT_INVALID'):
-        return tr('ADAS vehicle inputs are missing or expired. Wait for current data.')
-      if reason in ('DRIVE_REQUIRED', 'ACC_REQUIRED', 'ADAS_STOP_REQUIRED'):
-        return tr('ADAS trial requires D, active stock ACC and all four wheels stopped. Release both pedals and steering assistance.')
-      if self.status.get('adasEligible'):
-        return self.mode_description()
     if self.pending is not None or self.active():
       return tr('HUD icon request sent; vehicle output is unconfirmed. Cancel or wait for the 2-second limit.')
     if reason in ('STALE_STATE', 'STATE_CHECKS_INVALID'):
@@ -425,8 +409,6 @@ class WarningTestMenu(LegacyWarningTestMenu):
     if reason == 'PEDAL_PRESSED':
       return tr('Icon testing requires P, no pedal input, and disengaged assistance.')
     if reason == 'DISENGAGE_REQUIRED':
-      if self.mode == self.ADAS:
-        return tr('Keep stock ACC on and turn off LKAS/MADS steering assistance. Low-speed steering inactivity does not mean steering permission is off.')
       return tr('Turn off steering assistance and cruise control before testing.')
     if reason == 'WARNING_SOURCE_INVALID':
       return tr('Warning input is missing or expired. Wait for current data.')
