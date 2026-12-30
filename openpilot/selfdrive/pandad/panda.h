@@ -15,6 +15,7 @@
 #include "panda/board/can.h"
 #include "selfdrive/pandad/panda_comms.h"
 #include "selfdrive/pandad/can_irq_diagnostics.h"
+#include "selfdrive/pandad/panda_debug_log.h"
 
 #define USB_TX_SOFT_LIMIT   (0x100U)
 #define USBPACKET_MAX_SIZE  (0x40)
@@ -48,6 +49,9 @@ class Panda {
 private:
   std::unique_ptr<PandaCommsHandle> handle;
   CanIrqDiagnostics can_irq_diagnostics{true};
+  PandaDebugLog debug_log;
+  std::optional<bool> raw_ignition;
+  uint64_t raw_ignition_ns = 0;
 
 public:
   explicit Panda(std::string serial, bool external_red = false);
@@ -66,10 +70,13 @@ public:
   bool set_safety_model(cereal::CarParams::SafetyModel safety_model, uint16_t safety_param=0U);
   bool set_alternative_experience(uint16_t alternative_experience, uint16_t safety_param_sp=0U);
   std::string serial_read(int port_number = 0);
+  void forward_debug_logs(uint64_t now, bool onroad, bool logger_running, const std::string &log);
+  void finish_debug_logs(uint64_t now);
   void set_fan_speed(uint16_t fan_speed);
   uint16_t get_fan_speed();
   void set_ir_pwr(uint16_t ir_pwr);
   std::optional<health_t> get_state();
+  std::optional<bool> diagnostic_ignition(uint64_t now) const;
   void poll_can_irq_diagnostics(uint64_t now, bool onroad, std::optional<bool> ignition);
   std::optional<can_health_t> get_can_state(uint16_t can_number);
   void set_loopback(bool loopback);

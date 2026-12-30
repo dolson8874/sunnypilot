@@ -385,13 +385,14 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
   std::thread send_thread(can_send_thread, panda, fake_send);
 
   RateKeeper rk("pandad", 100);
-  SubMaster sm({"selfdriveState", "deviceState", "selfdriveStateSP"});
+  SubMaster sm({"selfdriveState", "deviceState", "selfdriveStateSP", "managerState"});
   PubMaster pm({"can", "pandaStates", "peripheralState"});
   PandaSafety panda_safety(panda);
   bool engaged = false;
   bool engaged_mads = false;
   bool is_onroad = false;
   bool always_offroad = false;
+  bool logger_running = false;
   std::optional<bool> ignition_on;
 
   // Main loop: receive CAN first, then process lower priority panda and peripheral state.
@@ -415,6 +416,14 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
       if (sm.updated("deviceState")) {
         is_onroad = sm["deviceState"].getDeviceState().getStarted();
       }
+      if (!sm.allAliveAndValid({"managerState"})) {
+        logger_running = false;
+      } else if (sm.updated("managerState")) {
+        logger_running = false;
+        for (auto process : sm["managerState"].getManagerState().getProcesses()) {
+          if (process.getName() == "loggerd" && process.getRunning()) logger_running = true;
+        }
+      }
       engaged_mads = process_mads_heartbeat(&sm);
       always_offroad = panda_safety.getOffroadMode();
       ignition_on = process_panda_state(panda, &pm, engaged, engaged_mads, is_onroad, spoofing_started, always_offroad);
@@ -433,10 +442,12 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
 
     // Never probe optional EP0 diagnostics onroad, with ignition on, or when
     // state is unknown. Onroad reports use an already observed offroad cache.
-    peripherals->poll_can_irq_diagnostics(nanos_since_boot(), is_onroad, ignition_on);
+    const uint64_t diagnostic_now = nanos_since_boot();
+    peripherals->poll_can_irq_diagnostics(diagnostic_now, is_onroad, panda->diagnostic_ignition(diagnostic_now));
 
     // Forward logs from panda to cloudlog if available
     std::string log = panda->serial_read();
+    panda->forward_debug_logs(nanos_since_boot(), is_onroad, logger_running, log);
     if (!log.empty()) {
       if (log.find("Register 0x") != std::string::npos) {
         // Log register divergent faults as errors
@@ -448,6 +459,8 @@ void pandad_run(Panda *panda, Panda *dos_peripherals = nullptr) {
 
     rk.keepTime();
   }
+
+  panda->finish_debug_logs(nanos_since_boot());
 
   // Close relay on exit to prevent a fault
   if ((dos_peripherals || (is_onroad && !engaged)) && panda->connected()) {

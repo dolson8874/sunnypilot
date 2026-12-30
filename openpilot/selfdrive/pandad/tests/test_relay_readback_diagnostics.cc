@@ -8,7 +8,7 @@ int main(int argc, char **argv) {
   assert(argc == 2);
   const int test = std::atoi(argv[1]);
   CanIrqDiagnostics monitor(true);
-  monitor.observe_uptime(100);
+  monitor.observe_health(100, 0, false);
   unsigned calls = 0, relay_calls = 0;
   uint64_t now = 0, last_read = 0;
   std::vector<std::string> logs;
@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     if (test == 6) onroad = true;
     if (test == 7) onroad = false;
     monitor.observe_onroad(onroad);
-    if (test == 8 && second == 26) monitor.observe_uptime(1);
+    if (test == 8 && second == 26) monitor.observe_health(1, 0, false);
     for (int i = 0; i < 20; i++) monitor.poll(now, test != 7, read, report);
   }
   if (test == 6 || test == 7) { assert(calls == 0 && logs.empty()); return 0; }

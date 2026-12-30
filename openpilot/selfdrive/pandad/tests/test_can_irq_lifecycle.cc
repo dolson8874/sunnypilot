@@ -9,6 +9,7 @@
 
 #include "panda/board/health.h"
 #include "selfdrive/pandad/can_irq_diagnostics.h"
+#include "selfdrive/pandad/panda_debug_log.h"
 
 static constexpr unsigned control_timeout_ms = 100;
 static int usb_result = LIBUSB_ERROR_TIMEOUT;
@@ -16,6 +17,8 @@ static unsigned usb_calls = 0, heartbeat_calls = 0;
 static std::vector<std::string> reports;
 static health_t health{};
 static bool linked = true;
+static uint64_t health_ns = 1000000000ULL;
+static uint64_t nanos_since_boot() { return health_ns; }
 static void report_log(const char *, const char *line) { reports.emplace_back(line); }
 static void error_log(const char *, ...) {}
 #define LOGW(...) report_log(__VA_ARGS__)
@@ -52,6 +55,10 @@ public:
   PandaUsbHandle usb;
   PandaUsbHandle *handle = &usb;
   CanIrqDiagnostics can_irq_diagnostics{true};
+  PandaDebugLog debug_log;
+  std::optional<bool> raw_ignition = false;
+  uint64_t raw_ignition_ns = 1000000000ULL;
+  std::optional<bool> diagnostic_ignition(uint64_t) const;
   bool connected() const { return linked && usb.connected; }
   void send_heartbeat(bool, bool) { heartbeat_calls++; }
   std::optional<health_t> get_state();
@@ -72,6 +79,34 @@ int main(int argc, char **argv) {
   int test = std::stoi(argv[1]);
   static_assert(sizeof(health_t) == 49);
   Panda panda;
+  panda.can_irq_diagnostics.observe_health(10, 0, false);
+  if (test == 18) {
+    usb_result = sizeof(health);
+    assert(panda.get_state().has_value());
+    assert(panda.diagnostic_ignition(health_ns) == false);
+    const auto before = usb_calls;
+    panda.poll_can_irq_diagnostics(health_ns + 500000000ULL, false, false);
+    assert(usb_calls == before && !panda.diagnostic_ignition(health_ns - 1).has_value());
+    return 0;
+  }
+  if (test == 15 || test == 16) {
+    usb_result = sizeof(health);
+    health.flags_pkt = HEALTH_FLAG_IGNITION_LINE;
+    assert(panda.get_state().has_value());
+    assert(panda.raw_ignition == true);
+    const auto before = usb_calls;
+    // Forced Offroad may pass false, but the raw health ignition is still ON.
+    panda.poll_can_irq_diagnostics(1000000000ULL, false, false);
+    assert(usb_calls == before);
+    if (test == 16) {
+      usb_result = 48;
+      assert(!panda.get_state().has_value() && !panda.raw_ignition.has_value());
+      const auto after = usb_calls;
+      panda.poll_can_irq_diagnostics(2000000000ULL, false, false);
+      assert(usb_calls == after);
+    }
+    return 0;
+  }
   if (test == 14) {
     unsigned long long now;
     unsigned onroad;
@@ -91,7 +126,10 @@ int main(int argc, char **argv) {
     if (test == 6) panda.hw_type = cereal::PandaState::PandaType::RED_PANDA;
     if (test == 7) linked = false;
     if (test == 8) ignition = false;
-    for (uint64_t i = 1; i <= 100; i++) panda.poll_can_irq_diagnostics(i * 1000000000ULL, onroad, ignition);
+    for (uint64_t i = 1; i <= 100; i++) {
+      panda.raw_ignition_ns = i * 1000000000ULL;
+      panda.poll_can_irq_diagnostics(i * 1000000000ULL, onroad, ignition);
+    }
     // Only test 2 and 8 are known idle DOS connections. Their first timeout
     // suspends further traffic; all other contexts perform no optional read.
     assert(usb_calls == ((test == 2 || test == 8) ? 1U : 0U));

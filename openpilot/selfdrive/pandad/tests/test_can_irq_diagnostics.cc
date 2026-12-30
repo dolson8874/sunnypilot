@@ -54,14 +54,14 @@ int main(int argc,char**argv) {
   return 0;
  }
  CanIrqDiagnostics monitor;
- monitor.observe_uptime(2000);
+ monitor.observe_health(2000, 0, false);
  if(test>=20) {
   unsigned reads=0;std::vector<std::string> lines;
   auto read=[&](uint16_t,uint8_t *,uint16_t)->int { reads++;return -7; };
   auto report=[&](const std::string &line){lines.push_back(line);};
   for(uint64_t second=1;second<=40;second++) {
    monitor.observe_onroad(test==20 || test==22 || (test==23 && second>=2 && second<8));
-   if(test==23 && second==10) monitor.observe_uptime(1);
+   if(test==23 && second==10) monitor.observe_health(1, 0, false);
    monitor.poll(second*1000000000ULL,test!=20 && test!=21,read,report);
   }
   if(test<=22) assert(reads==0 && lines.empty());
@@ -98,10 +98,10 @@ int main(int argc,char**argv) {
   if(test>=17) {
    // The offroad capture was already reported before this route opened.
    monitor.observe_onroad(second>=12 && (test!=19 || second<25 || second>=30));
-   if(test==18 && second==20){monitor.observe_uptime(1);reset=true;}
+   if(test==18 && second==20){monitor.observe_health(1, 0, false);reset=true;}
   }
   for(unsigned duplicate=0;duplicate<20;duplicate++) monitor.poll(second*1000000000ULL,true,read,report);
-  if(test==6 && second==20){monitor.observe_uptime(1);reset=true;}
+  if(test==6 && second==20){monitor.observe_health(1, 0, false);reset=true;}
  }
  assert(reads<=40);
  unsigned captures=0,errors=0;

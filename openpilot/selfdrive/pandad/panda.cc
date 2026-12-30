@@ -60,8 +60,16 @@ std::string Panda::serial_read(int port_number) {
   std::string ret;
   char buffer[USBPACKET_MAX_SIZE] = {};
 
-  while (true) {
-    int bytes_read = handle->control_read(0xb6, port_number, 0, (unsigned char *)buffer, USBPACKET_MAX_SIZE);
+  // A noisy MCU must not hold pandad's main loop indefinitely. Only the C3
+  // DOS path changes; unread bytes remain in the existing MCU debug ring.
+  const size_t limit = hw_type == cereal::PandaState::PandaType::DOS ? PandaDebugLog::CHUNK_BYTES : SIZE_MAX;
+  while (ret.size() < limit) {
+    const size_t capacity = std::min(size_t(USBPACKET_MAX_SIZE), limit - ret.size());
+    int bytes_read = handle->control_read(0xb6, port_number, 0, (unsigned char *)buffer, capacity);
+    if (bytes_read > int(capacity)) {
+      LOGE_100("Panda debug response invalid: received=%d expected_max=%zu", bytes_read, capacity);
+      break;
+    }
     if (bytes_read <= 0) {
       break;
     }
@@ -69,6 +77,19 @@ std::string Panda::serial_read(int port_number) {
   }
 
   return ret;
+}
+
+
+void Panda::forward_debug_logs(uint64_t now, bool onroad, bool logger_running, const std::string &log) {
+  if (hw_type != cereal::PandaState::PandaType::DOS) return;
+  debug_log.append(log, now, [this](uint32_t irq) { can_irq_diagnostics.observe_debug_irq(irq); });
+  debug_log.poll(now, onroad, logger_running, [](const std::string &line) { LOGW("%s", line.c_str()); });
+}
+
+void Panda::finish_debug_logs(uint64_t now) {
+  if (hw_type == cereal::PandaState::PandaType::DOS) {
+    debug_log.finish(now, [](const std::string &line) { LOGW("%s", line.c_str()); });
+  }
 }
 
 
@@ -97,17 +118,33 @@ std::optional<health_t> Panda::get_state() {
   health_t health{};
   int err = handle->control_read(0xd2, 0, 0, (unsigned char*)&health, sizeof(health));
   if (err == sizeof(health)) {
-    can_irq_diagnostics.observe_uptime(health.uptime_pkt);
+    raw_ignition_ns = nanos_since_boot();
+    raw_ignition = (health.flags_pkt & (HEALTH_FLAG_IGNITION_LINE | HEALTH_FLAG_IGNITION_CAN)) != 0U;
+    if (hw_type == cereal::PandaState::PandaType::DOS) {
+      debug_log.observe_uptime(health.uptime_pkt);
+      can_irq_diagnostics.observe_health(health.uptime_pkt, health.faults_pkt,
+        (health.flags_pkt & (HEALTH_FLAG_IGNITION_LINE | HEALTH_FLAG_IGNITION_CAN)) != 0U);
+    }
   } else {
+    raw_ignition.reset();
+    can_irq_diagnostics.invalidate_health();
     LOGE_100("Panda health response invalid: request=0xd2 expected=%zu received=%d", sizeof(health), err);
   }
   return err == sizeof(health) ? std::make_optional(health) : std::nullopt;
 }
 
+std::optional<bool> Panda::diagnostic_ignition(uint64_t now) const {
+  // Regular health is 10 Hz. A stalled loop must not reuse an old OFF sample.
+  if (!raw_ignition.has_value() || now < raw_ignition_ns || now - raw_ignition_ns >= 500000000ULL) return std::nullopt;
+  return raw_ignition;
+}
+
 void Panda::poll_can_irq_diagnostics(uint64_t now, bool onroad, std::optional<bool> ignition) {
   if (hw_type != cereal::PandaState::PandaType::DOS) return;
   can_irq_diagnostics.observe_onroad(onroad);
-  const bool known_idle = ignition.has_value() && !*ignition && connected();
+  const auto physical_ignition = diagnostic_ignition(now);
+  const bool known_idle = ignition.has_value() && !*ignition && physical_ignition.has_value() &&
+                          !*physical_ignition && connected();
   can_irq_diagnostics.poll(now, known_idle,
     [this](uint16_t index, uint8_t *data, uint16_t length) { return handle->can_irq_diagnostic_read(index, data, length); },
     [](const std::string &line) { LOGW("%s", line.c_str()); });

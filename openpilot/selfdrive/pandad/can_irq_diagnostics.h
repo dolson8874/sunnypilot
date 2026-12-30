@@ -9,7 +9,7 @@
 #include "panda/board/can_irq_snapshot.h"
 #include "panda/board/relay_readback_snapshot.h"
 
-// At most one 8/64-byte read/second and one scan per connection/MCU epoch.
+// At most one 8/64-byte read/second; initial scan and bounded new-fault recovery.
 // Read only with confirmed idle context; an optional failure stops the scan.
 class CanIrqDiagnostics {
 public:
@@ -33,6 +33,9 @@ public:
       observed_ns = {};
       session_ns = 0;
       scan_done = false;
+      requested_slots = attempted_slots = debug_seen_slots = 0;
+      seen_faults = 0;
+      raw_ignition_known = false;
       relay_scanned = false;
       relay_record = {};
       relay_observed_ns = 0;
@@ -41,6 +44,40 @@ public:
     }
     have_uptime = true;
     last_uptime = uptime;
+  }
+
+  // Observe only the unmodified regular health response, before forced Offroad
+  // or spoofed ignition changes. These calls perform no USB transfer.
+  void observe_health(uint32_t uptime, uint32_t faults, bool ignition) {
+    observe_uptime(uptime);
+    raw_ignition_known = true;
+    raw_ignition_on = ignition;
+    const uint32_t new_faults = (faults & 0x1cU) & ~seen_faults;  // MCU CAN1/2/3 fault bits.
+    seen_faults |= faults & 0x1cU;
+    for (uint8_t controller = 0; controller < 3; controller++) {
+      if ((new_faults & (1U << (controller + 2U))) != 0U) {
+        for (uint8_t kind = 0; kind < 3; kind++) request_slot(controller * 3U + kind);
+      }
+    }
+  }
+
+  void invalidate_health() { raw_ignition_known = false; }
+
+  void observe_debug_irq(uint32_t irq) {
+    // F4 CMSIS IRQ identities, not Panda wire buses. Same fault bit may cover
+    // another IRQ later; a new complete MCU first-report can request that slot.
+    for (uint8_t slot = 0; slot < CAN_IRQ_SNAPSHOT_COUNT; slot++) {
+      const uint16_t bit = uint16_t(1U << slot);
+      if (irq == f4_irqs[slot] && (debug_seen_slots & bit) == 0U) {
+        debug_seen_slots |= bit;
+        // A previously empty generic health-driven read is not a capture of
+        // this later, specifically identified first IRQ. Allow one such read.
+        if ((records[slot].flags & CAN_IRQ_SNAPSHOT_VALID) == 0U) {
+          attempted_slots &= uint16_t(~bit);
+          requested_slots |= bit;
+        }
+      }
+    }
   }
 
   template <typename Read, typename Report>
@@ -54,7 +91,8 @@ public:
       }
       if (relay_observed_ns) report_relay(now, true, report);
     }
-    if (was_onroad || !known_idle || suspended || unsupported || (now < next_read_ns)) return;
+    if (was_onroad || !known_idle || !raw_ignition_known || raw_ignition_on ||
+        suspended || unsupported || (now < next_read_ns)) return;
     // The one readback record takes priority over the nine-slot IRQ scan.
     if (relay_enabled && !relay_scanned && !relay_unsupported) {
       next_read_ns = now + 1000000000ULL;
@@ -82,7 +120,7 @@ public:
       }
       return;
     }
-    if (scan_done) return;
+    if (scan_done && requested_slots == 0U) return;
     next_read_ns = now + 1000000000ULL;
     if (!session_ns) session_ns = now;
     if (!discovered) {
@@ -104,16 +142,25 @@ public:
       return;
     }
     can_irq_snapshot_t record{};
-    int n = read(index, reinterpret_cast<uint8_t *>(&record), sizeof(record));
     uint8_t slot = index;
-    index++;
-    scan_done = index == CAN_IRQ_SNAPSHOT_COUNT;
+    if (scan_done) {
+      for (slot = 0; slot < CAN_IRQ_SNAPSHOT_COUNT; slot++) {
+        if ((requested_slots & (1U << slot)) != 0U) break;
+      }
+      attempted_slots |= uint16_t(1U << slot);
+    } else {
+      index++;
+      scan_done = index == CAN_IRQ_SNAPSHOT_COUNT;
+    }
+    requested_slots &= uint16_t(~(1U << slot));
+    int n = read(slot, reinterpret_cast<uint8_t *>(&record), sizeof(record));
     if (n != int(sizeof(record))) { suspend(now, report, "record", n); return; }
     const can_irq_snapshot_t empty{};
     if (memcmp(&record, &empty, sizeof(record)) == 0) return;  // not captured
     if (record.magic != CAN_IRQ_SNAPSHOT_MAGIC || record.version != CAN_IRQ_SNAPSHOT_VERSION ||
         record.size != sizeof(record) || record.index != slot || (record.flags & CAN_IRQ_SNAPSHOT_VALID) == 0U ||
-        (record.flags & ~7U) != 0U || record.can_number != slot / 3U || record.irq >= 102U ||
+        (record.flags & ~7U) != 0U || record.can_number != slot / 3U || record.irq != f4_irqs[slot] ||
+        record.fault != (1U << (slot / 3U + 2U)) ||
         record.nvic_enabled > 1U || record.nvic_pending > 1U || record.count <= record.limit) {
       suspend(now, report, "invalid_record", n);
       return;
@@ -125,6 +172,11 @@ public:
   }
 
 private:
+  void request_slot(uint8_t slot) {
+    if ((records[slot].flags & CAN_IRQ_SNAPSHOT_VALID) == 0U &&
+        (attempted_slots & (1U << slot)) == 0U) requested_slots |= uint16_t(1U << slot);
+  }
+  inline static constexpr std::array<uint32_t, CAN_IRQ_SNAPSHOT_COUNT> f4_irqs{19, 20, 22, 63, 64, 66, 74, 75, 77};
   template <typename Report>
   void report_relay(uint64_t now, bool cached, Report report) {
     const auto &r = relay_record;
@@ -183,6 +235,9 @@ private:
   uint64_t relay_observed_ns = 0;
   bool have_uptime = false, discovered = false, unsupported = false;
   bool was_onroad = false, replay_cached = false, suspended = false, scan_done = false;
+  bool raw_ignition_known = false, raw_ignition_on = false;
+  uint16_t requested_slots = 0, attempted_slots = 0, debug_seen_slots = 0;
+  uint32_t seen_faults = 0;
   uint32_t last_uptime = 0;
   uint8_t index = 0;
   uint64_t next_read_ns = 0, next_error_ns = 0, session_ns = 0;

@@ -46,7 +46,7 @@ def lifecycle_native(tmp_path_factory):
     "panda_usb.cc": ["void PandaUsbHandle::mark_failed(", "int PandaUsbHandle::control_read(",
                      "int PandaUsbHandle::can_irq_diagnostic_read("],
     "panda.cc": ["std::optional<health_t> Panda::get_state(", "std::optional<can_health_t> Panda::get_can_state(",
-                 "void Panda::poll_can_irq_diagnostics("],
+                 "std::optional<bool> Panda::diagnostic_ignition(", "void Panda::poll_can_irq_diagnostics("],
     "pandad.cc": ["std::optional<bool> process_panda_state("],
   }
   bodies = []
@@ -64,7 +64,7 @@ def lifecycle_native(tmp_path_factory):
   return binary
 
 
-@pytest.mark.parametrize("case", range(14))
+@pytest.mark.parametrize("case", [*range(14), 15, 16, 18])
 def test_optional_guard_health_failure_and_new_connection(lifecycle_native, case):
   run = subprocess.run([str(lifecycle_native), str(case)], text=True, capture_output=True)
   assert run.returncode == 0, run.stderr
