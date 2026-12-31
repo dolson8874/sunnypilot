@@ -140,6 +140,15 @@ int main(int argc,char **argv) {
     logs.finish(PandaDebugLog::RETAIN_NS+3,report);
     assert(irqs.empty() && reports.size()==1 && reports[0].find("expired_partials=1")!=std::string::npos);return 0;
   }
+  if(test==17) {
+    const std::string line=std::string(CAN_SERVICE_DEBUG_PREFIX)+" slot=0x00000002 timer_us=0x000000ff esr=0xff000023 post_msr=0x00000000\n";
+    for(char c:line)logs.append(std::string(1,c),1,irq);
+    logs.append(line,2,irq); // Identical second MCU pass is deduplicated.
+    logs.poll(SECOND,false,false,report);assert(reports.empty() && irqs.empty());
+    replay(2*SECOND);
+    assert(reports.size()==3 && reports[0].find("CAN service replay v=1")!=std::string::npos);
+    assert(reports.back().find("duplicate_lines=1")!=std::string::npos);return 0;
+  }
   assert(test==15);logs.append(first(),1,irq);replay();auto count=reports.size();
   for(int i=0;i<1000;i++)logs.poll(5*SECOND+i*1000000ULL,true,true,report);
   assert(reports.size()==count); // repeated draw/health ticks cannot replay endlessly

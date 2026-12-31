@@ -44,15 +44,29 @@ def notified(f):
   initialize(f)
   receipt(f)
   # End of the one-shot. An existing sender's neutral guard is preserved.
-  for offset in (2_300_000_000, 2_550_000_000):
-    assert step(f, offset, events=('belowSteerSpeed',), alert='belowSteerSpeed/warning') is None
-    f[-1].report_output(None, [], NOW + offset)
+  for offset in range(350_000_000, 2_550_000_001, 50_000_000):
+    command = step(f, offset, events=('belowSteerSpeed',), alert='belowSteerSpeed/warning')
+    current_output(f, command, offset)
+  assert command is None
   return NOW + 2_550_000_000
+
+
+def current_output(f, command, offset):
+  from opendbc.can.packer import CANPacker
+  from opendbc.car.landrover.landrovercan import create_hud_command_defender
+  frame = create_hud_command_defender(CANPacker('landrover_defender_2023'), False, False,
+                                     (offset // 40_000_000) % 256, 0, 0,
+                                     warning_test=command, warning_test_supported=True)
+  now = NOW + offset
+  f[-1].report_output(command, [frame], now)
+  a, data, bus = frame
+  f[-1].observe([(now, [(a, data, bus + 128)])], now)
+  f[-1].report_output(command, [], now)
 
 
 def test_confirmed_one_shot_and_currently_playing_are_distinct_receipts(ready):
   now = notified(ready)
-  r = ready[3][ROUTE]
+  r = ready[3][ROUTE]['receipt']
   assert r['basis'] == 'NOTIFIED_EVENT_ACTIVE_NO_ECU_ACK'
   assert r['txEchoNs'] < now - LEASE_NS
   audio = VehicleWarningAudio(ready[3])
@@ -91,6 +105,9 @@ def test_higher_alert_does_not_rearm_the_continuous_low_speed_one_shot(ready):
   now = notified(ready)
   step(ready, now - NOW + 150_000_000, events=('belowSteerSpeed',), alert='steerUnavailable/immediateDisable')
   assert ready[-1].audio_context is None
+  offset = now - NOW + 300_000_000
+  step(ready, offset, events=('belowSteerSpeed',), alert='steerUnavailable/immediateDisable')
+  current_output(ready, None, offset)
   offset = now - NOW + 400_000_000
   assert step(ready, offset, events=('belowSteerSpeed',), alert='belowSteerSpeed/warning') is None
   ready[-1].report_output(None, [], NOW + offset)
@@ -117,3 +134,4 @@ def test_audio_decision_diagnostics_coalesce_without_touching_callback_io():
   assert d.first is not None and d.latest is not None
   d.observe('FALLBACK', 'OTHER', NOW + 5_000_000_000)
   assert len(rows) == 2 and d.first is None and d.latest is None
+  assert rows[-1][1]['basis'] == 'PUBLISHED_SOUND_FIELD_NOT_SPEAKER_ACK'

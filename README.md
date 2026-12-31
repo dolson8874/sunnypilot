@@ -1157,6 +1157,17 @@ These are host observations, not vehicle acceptance or proof of movement.
 This tests an M63 context hypothesis, not a proven launch permission or RES
 button transmitter. Opening or closing the warning-test menu does not arm it.
 
+For supported Defender warnings with vehicle replacement enabled, the selected
+`selfdriveState.alertSound` is set to `none` before publication under a current
+vehicle-routing lease. The alert type, text, priority, visual warning, events and
+vehicle HUD request remain unchanged. Normal HUD transport readiness is checked
+in advance; a new warning does not wait for its own TX echo to suppress comma's
+first tone. Routing is separate from transport receipts and is not a speaker ACK.
+There is no additional soundd callback mute. Unsupported/unmapped warnings,
+OFF, real routing expiry or output failure use comma audio. A failover keeps
+comma ownership until that event clears, avoiding mid-tone ownership switching.
+Old display-only alert retention does not restart a delegated one-shot.
+
 The reviewed low-speed/driver-monitoring warning mapping remains. C1/sound
 requests use2s bounds; fresh LEVEL display and same-token ADAS hold have their
 own lease policies. Logical pulse windows do not prove physical beep counts.
@@ -1257,3 +1268,41 @@ within its observed MCU epoch and with matching slot/MCU timestamps. GPIO regist
 state does not prove wiring or ACK behavior. Initialization phase 4 means the
 safety configuration call returned, not that hardware initialization succeeded.
 The 64-byte v1 snapshot and older host/firmware behavior remain compatible.
+
+### C3 Defender automatic offroad journal snapshots
+
+After an onroad-to-offroad transition, this C3 FlexRay WIP saves the current
+kernel journal and system journal under `/data/log/landrover-journal/capture-*/`.
+The folder includes `kernel.log`, `journal.log`, and `metadata.json` linking the
+observed route, bootlog, kernel boot ID, command results, and any missing bytes.
+It requires either an explicit Defender selection or valid Defender CarParams
+received during that drive. Initial offroad startup and other vehicles/devices
+do not trigger a snapshot. No Panda connection or CAN command is added.
+
+Saving runs in a background worker and is cancelled when onroad resumes. Each
+command has a five-second read deadline and a 16 MiB input cap; each log retains
+up to 1 MiB from its beginning and 1 MiB from its end, with an explicit gap marker.
+Partial, failed, and interrupted captures are not reported as complete. Captures
+are limited to one per 30 seconds, with one worker and no pending queue. The last
+eight owned capture folders are retained (about 32 MiB plus metadata and one
+in-progress folder); other log and recording folders are not deleted.
+
+These are local diagnostic files, separate from rlog and the initial bootlog.
+Wait for the saved-result log before rebooting when possible. Unexpected power
+loss or a reboot before capture finishes can leave a partial snapshot. The feature
+does not restore journals from earlier boots that were already lost. A folder
+ending in `.partial` is interrupted even if its metadata says the data reads ended.
+
+### Native capture failure provenance
+
+FlexRay native diagnostics keep the first operational failure separately from
+SPI counters, follow-up read errors, and shutdown cleanup. Fatal USB reads retain
+the actual libusb code and native monotonic timestamp. Stream failures retain
+the last real USB observation separately; a buffered remainder does not replace
+that observation. A stream timeout is not automatically a USB disconnection.
+
+The bounded stderr bridge forwards these records through the existing cloudlog
+path. `errno_valid=0` means `observed_errno` is diagnostic context, not a verified
+POSIX cause. Older records without the flag remain unverified. Normal socket/file
+summaries do not replace the capture error. No USB probe, modem service change,
+CAN command, SPI clock change, or additional retry is introduced by this logging.

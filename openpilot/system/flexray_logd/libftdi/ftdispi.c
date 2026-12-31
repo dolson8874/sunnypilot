@@ -43,6 +43,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <time.h>
 #include "ftdispi.h"
 #include <errno.h>
@@ -90,11 +91,15 @@
 
 static int spi_write_exact(struct ftdispi_context *fsc, const unsigned char *data, int size) {
   if (fsc->stream_error) return -1;
+  errno = 0;
   int written = ftdi_write_data(&fsc->fc, data, size);
   if (written != size) {
     int saved = errno;
-    fprintf(stderr, "native stage=command_write rc=%d expected=%d errno=%d strerror=%s libftdi=%s\n",
-            written, size, saved, strerror(saved), ftdi_get_error_string(&fsc->fc));
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    fprintf(stderr, "native stage=command_write rc=%d expected=%d errno=0 errno_valid=0 observed_errno=%d "
+            "monotonic_ns=%llu libftdi=%s\n", written, size, saved,
+            (unsigned long long)now.tv_sec * 1000000000ULL + now.tv_nsec, ftdi_get_error_string(&fsc->fc));
     fsc->stream_error = FTDISPI_ERROR_LIB; errno = saved; return -1;
   }
   return written;
@@ -365,6 +370,8 @@ __dll int ftdispi_stream_read_some(struct ftdispi_context *fsc, void *rbuf,
     if (saved_timeout <= 0 || saved_timeout > remaining_ms) fsc->fc.usb_read_timeout = remaining_ms;
   }
   unsigned buffered = fsc->fc.readbuffer_remaining;
+  bool real_usb = !buffered && fsc->fc.usb_dev && fsc->fc.readbuffer &&
+                  fsc->fc.readbuffer_chunksize && fsc->fc.max_packet_size >= 2;
   int usb_error = 0;
   struct timespec usb_start;
   clock_gettime(CLOCK_MONOTONIC, &usb_start);
@@ -372,6 +379,9 @@ __dll int ftdispi_stream_read_some(struct ftdispi_context *fsc, void *rbuf,
   fsc->fc.usb_read_timeout = saved_timeout;
   clock_gettime(CLOCK_MONOTONIC, &end);
   if (!buffered) {
+    fsc->stream_last_usb_code = usb_error;
+    fsc->stream_last_usb_valid = real_usb;
+    fsc->stream_last_usb_at = end;
     fsc->stream_usb_calls++;
     fsc->stream_usb_read_ns += stream_ns(end) - stream_ns(usb_start);
     if (n >= 0) fsc->stream_usb_payload_bytes += n + fsc->fc.readbuffer_remaining;

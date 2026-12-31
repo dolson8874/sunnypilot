@@ -11,11 +11,13 @@ from openpilot.selfdrive.car.landrover.tests.test_warning_test import Store
 from openpilot.selfdrive.car.landrover.warning_audio import ENABLED, LEASE_NS, ROUTE
 from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningAudioDiagnostics
 from openpilot.selfdrive.ui import soundd
-from openpilot.selfdrive.ui.landrover.warning_audio import VehicleWarningAudio
+from openpilot.selfdrive.car.landrover.published_warning_audio import DefenderPublishedAudio
+from openpilot.selfdrive.selfdrived.events import Events
+from opendbc.car.landrover.values import CAR
 
 
 @pytest.mark.parametrize('case', ('healthy', 'invalid', 'stale', 'expired', 'different_alert', 'disabled'))
-def test_twenty_hz_loop_mutes_only_a_current_valid_vehicle_receipt(monkeypatch, case):
+def test_twenty_hz_loop_plays_the_published_sound_without_callback_muting(monkeypatch, case):
   class EndLoop(Exception):
     pass
 
@@ -23,8 +25,9 @@ def test_twenty_hz_loop_mutes_only_a_current_valid_vehicle_receipt(monkeypatch, 
   params = Store(IsOffroad=False)
   sound = soundd.Soundd.__new__(soundd.Soundd)
   sound.enabled = False  # Quiet Mode disabled, as for ordinary prompt playback.
-  sound.vehicle_warning_audio = VehicleWarningAudio(params)
-  sound.vehicle_warning_audio.diagnostics = WarningAudioDiagnostics(logger=lambda *args, **kwargs: None)
+  selector = DefenderPublishedAudio(SimpleNamespace(brand='landrover', carFingerprint=CAR.LANDROVER_DEFENDER_2023, passive=False),
+                                     params, clock=lambda: clock.ns)
+  selector.routing.diagnostics = WarningAudioDiagnostics(logger=lambda *args, **kwargs: None)
   sound.current_alert = soundd.AudibleAlert.none
   sound.current_sound_frame = 0
   sound.current_volume = 0.5
@@ -47,15 +50,19 @@ def test_twenty_hz_loop_mutes_only_a_current_valid_vehicle_receipt(monkeypatch, 
       msg.logMonoTime = now - (300_000_000 if case == 'stale' else 0)
       msg.valid = case != 'invalid'
       msg.selfdriveState.alertType = 'fcw/permanent' if case == 'different_alert' else 'belowSteerSpeed/warning'
-      msg.selfdriveState.alertSound = 'prompt'
-      sm.update_msgs(now / 1e9, [msg.as_reader()])
       params[ENABLED] = case != 'disabled'
-      params[ROUTE] = {
-        'controllerStartNs': 1_000_000_000, 'episode': 0, 'soundEvent': 1, 'eventNs': now,
-        'firmwareIdentity': [2, 0, 0, 13], 'alertType': 'belowSteerSpeed/warning', 'alertNs': now,
-        'outputNs': now, 'validUntilNs': now - 1 if case == 'expired' else now + LEASE_NS,
-        'token': 1, 'txPublishedNs': now, 'txEchoNs': now, 'basis': 'PANDA_TX_ECHO_NO_ECU_ACK',
-      }
+      observed = now - (300_000_000 if case == 'stale' else 0)
+      grant = {'observedNs': observed, 'firmwareIdentity': [2, 0, 0, 13], 'allowed': ['belowSteerSpeed/warning'],
+               'validUntilNs': now - 1 if case == 'expired' else observed + LEASE_NS}
+      params[ROUTE] = {'version': 2, 'controllerStartNs': 1_000_000_000, 'publishedNs': observed,
+                       'routing': None if case == 'invalid' else grant, 'receipt': None,
+                       'basis': 'HOST_ROUTING_NOT_SPEAKER_ACK'}
+      events = Events()
+      events.add(getattr(soundd.log.OnroadEvent.EventName, msg.selfdriveState.alertType.split('/')[0]))
+      alert = SimpleNamespace(alert_type=msg.selfdriveState.alertType, audible_alert=soundd.AudibleAlert.prompt)
+      selector.read_params()  # Simulated 20Hz background snapshot, outside publication.
+      msg.selfdriveState.alertSound = selector.select(alert, events)
+      sm.update_msgs(now / 1e9, [msg.as_reader()])
 
     sm.update = update
     return sm
@@ -63,7 +70,7 @@ def test_twenty_hz_loop_mutes_only_a_current_valid_vehicle_receipt(monkeypatch, 
   def observe(sm):
     soundd.Soundd.get_audible_alert(sound, sm)
     output = sound.get_sound_data(64)
-    observations.append((sm.all_checks(['selfdriveState']), sound.vehicle_warning_audio.muted(clock.ns), bool(np.any(output))))
+    observations.append((sm.all_checks(['selfdriveState']), sm['selfdriveState'].alertSound.raw == soundd.AudibleAlert.none, bool(np.any(output))))
 
   class Ratekeeper:
     def __init__(self, rate):
@@ -85,6 +92,9 @@ def test_twenty_hz_loop_mutes_only_a_current_valid_vehicle_receipt(monkeypatch, 
   with pytest.raises(EndLoop):
     sound.soundd_thread()
   assert clock.ns == 10_800_000_000  # Preserve the existing 20Hz control loop.
+  assert not hasattr(sound, 'vehicle_warning_audio')
+  if case == 'healthy':
+    assert all(not audible for _, _, audible in observations)  # First PCM buffer, too.
   for checks, muted, audible in observations[3:]:
     assert checks == (case != 'invalid')
     assert muted == (case == 'healthy')

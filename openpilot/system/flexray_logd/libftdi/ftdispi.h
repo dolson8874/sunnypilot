@@ -106,6 +106,9 @@ struct ftdispi_context {
     uint16_t stream_chunk;
     uint8_t stream_gpo;
     int stream_error, stream_draining;
+    // Observation only: the most recent real USB read, not the SPI failure domain.
+    int stream_last_usb_code, stream_last_usb_valid;
+    struct timespec stream_last_usb_at;
     struct timespec stream_progress, stream_returned, stream_drain_until;
     uint64_t stream_bytes, stream_commands, stream_idle_reads, stream_timeouts;
     uint64_t stream_gap_ns, stream_read_ns, stream_calls;

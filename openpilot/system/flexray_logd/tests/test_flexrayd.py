@@ -405,6 +405,7 @@ def test_success_errno_and_statistics_are_not_native_errors():
   native.lines = deque(maxlen=native.MAX_LINES)
   native.initialization = []
   native.first_error = native.last_error = None
+  native.first_failure = native.last_failure = native.first_usb_failure = None
   native.dropped = 0
   native.last_read = None
   native.delivered = 0

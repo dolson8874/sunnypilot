@@ -612,7 +612,7 @@ class SelfdriveD:
     ss.alertSize = self.AM.current_alert.alert_size
     ss.alertStatus = self.AM.current_alert.alert_status
     ss.alertType = self.AM.current_alert.alert_type
-    ss.alertSound = self.AM.current_alert.audible_alert
+    ss.alertSound = self.car_events_sp.alert_sound(self.AM.current_alert, self.events)
     ss.alertHudVisual = self.AM.current_alert.visual_alert
 
     self.pm.send('selfdriveState', ss_msg)
@@ -669,6 +669,7 @@ class SelfdriveD:
   # file reads can block for 100+ ms when the disk is busy, so keep them off the 100 Hz loop
   def params_thread(self, evt):
     while not evt.is_set():
+      refresh_audio = self.car_events_sp.read_alert_sound_params(self.params)
       self.chestnut_loading = self.params.get_bool("ChestnutLoading")
       self.chestnut_active = self.params.get("ChestnutActive")
       self.is_metric = self.params.get_bool("IsMetric")
@@ -679,7 +680,13 @@ class SelfdriveD:
         self.personality = self._personality_param = personality
 
       self.mads.read_params()
-      time.sleep(0.1)
+      if refresh_audio:
+        if evt.wait(0.05):
+          break
+        self.car_events_sp.read_alert_sound_params(self.params)
+        evt.wait(0.05)
+      else:
+        evt.wait(0.1)
 
   def run(self):
     e = threading.Event()

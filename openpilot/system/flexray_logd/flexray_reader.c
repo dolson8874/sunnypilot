@@ -181,7 +181,9 @@ ssize_t flexray_reader_read(struct flexray_reader *r, void *data, size_t capacit
   }
   if (r->type == FT_SPI) {
     if (capacity > 65535) capacity = 65535;
+    errno = 0;
     int n = ftdispi_stream_read_some(&r->spi, data, capacity, 0);
+    int observed_errno = errno;
     if (n > 0) clock_gettime(CLOCK_MONOTONIC, &r->last_read_at);
     report_spi(r, false);
     if (n > 0 && !r->received_data) {
@@ -190,9 +192,16 @@ ssize_t flexray_reader_read(struct flexray_reader *r, void *data, size_t capacit
               n, r->last_read_at.tv_sec + r->last_read_at.tv_nsec / 1e9);
     }
     if (n >= 0) return n;
-    int saved = errno;
-    fprintf(stderr, "native stage=bulk_read failed rc=%d pending=%u errno=%d strerror=%s libftdi=%s\n",
-            n, r->spi.stream_pending, saved, strerror(saved), ftdi_get_error_string(&r->spi.fc));
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    fprintf(stderr, "native stage=bulk_read failed rc=%d error_domain=ftdispi cause=%s pending=%u draining=%d "
+            "errno=0 errno_valid=0 observed_errno=%d monotonic_ns=%llu last_usb_code=%d last_usb_valid=%d "
+            "last_usb_monotonic_ns=%llu libftdi=%s\n",
+            n, n == FTDISPI_ERROR_TO ? "stream_timeout" : "stream_failure", r->spi.stream_pending, r->spi.stream_draining,
+            observed_errno, (unsigned long long)now.tv_sec * 1000000000ULL + now.tv_nsec,
+            r->spi.stream_last_usb_code, r->spi.stream_last_usb_valid,
+            (unsigned long long)r->spi.stream_last_usb_at.tv_sec * 1000000000ULL + r->spi.stream_last_usb_at.tv_nsec,
+            ftdi_get_error_string(&r->spi.fc));
   } else {
     int n = ftdi_read_data(&r->usb, data, capacity);
     if (n >= 0) return n;

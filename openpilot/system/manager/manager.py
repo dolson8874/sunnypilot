@@ -10,6 +10,7 @@ from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from openpilot.common.utils import atomic_write
 from openpilot.selfdrive.car.landrover.fpga.maintenance import blocked as defender_fpga_maintenance
+from openpilot.selfdrive.car.landrover.offroad_journal import update_offroad_journal, close_offroad_journal
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.text_window import TextWindow
 from openpilot.common.hardware import HARDWARE, PC
@@ -106,6 +107,7 @@ def manager_init() -> None:
                        device=HARDWARE.get_device_type())
 
 def manager_cleanup() -> None:
+  close_offroad_journal()
   # send signals to kill all procs
   for p in managed_processes.values():
     p.stop(block=False)
@@ -162,6 +164,7 @@ def manager_thread() -> None:
     started_prev = started
     ignition_prev = ignition
 
+    update_offroad_journal(started, params, sm['carParams'], sm.updated['carParams'] and sm.valid['carParams'])
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)

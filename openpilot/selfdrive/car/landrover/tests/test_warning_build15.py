@@ -76,7 +76,7 @@ def test_live_bridge_repeats_new_tokens_only_every_two_seconds_and_replaces_comm
   a, data, bus = frame
   ready[-1].observe([(now, [(a, data, bus + 128)])], now)
   ready[-1].report_output(second, [], now)
-  assert ready[3][ROUTE]['token'] == second.token
+  assert ready[3][ROUTE]['receipt']['token'] == second.token
   sound = VehicleWarningAudio(ready[3])
   sound.update(args['alert'], now, now)
   assert sound.muted(now) and replacement_supported(BUILD15, args['alert'])
@@ -113,9 +113,8 @@ def test_bad_profile_cannot_be_relabelled_as_an_a_warning():
 
 
 @pytest.mark.parametrize('event', ['fcw', 'driverDistracted3', 'driverUnresponsive3'])
-def test_urgent_comma_audio_is_replaced_and_recovers_when_the_tx_receipt_expires(ready, event):
+def test_urgent_comma_audio_is_replaced_and_recovers_when_routing_expires(ready, event):
   import numpy as np
-  from unittest.mock import patch
   from openpilot.cereal import log
   from openpilot.selfdrive.ui.soundd import Soundd
   initialize15(ready)
@@ -127,14 +126,23 @@ def test_urgent_comma_audio_is_replaced_and_recovers_when_the_tx_receipt_expires
   a, data, bus = frame
   ready[-1].observe([(now, [(a, data, bus + 128)])], now)
   ready[-1].report_output(command, [], now)
+  from openpilot.selfdrive.car.landrover.published_warning_audio import DefenderPublishedAudio
+  from openpilot.selfdrive.selfdrived.events import Events
+  from types import SimpleNamespace as NS
+  clock = NS(ns=now)
+  selected = DefenderPublishedAudio(ready[0], ready[3], clock=lambda: clock.ns)
+  events = Events()
+  events.add(getattr(log.OnroadEvent.EventName, event))
+  audible = (log.SelfdriveState.AudibleAlert.warningSoft if event == 'fcw'
+             else log.SelfdriveState.AudibleAlert.warningImmediateUser)
+  alert = NS(alert_type=event + '/permanent', audible_alert=audible)
   sound = Soundd.__new__(Soundd)
-  sound.vehicle_warning_audio = VehicleWarningAudio(ready[3])
-  sound.vehicle_warning_audio.update(event + '/permanent', now, now)
-  sound.current_alert = (log.SelfdriveState.AudibleAlert.warningSoft if event == 'fcw'
-                         else log.SelfdriveState.AudibleAlert.warningImmediateUser)
+  sound.current_alert = log.SelfdriveState.AudibleAlert.none
   sound.current_sound_frame, sound.current_volume, sound.pending_stop, sound.enabled = 0, 1., False, False
-  sound.loaded_sounds = {sound.current_alert: np.ones(32, dtype=np.float32)}
-  with patch('openpilot.selfdrive.ui.soundd.time.monotonic_ns', return_value=now):
-    assert not sound.get_sound_data(16).any()
-  with patch('openpilot.selfdrive.ui.soundd.time.monotonic_ns', return_value=now + 200_000_000):
-    assert sound.get_sound_data(16).all()
+  sound.loaded_sounds = {audible: np.ones(32, dtype=np.float32)}
+  sound.update_alert(selected.select(alert, events))
+  assert not sound.get_sound_data(16).any()
+  clock.ns += 200_000_000
+  sound.update_alert(selected.select(alert, events))
+  assert sound.get_sound_data(16).all()
+  assert not hasattr(sound, 'vehicle_warning_audio')

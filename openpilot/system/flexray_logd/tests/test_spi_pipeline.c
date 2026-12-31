@@ -165,6 +165,8 @@ int main(void) {
 
   init(&x);next_error=LIBUSB_ERROR_TIMEOUT;payload_limit=0;
   assert(ftdispi_stream_read_some(&x,data,16,0)==0 && commands==2);
+  assert(x.stream_last_usb_valid && x.stream_last_usb_code==LIBUSB_ERROR_TIMEOUT);
+  assert(x.stream_last_usb_at.tv_sec || x.stream_last_usb_at.tv_nsec);
   expected=0;n=ftdispi_stream_read_some(&x,data,16,0);assert(n>0);bytes(data,n,&expected);
   release(&x);
   init(&x);next_error=LIBUSB_ERROR_TIMEOUT;payload_limit=0;
@@ -182,7 +184,10 @@ int main(void) {
   before=writes;assert(ftdispi_stream_read_some(&x,data,16,0)==FTDISPI_ERROR_LIB && writes==before);release(&x);
   init(&x);next_error=LIBUSB_ERROR_NO_DEVICE;payload_limit=3;
   n=ftdispi_stream_read_some(&x,data,16,0);assert(n==3);expected=0;bytes(data,n,&expected);
+  assert(x.stream_last_usb_valid && x.stream_last_usb_code==LIBUSB_ERROR_NO_DEVICE);
+  struct timespec failure_at=x.stream_last_usb_at;
   before=writes;assert(ftdispi_stream_read_some(&x,data,16,0)==FTDISPI_ERROR_LIB && writes==before);release(&x);
+  assert(x.stream_last_usb_at.tv_sec==failure_at.tv_sec && x.stream_last_usb_at.tv_nsec==failure_at.tv_nsec);
   init(&x);assert(ftdispi_stream_read_some(&x,data,16,0)>0);
   ftdispi_stream_finish(&x);x.stream_drain_until.tv_sec-=2;before=commands;
   while ((n=ftdispi_stream_read_some(&x,data,16,0))>0) {}
@@ -204,8 +209,11 @@ int main(void) {
   init(&x);ftdispi_stream_finish(&x);assert(ftdispi_stream_read_some(&x,data,16,0)==0 && commands==0);release(&x);
   init(&x);assert(ftdispi_stream_read_some(&x,data,16,0)==16);
   assert(x.fc.readbuffer_remaining==8);
+  struct timespec buffered_at=x.stream_last_usb_at;
   ftdispi_stream_finish(&x);x.stream_drain_until.tv_sec-=2;before=bulk_calls;
   assert(ftdispi_stream_read_some(&x,data,16,0)==8); // Buffered prefix only, no USB past deadline.
+  assert(x.stream_last_usb_valid && x.stream_last_usb_code==0);
+  assert(x.stream_last_usb_at.tv_sec==buffered_at.tv_sec && x.stream_last_usb_at.tv_nsec==buffered_at.tv_nsec);
   assert(ftdispi_stream_read_some(&x,data,16,0)==FTDISPI_ERROR_TO && bulk_calls==before);
   assert(ftdispi_close(&x,1)==FTDISPI_ERROR_TO);release(&x);
   init(&x);assert(ftdispi_stream_read_some(&x,data,16,0)==16);

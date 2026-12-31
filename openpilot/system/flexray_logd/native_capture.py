@@ -25,6 +25,12 @@ class NativeCaptureLog:
     self.eof = False
     self.first_error = None
     self.last_error = None
+    self.first_failure = None
+    self.last_failure = None
+    self.first_usb_failure = None
+    self.stream_error_status = None
+    self.cleanup_error = None
+    self.followup_error = None
     self.last_read = None
     self.delivered = 0
     self.dropped = 0
@@ -42,10 +48,25 @@ class NativeCaptureLog:
       if len(self.lines) == self.MAX_LINES:
         self.dropped += 1
       self.lines.append(line)
-      # Statistics are structured observations, not error sentences. In
-      # particular raw_failed_bytes=0 must never become a failure by substring.
+      # Counters and cleanup describe a session; they are not its root cause.
+      stats = line.startswith(('flexray_stats: ', 'SPI: configured_clock='))
+      cleanup = line.startswith(('SPI: aborting undrained response=', 'SPI: could not restore idle GPIO'))
+      cleanup |= line.startswith(('flexray: input close/', 'flexray: socket shutdown', 'flexray: recording shutdown'))
+      cleanup |= bool(re.search(r'\bstage=(?:close|cleanup)\b', line))
+      summary = line.startswith(('flexray: input=', 'flexray: socket dropped=', 'flexray: recorded=',
+                                 'flexray: recording ', 'flexray: raw gap metadata '))
+      summary &= ' failed' not in line.lower()
+      summary &= not line.startswith('flexray: recording startup:')
+      followup = line.startswith(('flexray: input read:', 'flexray: read:'))
+      if stats:
+        stream_error = re.search(r'\berror=(-?[1-9][0-9]*)\b', line)
+        if stream_error:
+          self.stream_error_status = {'message': line, 'error': int(stream_error[1]),
+                                      'host_observed_monotonic_ns': time.monotonic_ns()}
+      if cleanup:
+        self.cleanup_error = line
       error = False
-      if not line.startswith('flexray_stats: '):
+      if not (stats or cleanup or summary):
         rc = re.search(r'\brc=(-?\d+)\b', line)
         expected = re.search(r'\bexpected=(\d+)\b', line)
         if rc is not None:
@@ -53,13 +74,21 @@ class NativeCaptureLog:
           error = result < 0 or (expected is not None and result != int(expected[1])) or ' failed' in line.lower()
         else:
           error = (' failed' in line.lower() or re.search(r'(?:libusb_code=-|error=-?[1-9]|errno=[1-9])', line)
-                   or line.startswith('flexray: ') and not line.startswith('flexray: input='))
+                   or (line.startswith('flexray: ') and not line.startswith('flexray: input=')))
       # A detach result alone is not an open/claim failure. Retain it in the
       # initialization trace without presenting it as the capture's cause.
       if error and 'stage=kernel_driver_detach ' not in line:
+        if followup:
+          self.followup_error = line
+        failure = self._failure(line)
         if self.first_error is None:
           self.first_error = line
-        self.last_error = line
+          self.first_failure = failure
+        if not followup or self.last_error is None:
+          self.last_error = line
+          self.last_failure = failure
+        if self.first_usb_failure is None and failure.get('libusb_code', 0) < 0:
+          self.first_usb_failure = failure
       read_time = re.search(r'last_read_monotonic=([0-9.]+)', line)
       if read_time is not None:
         try:
@@ -79,6 +108,43 @@ class NativeCaptureLog:
           self.delivered = delivered
         except ValueError:
           pass
+
+  @staticmethod
+  def _failure(line):
+    # Native and host clocks are recorded separately. A last USB result is an
+    # observation preceding this failure, not necessarily its cause. Legacy
+    # errno fields without an explicit validity flag remain unverified.
+    fields = dict(re.findall(r'\b([a-z_]+)=([^\s]+)', line))
+    result = {'message': line, 'host_observed_monotonic_ns': time.monotonic_ns(),
+              'stage': fields.get('stage'), 'error_domain': fields.get('error_domain'),
+              'errno_valid': None, 'errno': None}
+    for name in ('rc', 'libusb_code', 'monotonic_ns', 'observed_errno', 'pending',
+                 'last_usb_code', 'last_usb_monotonic_ns'):
+      try:
+        result[name] = int(fields[name])
+      except (KeyError, ValueError):
+        pass
+    if fields.get('errno_valid') in ('0', '1'):
+      result['errno_valid'] = fields['errno_valid'] == '1'
+      if result['errno_valid']:
+        try:
+          result['errno'] = int(fields['errno'])
+        except (KeyError, ValueError):
+          result['errno_valid'] = False
+    elif 'errno' in fields:
+      try:
+        result['reported_errno'] = int(fields['errno'])
+      except ValueError:
+        pass
+    if 'last_usb_valid' in fields:
+      result['last_usb_valid'] = fields['last_usb_valid'] == '1'
+    return result
+
+  def _diagnostics(self):
+    # Caller holds self.lock; all records have the same bounded line limit.
+    return {'first_failure': self.first_failure, 'last_failure': self.last_failure,
+            'first_usb_failure': self.first_usb_failure, 'stream_error_status': self.stream_error_status,
+            'cleanup_error': self.cleanup_error, 'followup_error': self.followup_error}
 
   def _drain(self):
     pending = bytearray()
@@ -125,6 +191,7 @@ class NativeCaptureLog:
               'suppressed_lines': self.dropped, 'first_error': self.first_error,
               'last_error': self.last_error, 'stderr_eof': self.eof,
               'initialization': self.initialization[self.initialization_sent:]}
+      info.update(self._diagnostics())
       self.initialization_sent = len(self.initialization)
       if final:
         info['stderr_tail'] = list(self.tail)
@@ -144,4 +211,4 @@ class NativeCaptureLog:
     with self.lock:
       return {'last_successful_read_monotonic': self.last_read, 'first_actual_error': self.first_error,
               'last_successful_read_age_s': None if self.last_read is None else time.monotonic() - self.last_read, 'last_actual_error': self.last_error,
-              'delivered_bytes': self.delivered}
+              'delivered_bytes': self.delivered, **self._diagnostics()}

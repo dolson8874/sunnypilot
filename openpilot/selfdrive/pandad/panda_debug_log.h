@@ -173,7 +173,8 @@ private:
   struct Line { std::string text; uint64_t sequence, observed_ns, completed_ns; };
   static bool interesting(const std::string &line) {
     return line.rfind("CAN IRQ rate first", 0) == 0 || line.rfind("Temporary fault occurred", 0) == 0 ||
-           line.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0 || line.rfind(CAN_IRQ_CONTEXT_PREFIX, 0) == 0;
+           line.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0 || line.rfind(CAN_IRQ_CONTEXT_PREFIX, 0) == 0 ||
+           line.rfind(CAN_SERVICE_DEBUG_PREFIX, 0) == 0;
   }
   void expire(uint64_t now) {
     if (!partial.empty() && now >= partial_ns && now - partial_ns >= RETAIN_NS) {

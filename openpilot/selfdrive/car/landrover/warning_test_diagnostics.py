@@ -90,7 +90,7 @@ class WarningStateDiagnostics:
 
 
 class WarningAudioDiagnostics:
-  """Bounded soundd decision transitions, not acoustic output measurements."""
+  """Bounded published sound decisions, not acoustic output measurements."""
   def __init__(self, *, logger=None):
     self.logger = cloudlog.event if logger is None else logger
     self.last = self.first = self.latest = None
@@ -110,7 +110,7 @@ class WarningAudioDiagnostics:
       self.next_report = now + 5_000_000_000
       try:
         self.logger('defender_vehicle_warning_audio', first=self.first, latest=self.latest,
-                    changes=self.changes, basis='SOUNDD_DECISION_NOT_SPEAKER_ACK')
+                    changes=self.changes, basis='PUBLISHED_SOUND_FIELD_NOT_SPEAKER_ACK')
       except Exception:
         pass
       self.first = self.latest = None

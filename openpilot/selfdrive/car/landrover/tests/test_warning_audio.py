@@ -56,15 +56,15 @@ def test_receipt_requires_actual_hud_output_and_preserves_ordinary_payload(ready
   f[-1].report_output(command, [], NOW + 300_000_000)
   assert ROUTE not in f[3]
   command, frames = receipt(f, 310_000_000)
-  r = f[3][ROUTE]
+  r = f[3][ROUTE]['receipt']
   assert r['token'] == command.token and r['validUntilNs'] - r['outputNs'] <= LEASE_NS
   assert r['basis'] == 'PANDA_TX_ECHO_NO_ECU_ACK'
   before = dict(r)
   f[-1].report_output(command, frames, NOW + 320_000_000)
-  assert f[3][ROUTE] == before  # bounded writes
+  assert f[3][ROUTE]['receipt'] == before  # bounded evidence writes
   step(f, 400_000_000)
   f[-1].report_output(None, [], NOW + 400_000_000)
-  assert f[3][ROUTE] == before  # No renewal; the receipt has its fixed expiry.
+  assert f[3][ROUTE]['receipt'] == before  # No evidence renewal after alert clear.
 
 
 @pytest.mark.parametrize('event,kind', [('fcw', 'permanent'), ('steerSaturated', 'warning'), ('driverDistracted3', 'permanent')])
@@ -72,7 +72,11 @@ def test_unconfirmed_long_or_collision_profile_never_mutes_comma(ready, event, k
   f = ready
   initialize(f)
   receipt(f, event=event, kind=kind)
-  assert not f[3].get(ROUTE)
+  assert f[-1].audio_receipt is None
+  sound = VehicleWarningAudio(f[3])
+  now = NOW + 300_000_000
+  sound.update(event + '/' + kind, now, now)
+  assert not sound.muted(now)  # Other supported profiles do not grant this one.
   assert not replacement_supported(BUILD13, event + '/' + kind)
   assert f[3][STATUS]['profileReason'] == 'FPGA_PROFILE_PENDING_KEEP_COMMA_AUDIO'
   assert f[3][STATUS]['requestedProfileSupported'] is False
@@ -100,19 +104,19 @@ def test_soundd_failures_restore_standard_audio(ready, fault):
   elif fault == 'age':
     now += LEASE_NS
   elif fault == 'future':
-    params[ROUTE]['outputNs'] += 1
+    params[ROUTE]['publishedNs'] += 1
   elif fault == 'event':
     selected = 'steerUnavailable/immediateDisable'
   elif fault == 'firmware':
-    params[ROUTE]['firmwareIdentity'][-1] = 999
+    params[ROUTE]['routing']['firmwareIdentity'][-1] = 999
   elif fault == 'type':
-    params[ROUTE]['token'] = True
+    params[ROUTE]['controllerStartNs'] = True
   elif fault == 'write':
     params[ROUTE] = {}
   elif fault == 'source':
-    stamp -= 1
+    stamp -= 250_000_000
   elif fault == 'lease':
-    params[ROUTE]['validUntilNs'] += 1_000_000_000
+    params[ROUTE]['routing']['validUntilNs'] += 1_000_000_000
   audio.update(selected, stamp, now)
   assert not audio.muted(now)
 
@@ -154,7 +158,6 @@ def test_soundd_replacement_leaves_selected_alert_and_timeout_policy_unchanged(r
   initialize(ready)
   receipt(ready)
   s = Soundd.__new__(Soundd)
-  s.vehicle_warning_audio = VehicleWarningAudio(ready[3])
   s.selfdrive_timeout_alert = False
   seen = []
   s.update_alert = seen.append
@@ -170,7 +173,7 @@ def test_soundd_replacement_leaves_selected_alert_and_timeout_policy_unchanged(r
   with patch('openpilot.selfdrive.ui.soundd.time.monotonic_ns', return_value=now):
     s.get_audible_alert(sm)
   assert seen == [log.SelfdriveState.AudibleAlert.prompt]
-  assert s.vehicle_warning_audio.muted(now)
+  assert not hasattr(s, 'vehicle_warning_audio')  # soundd follows the posted field unchanged.
   assert state.alertType == 'belowSteerSpeed/warning'  # Never edits selfdrived state.
 
 
@@ -227,26 +230,13 @@ def test_mismatched_hud_does_not_establish_audio_replacement(ready, bad):
   assert ROUTE not in f[3]
 
 
-def test_muted_one_shot_advances_time_so_expiry_does_not_play_it_late(ready):
-  import numpy as np
-  from openpilot.cereal import log
-  from openpilot.selfdrive.ui.soundd import Soundd
-  from unittest.mock import patch
-  initialize(ready)
-  receipt(ready)
-  s = Soundd.__new__(Soundd)
-  s.vehicle_warning_audio = VehicleWarningAudio(ready[3])
-  s.current_sound_frame, s.current_volume, s.pending_stop = 0, 1., False
-  s.current_alert = log.SelfdriveState.AudibleAlert.prompt
-  s.loaded_sounds = {s.current_alert: np.ones(20, dtype=np.float32)}
-  s.should_play_sound = lambda _: True
-  now = NOW + 300_000_000
-  s.vehicle_warning_audio.update('belowSteerSpeed/warning', now, now)
-  with patch('openpilot.selfdrive.ui.soundd.time.monotonic_ns', return_value=now):
-    assert not s.get_sound_data(25).any()
-  assert s.current_sound_frame == 25
-  with patch('openpilot.selfdrive.ui.soundd.time.monotonic_ns', return_value=now + LEASE_NS):
-    assert not s.get_sound_data(25).any()
+def test_suppressed_one_shot_stays_none_after_vehicle_pulse_without_callback_mask(ready):
+  from openpilot.selfdrive.car.landrover.tests.test_warning_audio_routing import standby, cycle, sound, LOW
+  standby(ready)
+  for ms in range(400, 3000, 40):
+    cycle(ready, ms, alert=LOW)
+  s, output = sound(ready[3], LOW, NOW + 2_980_000_000)
+  assert not output.any() and not hasattr(s, 'vehicle_warning_audio')
 
 
 def test_invalid_current_selfdrive_state_restores_comma_immediately(ready):
@@ -286,7 +276,7 @@ def test_standard_quiet_mode_and_unmapped_urgent_sounds_are_preserved():
   assert s.should_play_sound(alert.warningSoft)
 
 
-def test_panda_echo_required_and_explicit_tx_rejection_stops_renewal(ready):
+def test_tx_evidence_requires_echo_and_rejection_revokes_routing(ready):
   f = ready
   initialize(f)
   now = NOW + 300_000_000
@@ -295,14 +285,14 @@ def test_panda_echo_required_and_explicit_tx_rejection_stops_renewal(ready):
                                      warning_test=command, warning_test_supported=True)
   a, data, _bus = frame
   f[-1].report_output(command, [frame], now)
-  assert ROUTE not in f[3]  # A host send alone cannot replace comma audio.
+  assert ROUTE not in f[3]  # No baseline path and no echo yet.
   f[-1].observe([(now, [(a, data, 129)])], now)
   f[-1].report_output(command, [], now)
-  assert f[3][ROUTE]['txEchoNs'] == now
-  previous = dict(f[3][ROUTE])
+  assert f[3][ROUTE]['receipt']['txEchoNs'] == now
   f[-1].observe([(now + 100_000_000, [(a, data, 193)])], now + 100_000_000)
   f[-1].report_output(command, [], now + 100_000_000)
-  assert f[3][ROUTE] == previous  # No receipt renewal after rejection.
+  assert f[3][ROUTE]['routing'] is None
+  assert f[3][ROUTE]['receipt']['txEchoNs'] == now  # No false evidence renewal.
   sound = VehicleWarningAudio(f[3])
   sound.update('belowSteerSpeed/warning', now + LEASE_NS, now + LEASE_NS)
   assert not sound.muted(now + LEASE_NS)

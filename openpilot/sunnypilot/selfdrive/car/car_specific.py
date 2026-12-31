@@ -23,6 +23,23 @@ class CarSpecificEventsSP:
     self.CP_SP = CP_SP
 
     self.low_speed_alert = False
+    self._landrover_warning_audio = None
+
+  def alert_sound(self, alert, events):
+    if self._landrover_warning_audio is not None:
+      return self._landrover_warning_audio.select(alert, events)
+    return alert.audible_alert
+
+  def read_alert_sound_params(self, params):
+    if self.CP.brand == 'landrover':
+      from openpilot.selfdrive.car.landrover.published_warning_audio import DefenderPublishedAudio
+      if self._landrover_warning_audio is None:
+        audio = DefenderPublishedAudio(self.CP, params)
+        self._landrover_warning_audio = audio
+      else:
+        self._landrover_warning_audio.read_params()
+      return self._landrover_warning_audio.enabled
+    return False
 
   def update(self, CS: structs.CarState, events: Events):
     events_sp = EventsSP()
