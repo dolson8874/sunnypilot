@@ -30,6 +30,25 @@ NEUTRAL_NS = 200_000_000  # Existing receiver lease; not a stale-queue flush ACK
 # per-trial context checks independently decide whether an output is possible.
 
 
+class _WarningSources:
+  """Per-call timestamps without creating cyclic types in GC-disabled card."""
+  __slots__ = ('_alerts', '_events', 'logMonoTime')
+
+  def __init__(self, events, alerts):
+    self._events = events
+    self._alerts = alerts
+    self.logMonoTime = {'onroadEvents': events.logMonoTime['onroadEvents'], 'selfdriveState': alerts.logMonoTime['selfdriveState']}
+
+  def all_checks(self, keys):
+    # onroadEvents publishes on change as well as at 1Hz; a burst is valid.
+    # Preparation still enforces its explicit age, timestamp and content checks.
+    return (self._events.all_alive(['onroadEvents']) and self._events.all_valid(['onroadEvents'])
+            and self._alerts.all_checks(['selfdriveState']))
+
+  def __getitem__(self, key):
+    return self._events[key] if key == 'onroadEvents' else self._alerts[key]
+
+
 class VehicleWarningBridge:
   def __init__(self, params, *, started_ns=None, alert_source=None, clock=time.monotonic_ns):
     self.gear_message = DBC('landrover_defender_2023').name_to_msg['GearPRND']
@@ -234,20 +253,7 @@ class VehicleWarningBridge:
       from openpilot.cereal import messaging
       self.alert_source = messaging.SubMaster(['selfdriveState'])
     self.alert_source.update(0)
-    outer = self.alert_source
-
-    class Sources:
-      logMonoTime = dict(onroadEvents=sm.logMonoTime['onroadEvents'], selfdriveState=outer.logMonoTime['selfdriveState'])
-
-      def all_checks(self, keys):
-        # onroadEvents publishes on change as well as at 1Hz; a burst is valid.
-        # Preparation still enforces its explicit age, timestamp and content checks.
-        return sm.all_alive(['onroadEvents']) and sm.all_valid(['onroadEvents']) and outer.all_checks(['selfdriveState'])
-
-      def __getitem__(self, key):
-        return sm[key] if key == 'onroadEvents' else outer[key]
-
-    return Sources()
+    return _WarningSources(sm, self.alert_source)
 
   def _prepare_audio_routing(self, sources, sm, now, identity, identity_stamp, enabled, ready, byte_running):
     if (not enabled or not ready or sources is None or self.proposal.blocked
