@@ -25,15 +25,15 @@ def inputs(down=False, *, gear=3, wheel=0, gas=0, brake=0):
   return frames
 
 
-def tick(f, ms, *, down=False, frames=None, warning=False, menu=False, identity=BUILD13):
+def tick(f, ms, *, down=False, frames=None, warning=False, menu=False, identity=BUILD13, events=None, alert=None):
   cp, cs, sm, params, alerts, bridge = f
   now = NOW + ms * 1_000_000
   cs.gearShifter = car.CarState.GearShifter.drive
   cs.cruiseState.enabled = True
   cs.standstill = True
   sm.logMonoTime = dict(pandaStates=now, carControl=now, onroadEvents=now)
-  sm['onroadEvents'] = [type('Event', (), {'name': 'belowSteerSpeed'})()] if warning else []
-  alerts['selfdriveState'].alertType = 'belowSteerSpeed/warning' if warning else ''
+  sm['onroadEvents'] = ([type('Event', (), {'name': 'belowSteerSpeed'})()] if warning else []) if events is None else events
+  alerts['selfdriveState'].alertType = ('belowSteerSpeed/warning' if warning else '') if alert is None else alert
   alerts.logMonoTime = dict(selfdriveState=now)
   params[MENU_TIME] = now if menu else 0
   bridge.observe([(now, inputs(down) if frames is None else frames)], now)
@@ -162,7 +162,8 @@ def test_adas_is_not_a_menu_choice_and_closing_menu_does_not_change_it(ready):
 
 
 @pytest.mark.parametrize('lateral', [False, True])
-def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready, lateral):
+@pytest.mark.parametrize('expired_notice', [False, True])
+def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready, lateral, expired_notice):
   from opendbc.can.dbc import DBC
   from opendbc.car import structs
   from opendbc.car.landrover.interface import CarInterface
@@ -173,14 +174,21 @@ def test_host_hold_reaches_existing_controller_packer_and_native_safety(ready, l
   ready[2]['carControl'].enabled = lateral
   ready[2]['carControl'].latActive = lateral
   ready[2]['pandaStates'][0].controlsAllowedLateral = lateral
-  command = start(ready)
+  if expired_notice:
+    from openpilot.selfdrive.car.landrover.tests.test_adas_low_notice import finished
+    finished(ready)
+    command = tick(ready, 2950, down=True, warning=True)
+    now = NOW + 2_950_000_000
+  else:
+    command = start(ready)
+    now = NOW + 550_000_000
   cp, cs, sm, _, _, _ = ready
   cp_sp = CarInterface.get_non_essential_params_sp(cp, cp.carFingerprint)
   old, new = CarInterface(cp, cp_sp), CarInterface(cp, cp_sp)
   old.CS.out = new.CS.out = cs.as_reader()
-  new.CC.set_warning_test(command, NOW + 550_000_000)
-  a, base = old.apply(sm['carControl'].as_reader(), structs.CarControlSP(), NOW + 550_000_000)
-  b, actual = new.apply(sm['carControl'].as_reader(), structs.CarControlSP(), NOW + 550_000_000)
+  new.CC.set_warning_test(command, now)
+  a, base = old.apply(sm['carControl'].as_reader(), structs.CarControlSP(), now)
+  b, actual = new.apply(sm['carControl'].as_reader(), structs.CarControlSP(), now)
   assert a.to_dict() == b.to_dict()
   msg = DBC('landrover_defender_2023').name_to_msg['HUD_OP_TO_FLEXRAY']
   native = native_fixture.__wrapped__()

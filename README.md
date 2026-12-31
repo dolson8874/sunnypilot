@@ -1147,6 +1147,13 @@ HUD sender. Movement, pedal input, ACC disengagement, warning priority,
 missing input or loss of the required current state ends the request.
 Recovery requires another fresh release/press; an old menu request cannot start
 or cancel this physical-button lifecycle.
+After a normally issued low-speed warning pulse has expired, its unchanged
+`belowSteerSpeed/warning` notice alone does not block a new physical ADAS press.
+Other warning/disable events and invalid or stale inputs still cancel the trial.
+A warning suppressed at startup or source recovery is not a completed pulse.
+Bounded host diagnostics distinguish the final block reason from input eligibility
+and retain validated button-edge counts/times and the accepted edge time.
+These are host observations, not vehicle acceptance or proof of movement.
 This tests an M63 context hypothesis, not a proven launch permission or RES
 button transmitter. Opening or closing the warning-test menu does not arm it.
 

@@ -10,7 +10,7 @@ from itertools import islice
 from opendbc.car.structs import car
 from opendbc.can.dbc import DBC
 from opendbc.car.landrover.values import CAR
-from opendbc.car.landrover.warning_runtime import WarningProposal, Sound, SHORT_A_RULES, AUTOMATIC_RULES, desired_rule
+from opendbc.car.landrover.warning_runtime import WarningProposal, Sound, SHORT_A_RULES, AUTOMATIC_RULES, LOW_SPEED, desired_rule
 from opendbc.car.landrover.warning_runtime_can import RuntimeCommand, supported, extended_supported, warning_command, BOUND_NS
 from opendbc.car.landrover.adas_hold import HoldInputs
 from openpilot.selfdrive.car.landrover.warning_runtime import WarningInputPreparation
@@ -44,6 +44,7 @@ class VehicleWarningBridge:
     self.adas_armed = False
     self.adas_command = None
     self.adas_reason = 'NOT_ARMED'
+    self.adas_accepted_press_ns = None
     self.neutral_until = self.started + NEUTRAL_NS
     self.proposal = WarningProposal(low_pulse_ns=BOUND_NS, repeat_bound_ns=BOUND_NS, rules=SHORT_A_RULES)
     self.auto_enabled = None
@@ -142,6 +143,23 @@ class VehicleWarningBridge:
     if cc.longActive:
       return 'DISENGAGE_REQUIRED'
     return 'READY'
+
+  def _expired_low_notice(self, sources, prepared, now):
+    """Only a completed, currently valid low-speed pulse can be background.
+
+    A suppressed startup/recovery event has no intent and is not completion.
+    Other warning/disable events retain priority even if not selected on screen.
+    This permits fresh button preparation, never replay of a cancelled press.
+    """
+    if (prepared.warning is not None or prepared.reason != 'CONSUMED_UNTIL_CLEAR' or self.proposal.blocked
+        or sources['selfdriveState'].alertType != f'{LOW_SPEED}/warning'):
+      return False
+    low = self.proposal.consumed.get(LOW_SPEED)
+    if low is None or now < low.deadline_ns:
+      return False
+    return not any(any(getattr(event, flag, False) for flag in ('noEntry', 'userDisable', 'softDisable', 'immediateDisable')) or
+                   (str(event.name) != LOW_SPEED and (str(event.name) in AUTOMATIC_RULES or getattr(event, 'warning', False)))
+                   for event in sources['onroadEvents'])
 
   def _manual_ready(self, cs, cc, p, now):
     return self._manual_reason(cs, cc, p, now) == 'READY'
@@ -382,7 +400,10 @@ class VehicleWarningBridge:
               self.neutral_until = now + NEUTRAL_NS
             self.runtime_key = self.runtime_command = None
             self.runtime_priority = 0
-            if alert or prepared.reason in ('INVALID_OR_STALE', 'INVALID_SOURCE_STAMPS', 'OLD_OBSERVATION', 'CONFLICTING_OBSERVATION'):
+            low_notice = self._expired_low_notice(sources, prepared, now)
+            if low_notice:
+              self.manual = None  # The exception is for physical ADAS, not a manual trial.
+            if (alert and not low_notice) or prepared.reason in ('INVALID_OR_STALE', 'INVALID_SOURCE_STAMPS', 'OLD_OBSERVATION', 'CONFLICTING_OBSERVATION'):
               self.cancel(now, 'WARNING_OR_SOURCE_PREEMPTED')
             elif self.manual is not None and now < self.manual_until:
               command, self.reason = self.manual, 'MANUAL_REQUESTED_NOT_ACKNOWLEDGED'
@@ -402,8 +423,11 @@ class VehicleWarningBridge:
                 if not self.adas_armed:
                   self.adas_inputs.arm(now + NEUTRAL_NS)
                   self.adas_armed = True
-                if self.adas_command is None and self.adas_inputs.take_edge(now) is not None:
-                  self.adas_command = RuntimeCommand(0x40, self._token(), hold=True)
+                if self.adas_command is None:
+                  edge = self.adas_inputs.take_edge(now)
+                  if edge is not None:
+                    self.adas_command = RuntimeCommand(0x40, self._token(), hold=True)
+                    self.adas_accepted_press_ns = edge
                 command = self.adas_command
                 self.reason = 'ADAS_HOLD_NOT_ACKNOWLEDGED' if command else 'ADAS_WAIT_RELEASE_PRESS'
                 self.adas_reason = self.reason
@@ -483,7 +507,10 @@ class VehicleWarningBridge:
                   supported=available, eligible=bool(manual_eligible), supportedKinds=[0x21, 0x22] if available else [],
                   adasSupported=available, adasEligible=bool(adas_eligible), adasArmed=self.adas_armed,
                   adasState=self.adas_reason,
-                  adasReason=self.adas_reason if self.adas_armed else (self._adas_reason(cs, sm['carControl'], p, now) if ready else eligibility_reason),
+                  adasReason=self.adas_reason if ready else eligibility_reason,
+                  adasInputReason=self._adas_reason(cs, sm['carControl'], p, now) if ready else eligibility_reason,
+                  adasButtonPressNs=self.adas_inputs.button_press_ns, adasButtonPressCount=self.adas_inputs.button_press_count,
+                  adasAcceptedPressNs=self.adas_accepted_press_ns,
                   active=command is not None, kind=command.kind if command else None,
                   token=command.token if command else None, reason=self.reason,
                   eligibilityReason=eligibility_reason, pandaFaults=panda_faults, warningReason=warning_reason,
