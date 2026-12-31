@@ -38,6 +38,13 @@ public:
 
   template <typename Irq, typename Capture>
   void append(std::string_view data, uint64_t now, Irq irq, Capture capture) {
+    append(data, now, irq, capture, [](uint8_t, uint32_t, const can_irq_context_t &, uint64_t) {
+      return CanIrqDiagnostics::DebugRecordResult::ADDED;
+    });
+  }
+
+  template <typename Irq, typename Capture, typename Context>
+  void append(std::string_view data, uint64_t now, Irq irq, Capture capture, Context context) {
     if (closed) return;
     expire(now);
     // Existing reader result only: no extra USB transaction. Empty strings
@@ -57,15 +64,17 @@ public:
           unsigned number, fault, calls, limit, window;
           if (std::sscanf(partial.c_str(), "CAN IRQ rate first: irq=0x%x fault=0x%x count=0x%x limit=0x%x window=0x%x",
                           &number, &fault, &calls, &limit, &window) == 5 && calls > limit && limit > 0) irq(number);
-          if (partial.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0) {
+          const bool is_context = partial.rfind(CAN_IRQ_CONTEXT_PREFIX, 0) == 0;
+          if (partial.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0 || is_context) {
             CanIrqDebugRecord parsed;
-            if (!parse_can_irq_debug(partial, parsed)) {
+            CanIrqDebugContext companion;
+            if (is_context ? !parse_can_irq_context(partial, companion) : !parse_can_irq_debug(partial, parsed)) {
               invalid_records++;
               partial.clear();
               discarding = false;
               continue;
             }
-            const auto accepted = capture(parsed.record, now);
+            const auto accepted = is_context ? context(companion.slot, companion.irq, companion.record, now) : capture(parsed.record, now);
             if (accepted != CanIrqDiagnostics::DebugRecordResult::ADDED) {
               if (accepted == CanIrqDiagnostics::DebugRecordResult::CONFLICT) conflicting_records++;
               else if (accepted == CanIrqDiagnostics::DebugRecordResult::INVALID) invalid_records++;
@@ -164,7 +173,7 @@ private:
   struct Line { std::string text; uint64_t sequence, observed_ns, completed_ns; };
   static bool interesting(const std::string &line) {
     return line.rfind("CAN IRQ rate first", 0) == 0 || line.rfind("Temporary fault occurred", 0) == 0 ||
-           line.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0;
+           line.rfind(CAN_IRQ_DEBUG_PREFIX, 0) == 0 || line.rfind(CAN_IRQ_CONTEXT_PREFIX, 0) == 0;
   }
   void expire(uint64_t now) {
     if (!partial.empty() && now >= partial_ns && now - partial_ns >= RETAIN_NS) {

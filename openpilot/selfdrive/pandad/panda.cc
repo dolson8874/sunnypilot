@@ -85,6 +85,9 @@ void Panda::forward_debug_logs(uint64_t now, bool onroad, bool logger_running, c
   debug_log.append(log, now, [this](uint32_t irq) { can_irq_diagnostics.observe_debug_irq(irq); },
     [this](const can_irq_snapshot_t &record, uint64_t stamp) {
       return can_irq_diagnostics.observe_debug_record(record, stamp, [](const std::string &line) { LOGW("%s", line.c_str()); });
+    },
+    [this](uint8_t slot, uint32_t irq, const can_irq_context_t &context, uint64_t stamp) {
+      return can_irq_diagnostics.observe_debug_context(slot, irq, context, stamp, [](const std::string &line) { LOGW("%s", line.c_str()); });
     });
   debug_log.poll(now, onroad, logger_running, [](const std::string &line) { LOGW("%s", line.c_str()); });
 }

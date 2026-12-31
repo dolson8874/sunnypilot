@@ -759,10 +759,10 @@ up to 250 ms, including when ACC is off. Cached permission cannot activate a new
 request. The exact green B0/mode 6 driver-override report and normal green
 30/mode 3 report belong to the same active ACC session. With UEM On, a valid
 inactive-to-active transition into either report can request steering once;
-returning from override does not create another request. The gray 50/mode 6
-report and observed ASL-related 00/mode 6 report can only retain an already
-authorized lateral session. The latter remains unconfirmed as ACC ON/OFF and
-cannot request a new session. Other flag/mode
+returning from override does not create another request. The gray 50/mode 6,
+gray D0/mode 6, and observed ASL-related 00/mode 0 or mode 6 reports can only
+retain an already authorized lateral session. Their ACC meaning remains
+unconfirmed and they cannot request a new session. Other flag/mode
 combinations remain unconfirmed. Startup or input recovery already in an active
 state cannot create an automatic request. CRC, freshness, brake mode, explicit
 button disengagement and steering-speed limits remain enforced.
@@ -772,6 +772,8 @@ already-notified one-shot when the same warning is selected again. This is
 separate from a live audio receipt and is not speaker/ECU acknowledgement.
 Invalid input, expiry, option Off or a different urgent alert restores device
 audio. First device-audio onset before the echo is not guaranteed suppressed.
+The soundd subscriber uses its actual 20 Hz consumer rate for message checks;
+this does not remove source-validity, freshness, or receipt requirements.
 
 The host and the pinned opendbc safety implementation must be updated together;
 Panda firmware must be rebuilt with that safety header.
@@ -1239,3 +1241,12 @@ history from the last observed comparison. An `offroad_cache` report retains its
 original observation time. It is not a live pin measurement or a relay-function
 confirmation. A fixed `rxBufferOverflow` counter is prior MCU CAN queue history,
 not a new `LIBUSB_ERROR_OVERFLOW`; the two are diagnosed separately.
+
+For C3 CAN IRQ history, `Panda CAN IRQ retained` preserves the first pre-handler
+record. New firmware also supplies a separate `Panda CAN IRQ context` through
+the same bounded debug reader, including BTR/MCR, requested silent/loopback flags,
+safety mode and DOS GPIO routing registers. The host joins the companion only
+within its observed MCU epoch and with matching slot/MCU timestamps. GPIO register
+state does not prove wiring or ACK behavior. Initialization phase 4 means the
+safety configuration call returned, not that hardware initialization succeeded.
+The 64-byte v1 snapshot and older host/firmware behavior remain compatible.

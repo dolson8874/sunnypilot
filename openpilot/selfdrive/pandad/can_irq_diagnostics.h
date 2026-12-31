@@ -26,10 +26,13 @@ public:
 
   void observe_uptime(uint32_t uptime) {
     if (have_uptime && uptime < last_uptime) {
+      mcu_epoch++;
       discovered = false;
       unsupported = false;
       index = 0;
       records = {};
+      contexts = {};
+      context_observed_ns = {};
       from_debug = {};
       observed_ns = {};
       session_ns = 0;
@@ -89,6 +92,31 @@ public:
   }
 
   enum class DebugRecordResult { ADDED, DUPLICATE, CONFLICT, INVALID };
+
+  static bool valid_context(const can_irq_context_t &context, uint8_t slot, uint32_t irq) {
+    return slot < CAN_IRQ_SNAPSHOT_COUNT && irq == f4_irqs[slot] &&
+      (context.config_flags & ~15U) == 0U &&
+      (context.config_flags & (CAN_IRQ_CONTEXT_VALID | CAN_IRQ_CONTEXT_DOS_GPIO)) ==
+        (CAN_IRQ_CONTEXT_VALID | CAN_IRQ_CONTEXT_DOS_GPIO) &&
+      context.init_phase <= CAN_IRQ_CONFIG_RETURNED && context.safety_mode <= 0xffffU && context.safety_param <= 0xffffU;
+  }
+
+  template <typename Report>
+  DebugRecordResult observe_debug_context(uint8_t slot, uint32_t irq, const can_irq_context_t &context, uint64_t now, Report report) {
+    if (!valid_context(context, slot, irq)) return DebugRecordResult::INVALID;
+    if ((contexts[slot].config_flags & CAN_IRQ_CONTEXT_VALID) != 0U) {
+      return std::memcmp(&context, &contexts[slot], sizeof(context)) == 0 ? DebugRecordResult::DUPLICATE : DebugRecordResult::CONFLICT;
+    }
+    const auto &record = records[slot];
+    if ((record.flags & CAN_IRQ_SNAPSHOT_VALID) != 0U &&
+        (record.uptime_s != context.uptime_s || record.timer_us != context.timer_us)) return DebugRecordResult::CONFLICT;
+    contexts[slot] = context;
+    context_observed_ns[slot] = now;
+    // A companion may arrive first. Do not join it to a different observation
+    // or request another USB read; wait for the matching retained record.
+    report_context(slot, now, false, report);
+    return DebugRecordResult::ADDED;
+  }
 
   template <typename Report>
   DebugRecordResult observe_debug_record(const can_irq_snapshot_t &record, uint64_t now, Report report) {
@@ -220,6 +248,26 @@ private:
       cached ? "offroad_cache" : "offroad_usb");
     report(std::string(line));
   }
+
+  template <typename Report>
+  void report_context(uint8_t slot, uint64_t now, bool cached, Report report) {
+    const auto &r = records[slot];
+    const auto &c = contexts[slot];
+    if ((r.flags & CAN_IRQ_SNAPSHOT_VALID) == 0U || (c.config_flags & CAN_IRQ_CONTEXT_VALID) == 0U ||
+        r.uptime_s != c.uptime_s || r.timer_us != c.timer_us) return;
+    char line[896];
+    std::snprintf(line, sizeof(line),
+      "Panda CAN IRQ context v=1 slot=%u irq=%u mcu_uptime_s=%u mcu_timer_us=%u "
+      "btr=0x%08x mcr=0x%08x safety_mode=%u safety_param=%u init_phase=%u config_flags=0x%x "
+      "pb_moder=0x%08x pb_afr0=0x%08x pb_afr1=0x%08x pb_odr=0x%08x pc_odr=0x%08x "
+      "host_observed_ns=%llu host_reported_ns=%llu host_mcu_epoch=%llu joined=1 phase=before_handler source=%s",
+      unsigned(slot), r.irq, c.uptime_s, c.timer_us, c.btr, c.mcr, c.safety_mode, c.safety_param,
+      c.init_phase, c.config_flags, c.pb_moder, c.pb_afr0, c.pb_afr1, c.pb_odr, c.pc_odr,
+      static_cast<unsigned long long>(context_observed_ns[slot]), static_cast<unsigned long long>(now),
+      static_cast<unsigned long long>(mcu_epoch),
+      cached ? "mcu_b6_context_cache" : "mcu_b6_context");
+    report(std::string(line));
+  }
   template <typename Report>
   void report_record(uint8_t slot, uint64_t now, bool cached, Report report) {
     const auto &record = records[slot];
@@ -238,6 +286,7 @@ private:
       static_cast<unsigned long long>(now), from_debug[slot] ? (cached ? "mcu_b6_cache" : "mcu_b6_retained") :
         (cached ? "offroad_cache" : "offroad_usb"));
     report(std::string(line));
+    report_context(slot, now, cached, report);
   }
 
   template <typename Report>
@@ -266,7 +315,10 @@ private:
   uint32_t last_uptime = 0;
   uint8_t index = 0;
   uint64_t next_read_ns = 0, next_error_ns = 0, session_ns = 0;
+  uint64_t mcu_epoch = 0;
   std::array<can_irq_snapshot_t, CAN_IRQ_SNAPSHOT_COUNT> records{};
+  std::array<can_irq_context_t, CAN_IRQ_SNAPSHOT_COUNT> contexts{};
+  std::array<uint64_t, CAN_IRQ_SNAPSHOT_COUNT> context_observed_ns{};
   std::array<bool, CAN_IRQ_SNAPSHOT_COUNT> from_debug{};
   std::array<uint64_t, CAN_IRQ_SNAPSHOT_COUNT> observed_ns{};
 };

@@ -4,6 +4,27 @@
 #include <string_view>
 #include "selfdrive/pandad/can_irq_diagnostics.h"
 
+inline bool parse_can_irq_hex(std::string_view text, size_t &position, std::string_view key, uint32_t &value) {
+  if (text.substr(position, 1) != " ") return false;
+  position++;
+  if (text.substr(position, key.size()) != key) return false;
+  position += key.size();
+  if (text.substr(position, 3) != "=0x") return false;
+  position += 3;
+  if (text.size() - position < 8) return false;
+  value = 0;
+  for (unsigned i = 0; i < 8; i++) {
+    const char c = text[position++];
+    unsigned digit;
+    if (c >= '0' && c <= '9') digit = c - '0';
+    else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+    else return false;
+    value = (value << 4) | digit;
+  }
+  return true;
+}
+
 struct CanIrqDebugRecord {
   can_irq_snapshot_t record{};
   uint32_t pass = 0;
@@ -14,26 +35,7 @@ struct CanIrqDebugRecord {
 inline bool parse_can_irq_debug(std::string_view text, CanIrqDebugRecord &out) {
   if (text.size() > CAN_IRQ_DEBUG_LINE_BYTES || text.substr(0, sizeof(CAN_IRQ_DEBUG_PREFIX) - 1) != CAN_IRQ_DEBUG_PREFIX) return false;
   size_t position = sizeof(CAN_IRQ_DEBUG_PREFIX) - 1;
-  auto field = [&](std::string_view key, uint32_t &value) {
-    if (text.substr(position, 1) != " ") return false;
-    position++;
-    if (text.substr(position, key.size()) != key) return false;
-    position += key.size();
-    if (text.substr(position, 3) != "=0x") return false;
-    position += 3;
-    if (text.size() - position < 8) return false;
-    value = 0;
-    for (unsigned i = 0; i < 8; i++) {
-      const char c = text[position++];
-      unsigned digit;
-      if (c >= '0' && c <= '9') digit = c - '0';
-      else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
-      else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
-      else return false;
-      value = (value << 4) | digit;
-    }
-    return true;
-  };
+  auto field = [&](std::string_view key, uint32_t &value) { return parse_can_irq_hex(text, position, key, value); };
   can_irq_snapshot_t r{};
   r.magic = CAN_IRQ_SNAPSHOT_MAGIC;
   r.version = CAN_IRQ_SNAPSHOT_VERSION;
@@ -54,5 +56,28 @@ inline bool parse_can_irq_debug(std::string_view text, CanIrqDebugRecord &out) {
   if (!CanIrqDiagnostics::valid_record(r, slot)) return false;
   out.record = r;
   out.pass = pass;
+  return true;
+}
+
+struct CanIrqDebugContext {
+  can_irq_context_t record{};
+  uint32_t slot = 0, irq = 0, pass = 0;
+};
+
+inline bool parse_can_irq_context(std::string_view text, CanIrqDebugContext &out) {
+  if (text.size() > CAN_IRQ_DEBUG_LINE_BYTES || text.substr(0, sizeof(CAN_IRQ_CONTEXT_PREFIX) - 1) != CAN_IRQ_CONTEXT_PREFIX) return false;
+  size_t position = sizeof(CAN_IRQ_CONTEXT_PREFIX) - 1;
+  auto field = [&](std::string_view key, uint32_t &value) { return parse_can_irq_hex(text, position, key, value); };
+  CanIrqDebugContext parsed;
+  auto &c = parsed.record;
+  if (!(field("slot", parsed.slot) && field("pass", parsed.pass) && field("irq", parsed.irq) &&
+        field("uptime_s", c.uptime_s) && field("timer_us", c.timer_us) && field("btr", c.btr) &&
+        field("mcr", c.mcr) && field("safety_mode", c.safety_mode) && field("safety_param", c.safety_param) &&
+        field("init_phase", c.init_phase) && field("config_flags", c.config_flags) &&
+        field("pb_moder", c.pb_moder) && field("pb_afr0", c.pb_afr0) && field("pb_afr1", c.pb_afr1) &&
+        field("pb_odr", c.pb_odr) && field("pc_odr", c.pc_odr)) || position != text.size() ||
+      parsed.slot >= CAN_IRQ_SNAPSHOT_COUNT || parsed.pass == 0 || parsed.pass > CAN_IRQ_DEBUG_PASSES ||
+      !CanIrqDiagnostics::valid_context(c, parsed.slot, parsed.irq)) return false;
+  out = parsed;
   return true;
 }

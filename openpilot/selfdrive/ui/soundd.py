@@ -19,6 +19,7 @@ from openpilot.selfdrive.ui.landrover.warning_audio import VehicleWarningAudio
 
 SAMPLE_RATE = 48000
 SAMPLE_BUFFER = 4096 # (approx 100ms)
+SOUND_CONTROL_RATE = 20
 MAX_VOLUME = 1.0
 MIN_VOLUME = 0.1
 ALERT_RAMP_TIME = 4 # seconds to ramp to max volume for immediate warnings
@@ -194,10 +195,10 @@ class Soundd(QuietMode):
     import sounddevice as sd
     micd.patch_sounddevice(sd)
 
-    sm = messaging.SubMaster(['selfdriveState', 'selfdriveStateSP', 'soundPressure'])
+    sm = messaging.SubMaster(['selfdriveState', 'selfdriveStateSP', 'soundPressure'], frequency=SOUND_CONTROL_RATE)
 
     with self.get_stream(sd) as stream:
-      rk = Ratekeeper(20)
+      rk = Ratekeeper(SOUND_CONTROL_RATE)
 
       cloudlog.info(f"soundd stream started: {stream.samplerate=} {stream.channels=} {stream.dtype=} {stream.device=}, {stream.blocksize=}")
       while True:

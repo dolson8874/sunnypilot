@@ -122,14 +122,14 @@ def coupled(linked, monkeypatch, request):
 
 
 @pytest.mark.parametrize('coupled', [(mode, uem) for mode in (0, 1, 2) for uem in (False, True)], indirect=True)
-@pytest.mark.parametrize('flags', (0x00, 0x50, 0xB0))
-def test_override_and_gray_hold_respect_selected_brake_mode(coupled, flags):
+@pytest.mark.parametrize('flags,hud_mode', ((0x00, 0), (0x00, 6), (0x50, 6), (0xD0, 6), (0xB0, 6)))
+def test_override_and_gray_hold_respect_selected_brake_mode(coupled, flags, hud_mode):
   update, interface, safety = coupled
   update(1, 0x1FB, 1, hud(0, 0xC0, 6), 55.)
   update(5_001, 0x24, 0, bytes(8), 55.)
   _, engine, command = update(10_001, 0x24, 0, ON, 55.)
   assert engine.active and command.latActive
-  _, engine, command = update(50_001, 0x1FB, 1, hud(1, flags, 6), 55.)
+  _, engine, command = update(50_001, 0x1FB, 1, hud(1, flags, hud_mode), 55.)
   assert engine.active and command.latActive and safety.get_controls_allowed_lateral()
   assert interface.CS.out.cruiseState.enabled == (flags == 0xB0)
   _, engine, command = update(60_001, 0x84, 0, BRAKE, 55.)
@@ -205,7 +205,7 @@ def test_unknown_recovery_needs_new_acc_then_low_speed_waits_without_losing_mads
   assert engine.active and not command.latActive
   assert safety.get_controls_allowed_lateral()
 
-  cs, engine, command = update(60_001, 0x1FB, 1, hud(2, 0xD0, 6))
+  cs, engine, command = update(60_001, 0x1FB, 1, hud(2, 0xD0, 5))
   assert cs.cruiseState.available and not engine.active and not command.latActive
   assert not safety.get_controls_allowed_lateral()
   _, engine, _ = update(70_001, 0x1FB, 1, hud(3, 0x30, 3))
