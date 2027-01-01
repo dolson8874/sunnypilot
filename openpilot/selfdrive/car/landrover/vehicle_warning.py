@@ -50,7 +50,7 @@ class _WarningSources:
 
 
 class VehicleWarningBridge:
-  def __init__(self, params, *, started_ns=None, alert_source=None, clock=time.monotonic_ns):
+  def __init__(self, params, *, started_ns=None, alert_source=None, clock=time.monotonic_ns, audio_store=None):
     self.gear_message = DBC('landrover_defender_2023').name_to_msg['GearPRND']
     self.hud_message = DBC('landrover_defender_2023').name_to_msg['HUD_OP_TO_FLEXRAY']
     self.gear_stamp, self.gear_park = None, False
@@ -75,7 +75,9 @@ class VehicleWarningBridge:
     self.audio_active = False
     self.audio_receipt = None
     self.audio_routing_policy = None
-    self.audio_route = AudioRoutePublisher(params, self.started)
+    from openpilot.selfdrive.car.landrover.warning_audio_transport import AudioRouteMemory
+    self.audio_store = AudioRouteMemory() if audio_store is None else audio_store
+    self.audio_route = AudioRoutePublisher(self.audio_store, self.started)
     self.hud_sent = deque(maxlen=8)
     self.hud_transport = None
     self.hud_rejected_after = -1

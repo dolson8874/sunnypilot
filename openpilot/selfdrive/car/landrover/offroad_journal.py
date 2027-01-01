@@ -20,12 +20,21 @@ READ_LIMIT = 16 * 1024 * 1024
 COMMAND_SECONDS = 5.
 KEEP_SNAPSHOTS = 8
 MIN_CAPTURE_INTERVAL = 30.
-BOOT_PATTERN = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+BOOT_PATTERN = re.compile(r'(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})')
 CAPTURE_PATTERN = re.compile(r'capture-([0-9]{16})-[a-z0-9_]{8}(?:\.partial)?')
 
 
 def label(value):
   return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value) else None
+
+
+def journal_command(current_boot, *, kernel=False):
+  if not isinstance(current_boot, str) or not BOOT_PATTERN.fullmatch(current_boot):
+    raise ValueError('Current kernel boot ID unavailable')
+  # --boot takes an optional argument. Keep its compact ID in the same argv
+  # element so systemd cannot treat a UUID as a positional journal MATCH.
+  return ['journalctl', f'--boot={current_boot.replace("-", "")}', '--no-pager',
+          '--output=short-monotonic', *(['-k'] if kernel else [])]
 
 
 class BoundedText:
@@ -174,8 +183,7 @@ class OffroadJournal:
     temporary = None
     lock = None
     try:
-      if not BOOT_PATTERN.fullmatch(meta['boot_id']):
-        raise ValueError('Current kernel boot ID unavailable')
+      journal_command(meta['boot_id'])
       if cancel.is_set():
         cloudlog.info('Land Rover offroad journal cancelled before capture')
         return
@@ -191,8 +199,8 @@ class OffroadJournal:
         raise ValueError('Journal snapshot sequence exhausted')
       meta['storage_sequence'] = number
       temporary = Path(tempfile.mkdtemp(prefix=f'capture-{number:016d}-', suffix='.partial', dir=self.directory))
-      for name, extra in (('kernel', ['--kernel']), ('journal', [])):
-        command = ['journalctl', '--boot', meta['boot_id'], '--no-pager', '--output=short-monotonic', *extra]
+      for name in ('kernel', 'journal'):
+        command = journal_command(meta['boot_id'], kernel=name == 'kernel')
         data, result = self.runner(command, cancel)
         path = temporary / f'{name}.log'
         with path.open('xb') as f:

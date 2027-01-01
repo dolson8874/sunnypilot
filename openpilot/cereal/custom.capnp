@@ -456,6 +456,39 @@ struct CarStateSP @0xb86e6369214c01c8 {
   stockCruiseGap @1 :UInt8;  # 0 when unavailable, 1–4 for the stock ACC setting.
   stockCruiseSetSpeedKph @2 :Float32;  # 0 when unavailable.
   stockCruiseStandby @3 :Bool;  # A retained set speed after an observed stock ACC cancellation.
+  defenderHud @4 :DefenderHud;
+  defenderWarningAudio @5 :DefenderWarningAudio;
+
+  struct DefenderHud {
+    state @0 :State;
+    receivedMonoTime @1 :UInt64;
+    transportValid @2 :Bool;
+    enum State {
+      unknown @0;
+      off @1;
+      on @2;
+      lateralHold @3;
+    }
+  }
+
+  # card owns this live lease. Default/old messages grant no audio ownership.
+  # Transport evidence is separate from authority and is not a speaker ACK.
+  struct DefenderWarningAudio {
+    version @0 :UInt16;
+    controllerStartMonoTime @1 :UInt64;
+    publishedMonoTime @2 :UInt64;
+    valid @3 :Bool;
+    observedMonoTime @4 :UInt64;
+    validUntilMonoTime @5 :UInt64;
+    firmwareIdentity @6 :List(UInt32);
+    allowedEventIds @7 :List(UInt16);  # Existing OnroadEvent IDs, not a separate profile numbering.
+    sustainLowSpeed @8 :Bool;
+    hasReceipt @9 :Bool;
+    txPublishedMonoTime @10 :UInt64;
+    txEchoMonoTime @11 :UInt64;
+    receiptAlertType @12 :Text;
+    receiptToken @13 :UInt8;
+  }
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {

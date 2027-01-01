@@ -2,6 +2,7 @@ import errno
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,6 +18,29 @@ from openpilot.selfdrive.car.landrover import offroad_journal as module
 
 BOOT = '11111111-2222-3333-4444-555555555555'
 DEFENDER = CAR.LANDROVER_DEFENDER_2023
+
+
+@pytest.mark.parametrize('kernel', [False, True])
+@pytest.mark.parametrize('boot', [BOOT, BOOT.replace('-', '')])
+def test_command_compacts_boot_and_uses_unambiguous_systemd_arguments(boot, kernel):
+  assert module.journal_command(boot, kernel=kernel) == [
+    'journalctl', '--boot=11111111222233334444555555555555', '--no-pager',
+    '--output=short-monotonic', *(['-k'] if kernel else [])]
+
+
+@pytest.mark.parametrize('bad', [None, '', '--boot=0', '0', 'f' * 31, BOOT + '\n', BOOT + ' x=y'])
+def test_malformed_boot_is_rejected_before_spawn(bad):
+  with pytest.raises(ValueError):
+    module.journal_command(bad)
+
+
+@pytest.mark.skipif(shutil.which('journalctl') is None, reason='systemd CLI unavailable')
+@pytest.mark.parametrize('kernel', [False, True])
+def test_real_cli_parses_generated_options_without_reading_log_records(kernel):
+  result = subprocess.run([*module.journal_command(BOOT, kernel=kernel), '-n', '0'], capture_output=True, timeout=3.)
+  # The chosen boot need not exist. Distinguish that from option/MATCH parsing.
+  assert result.returncode in (0, 1)
+  assert not any(x in result.stderr.lower() for x in (b'unrecognized option', b'invalid argument', b'failed to parse boot'))
 
 
 @pytest.fixture
@@ -59,7 +83,7 @@ def test_only_onroad_to_offroad_and_same_params_without_writes(setup):
   assert meta['route_observed'] == values['CurrentRoute']
   assert meta['bootlog_observed'] == 'test-bootlog'
   assert all(x['stored_bytes'] == len(b'journal test data\n') for x in meta['commands'].values())
-  assert calls[0] == ['journalctl', '--boot', BOOT, '--no-pager', '--output=short-monotonic', '--kernel']
+  assert calls[0] == ['journalctl', '--boot=11111111222233334444555555555555', '--no-pager', '--output=short-monotonic', '-k']
   assert calls[1] == calls[0][:-1]
   assert (paths[0] / 'kernel.log').stat().st_mode & 0o777 == 0o600
   obj.update(False)

@@ -60,6 +60,23 @@ def test_defender_cruise_hud_accepts_card_can_batches(monkeypatch):
   assert not state.canTimeout
 
 
+@pytest.mark.parametrize('flags,mode,expected', [(0x30, 3, 'on'), (0xC0, 6, 'off'), (0, 0, 'lateralHold')])
+def test_classified_hud_evidence_survives_card_conversion_and_expires(monkeypatch, flags, mode, expected):
+  monkeypatch.setenv('REPLAY', '1')
+  cp = CarInterface.get_non_essential_params(CAR.LANDROVER_DEFENDER_2023)
+  cp_sp = CarInterface.get_non_essential_params_sp(cp, CAR.LANDROVER_DEFENDER_2023)
+  interface = CarInterface(cp, cp_sp)
+  interface.update(decode_can(950_000_000, DEFENDER_CAN0))
+  state, extension = interface.update(decode_can(1_000_000_000, DEFENDER_CAN0 + [(0x1FB, hud(flags, mode, 0), 1)]))
+  message = convert_to_capnp(extension)
+  assert message.defenderHud.state == expected
+  assert message.defenderHud.transportValid and message.defenderHud.receivedMonoTime == 1_000_000_000
+  assert state.cruiseState.enabled == (expected == 'on')
+  _, extension = interface.update(decode_can(1_210_000_000, DEFENDER_CAN0))
+  message = convert_to_capnp(extension)
+  assert not message.defenderHud.transportValid and message.defenderHud.state == 'unknown'
+
+
 @pytest.mark.parametrize("bad_input", ["missing", "other_can1", "wrong_bus", "short_dlc", "bad_crc", "duplicate"])
 def test_defender_requires_fresh_valid_can1_hud(monkeypatch, bad_input):
   monkeypatch.delenv('LANDROVER_CRUISE_HUD_BENCH', raising=False)

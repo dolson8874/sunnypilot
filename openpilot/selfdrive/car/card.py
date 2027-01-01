@@ -298,6 +298,8 @@ class Car:
 
     cs_sp_send = messaging.new_message('carStateSP')
     cs_sp_send.valid = CS.canValid
+    if self._defender_warning_test is not None:
+      self._defender_warning_test.publish_state(CS_SP, time.monotonic_ns())
     cs_sp_send.carStateSP = CS_SP
     self.pm.send('carStateSP', cs_sp_send)
 

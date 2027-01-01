@@ -9,7 +9,7 @@ ENABLED = 'DefenderVehicleHandsWarningEnabled'
 ROUTE = 'DefenderVehicleWarningAudioRoute'
 LEASE_NS = 200_000_000
 POLL_NS = 100_000_000
-PUBLISH_NS = 50_000_000  # Leave room for the existing 20Hz background snapshot within original deadlines.
+PUBLISH_NS = 50_000_000  # Live carStateSP carries the existing cadence without filesystem handoff.
 MIN_POLL_NS = 50_000_000  # Steady-state read spacing; expiry/new selection rechecks before publication.
 ROUTING_VERSION = 2
 
@@ -22,8 +22,9 @@ def routing_profiles(identity):
 
 
 class AudioRoutePublisher:
-  """One bounded, asynchronous writer for routing authority and TX evidence.
+  """One bounded publisher for routing authority and separate TX evidence.
 
+  Production uses an in-process store, then card's existing carStateSP stream.
   Routing precedes a new warning; a receipt remains transport evidence only.
   Never enqueue another write until the previous publication is observable.
   """

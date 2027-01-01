@@ -8,6 +8,7 @@ import pytest
 
 from openpilot.cereal import messaging
 from openpilot.selfdrive.car.landrover.tests.test_warning_test import Store
+from openpilot.selfdrive.car.landrover.tests.live_audio import LiveAudio
 from openpilot.selfdrive.car.landrover.warning_audio import ENABLED, LEASE_NS, ROUTE
 from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningAudioDiagnostics
 from openpilot.selfdrive.ui import soundd
@@ -61,7 +62,7 @@ def test_twenty_hz_loop_plays_the_published_sound_without_callback_muting(monkey
       events.add(getattr(soundd.log.OnroadEvent.EventName, msg.selfdriveState.alertType.split('/')[0]))
       alert = SimpleNamespace(alert_type=msg.selfdriveState.alertType, audible_alert=soundd.AudibleAlert.prompt)
       selector.read_params()  # Simulated 20Hz background snapshot, outside publication.
-      msg.selfdriveState.alertSound = selector.select(alert, events)
+      msg.selfdriveState.alertSound = selector.select(alert, events, LiveAudio(params, now, valid=case != "invalid", stamp=msg.logMonoTime))
       sm.update_msgs(now / 1e9, [msg.as_reader()])
 
     sm.update = update

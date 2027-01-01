@@ -1269,12 +1269,32 @@ state does not prove wiring or ACK behavior. Initialization phase 4 means the
 safety configuration call returned, not that hardware initialization succeeded.
 The 64-byte v1 snapshot and older host/firmware behavior remain compatible.
 
+DOS CAN0 and CAN1 release a received mailbox only after its complete local copy,
+before the existing forwarding and safety checks. Stock forwarding reuses that
+canonical packet; permissions, payloads and the forwarding order are unchanged.
+`CAN service replay v=1` retains bounded FIFO observations for both logical buses.
+Its companion `stage_profile=1` line identifies the controller and logical bus,
+recent completed ISR/critical maxima, and sampled copy/forward/safety/queue times.
+RX timing samples one in 64 frames within one-second windows; `n=0` means no
+current sample. Times include instrumentation and are not WCET or lost-frame
+counts. These lines reuse the existing debug reader, without new onroad queries.
+
+Defender vehicle-warning audio ownership travels over the existing `carStateSP`
+stream. User options remain in Params; persisted audio routing is not authority.
+Source validity, firmware support, controller epoch and the original short lease
+are still checked before publishing `alertSound=none`. Missing/expired ownership
+keeps comma audio available. HUD hold is diagnostic evidence, not a new steering
+permission. Matching Panda firmware and an app restart are required for the new
+MCU observations; PC replay does not establish the real C3 improvement.
+
 ### C3 Defender automatic offroad journal snapshots
 
 After an onroad-to-offroad transition, this C3 FlexRay WIP saves the current
 kernel journal and system journal under `/data/log/landrover-journal/capture-*/`.
 The folder includes `kernel.log`, `journal.log`, and `metadata.json` linking the
 observed route, bootlog, kernel boot ID, command results, and any missing bytes.
+The collector uses a compact `--boot=<ID>` argument and `-k` for kernel records;
+the original boot ID stays in metadata.
 It requires either an explicit Defender selection or valid Defender CarParams
 received during that drive. Initial offroad startup and other vehicles/devices
 do not trigger a snapshot. No Panda connection or CAN command is added.

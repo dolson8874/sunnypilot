@@ -91,6 +91,45 @@ def test_permission_wait_and_finish_keep_the_original_deadline(diagnosed):
   assert not step(policy, stream, state(True), now=deadline+1).has(E.lkasEnable)
 
 
+@pytest.mark.parametrize('mode,expected', [(0, True), (1, False), (2, False)])
+def test_brake_diagnostic_reuses_explicit_button_request_policy(monkeypatch, mode, expected):
+  sink = Mock()
+  monkeypatch.setattr('openpilot.sunnypilot.mads.landrover.cloudlog.event', sink)
+  cp = config(Settings(MadsSteeringMode=mode))
+  policy, stream = LandroverMadsPolicy(cp), PandaStream(cp)
+  result = step(policy, stream, state(False, brakePressed=True), now=START, request=True)
+  assert result.has(E.lkasEnable) == expected
+  assert bool(records(sink, 'reject')) != expected
+  if expected:
+    assert not any(r.get('reason') == 'brake_at_request' for r in records(sink))
+
+
+@pytest.mark.parametrize('fresh,transport,valid', [(True, True, True), (False, True, True),
+                                                 (True, False, True), (True, True, False)])
+def test_hud_hold_diagnosis_never_changes_panda_permission_or_deadline(diagnosed, fresh, transport, valid):
+  from types import SimpleNamespace as NS
+  policy, stream, sink = diagnosed
+  stream.panda.controlsAllowedLateral = False
+  step(policy, stream, state(False), now=START, request=True)
+  deadline = policy.pending_until_ns
+  original_get = stream.__class__.__getitem__
+  class WithHud(type(stream)):
+    def __getitem__(self, key):
+      if key == 'carStateSP':
+        return NS(defenderHud=NS(state='lateralHold', transportValid=transport,
+                                receivedMonoTime=deadline - (10_000_000 if fresh else 250_000_000)))
+      return original_get(self, key)
+
+    def all_checks(self, keys):
+      return valid if keys == ['carStateSP'] else self.good
+  stream.__class__ = WithHud
+  stream.logMonoTime['carStateSP'] = deadline
+  result = step(policy, stream, state(False), now=deadline)
+  assert not result.has(E.lkasEnable) and not policy.pending_until_ns
+  assert stream.panda.controlsAllowedLateral is False
+  assert records(sink, 'finish')[-1]['reason'] == ('hud_hold_new_request_blocked' if fresh and transport and valid else 'timeout')
+
+
 def test_stable_state_has_no_periodic_payload_and_disable_is_deduplicated(diagnosed):
   policy, stream, sink = diagnosed
   for i in range(1000):

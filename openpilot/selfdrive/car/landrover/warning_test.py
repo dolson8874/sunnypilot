@@ -213,6 +213,15 @@ class WarningTestBridge(LegacyWarningTestBridge):
   def report_output(self, command, frames, now):
     self.vehicle_warning.report_output(command, frames, now)
 
+  def publish_state(self, cs_sp, now):
+    from openpilot.selfdrive.car.landrover.warning_audio import ROUTE
+    from openpilot.selfdrive.car.landrover.warning_audio_transport import publish_audio_state
+    try:
+      publish_audio_state(cs_sp, self.vehicle_warning.audio_store.get(ROUTE), now)
+    except Exception as error:
+      cs_sp.init('defenderWarningAudio')  # Defaults grant no audio authority.
+      self.vehicle_warning.diagnostics.failed('warning_audio_message', error, now)
+
   def observe(self, packets, now):
     super().observe(packets, now)
     self.vehicle_warning.observe(packets, now)

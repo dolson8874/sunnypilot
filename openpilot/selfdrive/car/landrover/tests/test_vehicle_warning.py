@@ -22,7 +22,9 @@ def ready():
   cp, cs, sm, params, _ = setup()
   alerts = Alerts(selfdriveState=NS(alertType=''));alerts.valid = True
   sm['onroadEvents'] = []
-  x = VehicleWarningBridge(params, started_ns=NOW, alert_source=alerts, clock=lambda: sm.logMonoTime['carControl'])
+  # Legacy dictionary-envelope vectors remain usable. Production uses the
+  # bridge's default in-process store and publishes it over carStateSP.
+  x = VehicleWarningBridge(params, started_ns=NOW, alert_source=alerts, clock=lambda: sm.logMonoTime['carControl'], audio_store=params)
   return cp, cs, sm, params, alerts, x
 
 

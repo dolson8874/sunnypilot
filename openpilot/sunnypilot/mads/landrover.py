@@ -181,8 +181,10 @@ class LandroverMadsPolicy:
       ('no_entry', events.contains(ET.NO_ENTRY)), ('immediate_disable', events.contains(ET.IMMEDIATE_DISABLE)),
       ('user_disable', events.contains(ET.USER_DISABLE) or events_sp.contains(ET.USER_DISABLE)),
     ) if blocked), None)
+    request_allowed = not braking or (button_request and not disengage and not pause)
     self.diagnostics.observe(self, cs, mads_enabled, events, events_sp, sm, now_ns, previous_acc=previous_acc,
-                             edge=edge, button_request=button_request, braking=braking, pause=pause, blocked_reason=blocked_reason)
+                             edge=edge, button_request=button_request, braking=braking, pause=pause,
+                             blocked_reason=blocked_reason, request_allowed=request_allowed)
     if blocked_reason:
       self.clear_request(blocked_reason, now_ns, sm)
       if mads_enabled:
@@ -194,7 +196,6 @@ class LandroverMadsPolicy:
       if mads_enabled:
         events_sp.add(EventNameSP.silentLkasDisable)
       return
-    request_allowed = not braking or (button_request and not disengage and not pause)
     if (edge or button_request) and request_allowed and not mads_enabled and not self.pending_until_ns:
       # One bounded wait per actual request; repeated ON reports cannot extend it.
       self.pending_until_ns = now_ns + 250_000_000
@@ -220,6 +221,8 @@ class LandroverMadsPolicy:
 
   def clear_request(self, reason, now_ns, sm):
     if self.pending_until_ns:
+      if reason == 'timeout':
+        reason = self.diagnostics.timeout_reason(sm, now_ns)
       self.diagnostics.emit('finish', reason=reason, request_ns=self.pending_started_ns,
                             now_ns=now_ns, panda_ns=sm.logMonoTime['pandaStates'])
     self.pending_until_ns = 0

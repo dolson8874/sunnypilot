@@ -19,6 +19,7 @@ from openpilot.selfdrive.selfdrived.events import Events
 from openpilot.selfdrive.car.landrover.warning_test_diagnostics import WarningAudioDiagnostics
 from openpilot.selfdrive.ui.landrover.warning_audio import VehicleWarningAudio
 from openpilot.selfdrive.ui.soundd import Soundd
+from openpilot.selfdrive.car.landrover.tests.live_audio import LiveAudio
 
 LOW = 'belowSteerSpeed/warning'
 PACKER = CANPacker('landrover_defender_2023')
@@ -57,7 +58,7 @@ def sound(params, alert, now, audible=log.SelfdriveState.AudibleAlert.prompt):
   s.loaded_sounds = {audible: np.ones(48_000, dtype=np.float32)}
   events = Events()
   events.add(getattr(log.OnroadEvent.EventName, alert.split('/')[0]))
-  published_sound = s.published_audio.select(NS(alert_type=alert, audible_alert=audible), events)
+  published_sound = s.published_audio.select(NS(alert_type=alert, audible_alert=audible), events, LiveAudio(params, now))
   from openpilot.cereal import messaging
   message = messaging.new_message('selfdriveState')
   message.selfdriveState.alertType = alert
@@ -137,12 +138,13 @@ def test_new_producer_epoch_cannot_be_replaced_by_a_late_old_envelope(ready):
 def test_event_selection_never_reads_files_or_applies_a_callback_mask(ready):
   standby(ready)
   s, _ = sound(ready[3], LOW, NOW + 350_000_000)
+  live = LiveAudio(ready[3], NOW + 350_000_000)
   ready[3].get = lambda *a, **kw: pytest.fail('100Hz selection must use a memory snapshot')
   events = Events()
   events.add(log.OnroadEvent.EventName.belowSteerSpeed)
   for ns in range(20):
     s.clock.ns = NOW + 350_000_000 + ns
-    assert s.published_audio.select(NS(alert_type=LOW, audible_alert=log.SelfdriveState.AudibleAlert.prompt), events) == 0
+    assert s.published_audio.select(NS(alert_type=LOW, audible_alert=log.SelfdriveState.AudibleAlert.prompt), events, live) == 0
     assert not s.get_sound_data(128).any()
   assert not hasattr(s, 'vehicle_warning_audio')
 

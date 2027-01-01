@@ -25,9 +25,9 @@ class CarSpecificEventsSP:
     self.low_speed_alert = False
     self._landrover_warning_audio = None
 
-  def alert_sound(self, alert, events):
+  def alert_sound(self, alert, events, sm=None):
     if self._landrover_warning_audio is not None:
-      return self._landrover_warning_audio.select(alert, events)
+      return self._landrover_warning_audio.select(alert, events, sm)
     return alert.audible_alert
 
   def read_alert_sound_params(self, params):

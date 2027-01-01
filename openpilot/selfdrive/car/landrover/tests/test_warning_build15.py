@@ -127,6 +127,7 @@ def test_urgent_comma_audio_is_replaced_and_recovers_when_routing_expires(ready,
   ready[-1].observe([(now, [(a, data, bus + 128)])], now)
   ready[-1].report_output(command, [], now)
   from openpilot.selfdrive.car.landrover.published_warning_audio import DefenderPublishedAudio
+  from openpilot.selfdrive.car.landrover.tests.live_audio import LiveAudio
   from openpilot.selfdrive.selfdrived.events import Events
   from types import SimpleNamespace as NS
   clock = NS(ns=now)
@@ -140,9 +141,9 @@ def test_urgent_comma_audio_is_replaced_and_recovers_when_routing_expires(ready,
   sound.current_alert = log.SelfdriveState.AudibleAlert.none
   sound.current_sound_frame, sound.current_volume, sound.pending_stop, sound.enabled = 0, 1., False, False
   sound.loaded_sounds = {audible: np.ones(32, dtype=np.float32)}
-  sound.update_alert(selected.select(alert, events))
+  sound.update_alert(selected.select(alert, events, LiveAudio(ready[3], clock.ns)))
   assert not sound.get_sound_data(16).any()
   clock.ns += 200_000_000
-  sound.update_alert(selected.select(alert, events))
+  sound.update_alert(selected.select(alert, events, LiveAudio(ready[3], clock.ns)))
   assert sound.get_sound_data(16).all()
   assert not hasattr(sound, 'vehicle_warning_audio')

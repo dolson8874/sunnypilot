@@ -20,7 +20,7 @@ def native(tmp_path_factory):
   return binary
 
 
-@pytest.mark.parametrize("case", range(18))
+@pytest.mark.parametrize("case", range(19))
 def test_initial_output_late_fault_epoch_and_bounded_recovery(native, case):
   run = subprocess.run([str(native), str(case)], text=True, capture_output=True)
   assert run.returncode == 0, run.stderr

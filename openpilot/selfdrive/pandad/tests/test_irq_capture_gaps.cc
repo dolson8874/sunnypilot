@@ -149,6 +149,17 @@ int main(int argc,char **argv) {
     assert(reports.size()==3 && reports[0].find("CAN service replay v=1")!=std::string::npos);
     assert(reports.back().find("duplicate_lines=1")!=std::string::npos);return 0;
   }
+  if(test==18) {
+    const std::string core=std::string(CAN_SERVICE_DEBUG_PREFIX)+" slot=0x00000007 kind=0x00000002 timer_us=0x000000ff\n";
+    const std::string profile=std::string(CAN_SERVICE_DEBUG_PREFIX)+" stage_profile=0x00000001 slot=0x00000007 controller=0x00000002 bus=0x00000000 n=0x00000020 safety_max=0x00000014\n";
+    for(char c:core+profile)logs.append(std::string(1,c),1,irq);
+    logs.append(core+profile,2,irq);
+    replay(2*SECOND);
+    assert(irqs.empty());
+    bool seen_core=false,seen_profile=false;
+    for(const auto &r:reports){seen_core|=r.find("kind=0x00000002")!=std::string::npos;seen_profile|=r.find("stage_profile=")!=std::string::npos;}
+    assert(seen_core && seen_profile && reports.back().find("duplicate_lines=2")!=std::string::npos);return 0;
+  }
   assert(test==15);logs.append(first(),1,irq);replay();auto count=reports.size();
   for(int i=0;i<1000;i++)logs.poll(5*SECOND+i*1000000ULL,true,true,report);
   assert(reports.size()==count); // repeated draw/health ticks cannot replay endlessly

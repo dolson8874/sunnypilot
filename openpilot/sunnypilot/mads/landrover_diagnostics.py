@@ -30,7 +30,7 @@ class DefenderMadsDiagnostics:
     self.last_state = self.last_disable = None
 
   def observe(self, policy, cs, mads_enabled, events, events_sp, sm, now_ns, *, previous_acc, edge,
-              button_request, braking, pause, blocked_reason):
+              button_request, braking, pause, blocked_reason, request_allowed):
     try:
       self.context = (policy, cs, mads_enabled, events, events_sp, sm, now_ns)
       rolled = self._roll_window(now_ns)
@@ -42,7 +42,7 @@ class DefenderMadsDiagnostics:
       source = 'button' if button_request else 'acc'
       attempt = edge or button_request
       if not mads_enabled and not policy.pending_until_ns:
-        if attempt and (blocked_reason or braking):
+        if attempt and (blocked_reason or not request_allowed):
           self.emit('reject', source=source, reason=blocked_reason or ('brake_pause' if pause else 'brake_at_request'),
                     request_basis='validated_edge' if edge and not button_request else 'lkas_event')
         elif observed_rise and not edge and not button_request:
@@ -67,6 +67,23 @@ class DefenderMadsDiagnostics:
     except Exception:
       # A broken diagnostic must not prevent the original policy from running.
       self.emit_failures = min(MAX_COUNTER, self.emit_failures + 1)
+
+  @staticmethod
+  def hud_state(sm, now_ns):
+    try:
+      stamp = sm.logMonoTime.get('carStateSP', 0)
+      if not 0 < stamp <= now_ns < stamp + 200_000_000 or not sm.all_checks(['carStateSP']):
+        return None
+      hud = sm['carStateSP'].defenderHud
+      if not hud.transportValid or not 0 < hud.receivedMonoTime <= stamp <= now_ns < hud.receivedMonoTime + 200_000_000:
+        return None
+      return str(hud.state), hud.receivedMonoTime
+    except Exception:
+      return None
+
+  def timeout_reason(self, sm, now_ns):
+    hud = self.hud_state(sm, now_ns)
+    return 'hud_hold_new_request_blocked' if hud is not None and hud[0] == 'lateralHold' else 'timeout'
 
   def _roll_window(self, now_ns):
     window = now_ns // WINDOW_NS
@@ -100,9 +117,12 @@ class DefenderMadsDiagnostics:
     panda = pandas[0] if len(pandas) == 1 else None
     config = policy.cp.safetyConfigs[0] if len(policy.cp.safetyConfigs) == 1 else None
     event_names, truncated = self._events(events, events_sp)
-    return {'diagnostic_revision': 1, 'now_ns': now_ns, 'time_basis': 'host_monotonic_ns',
+    hud = self.hud_state(sm, now_ns)
+    return {'diagnostic_revision': 2, 'now_ns': now_ns, 'time_basis': 'host_monotonic_ns',
                 'acc_reported_enabled': bool(cs.cruiseState.enabled), 'acc_available': bool(cs.cruiseState.available),
-                'raw_hud_state': None, 'hud_received_ns': None, 'can_valid': bool(cs.canValid), 'block_pcm_enable': bool(cs.blockPcmEnable),
+                'raw_hud_state': None, 'hud_received_ns': hud[1] if hud is not None else None,
+                'hud_state': hud[0] if hud is not None else None, 'hud_state_source': 'carStateSP_classification',
+                'can_valid': bool(cs.canValid), 'block_pcm_enable': bool(cs.blockPcmEnable),
                 'mads_enabled_before_update': bool(enabled), 'uem': bool(policy.uem), 'brake_pressed': bool(cs.brakePressed),
                 'regen_braking': bool(cs.regenBraking), 'v_ego_mps': cs.vEgo if math.isfinite(cs.vEgo) else None,
                 'min_steer_speed_mps': policy.cp.minSteerSpeed, 'car_state_ns': car_ns, 'car_state_age_ns': age_ns(now_ns, car_ns),

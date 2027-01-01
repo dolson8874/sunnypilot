@@ -35,15 +35,15 @@ class DefenderPublishedAudio:
   def read_params(self):
     if self.enabled:
       try:
-        snapshot = AudioParamsSnapshot(self.params.get(ENABLED), self.params.get('IsOffroad'), self.params.get(ROUTE))
+        snapshot = AudioParamsSnapshot(self.params.get(ENABLED), self.params.get('IsOffroad'))
       except (OSError, RuntimeError, ValueError, TypeError) as error:
         snapshot = AudioParamsSnapshot()
         self.diagnostics.failed('read_routing_params', error, self.clock())
       self.snapshot = snapshot  # The main thread never reads a half-updated view.
 
-  def select(self, alert, events):
+  def select(self, alert, events, sm=None):
     try:
-      return self._select(alert, events)
+      return self._select(alert, events, sm)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as error:
       if self.routing is not None:
         self.routing.mute_until = 0
@@ -53,7 +53,7 @@ class DefenderPublishedAudio:
       self.reason = 'COMMA_SELECTION_ERROR'
       return alert.audible_alert
 
-  def _select(self, alert, events):
+  def _select(self, alert, events, sm):
     original = alert.audible_alert
     if not self.enabled:
       return original
@@ -61,7 +61,9 @@ class DefenderPublishedAudio:
     present = {name for name, enum in self.names.items() if enum in events.names}
     self.comma_events.intersection_update(present)
     selected = alert.alert_type
-    snapshot = self.snapshot
+    from openpilot.selfdrive.car.landrover.warning_audio_transport import read_audio_state
+    settings = self.snapshot
+    snapshot = AudioParamsSnapshot(settings.get(ENABLED), settings.get('IsOffroad'), read_audio_state(sm, now))
     if self.routing.params is not snapshot:
       self.routing.params = snapshot
       self.routing.poll_at = self.routing.next_read = 0
